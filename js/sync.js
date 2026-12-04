@@ -30,7 +30,7 @@
     if (p === 'cs') return { prodDayStart: s.cfg.prodDayStart, dieselMin: s.cfg.dieselMin, gasDiffPct: s.cfg.gasDiffPct, chemMin: clone(s.cfg.chemMin || {}), req: clone(s.cfg.req || {}) };
     if (p === 'u') return s.users[a] ? clone(s.users[a]) : null;
     if (UMAP[p]) { const m = s[UMAP[p]]; return m && m[a] ? clone(m[a]) : null; }
-    if (p === 'ux') return s.gone && s.gone[a] ? { del: 1 } : null;
+    if (p === 'ux') return s.gone && s.gone[a] ? { del: 1 } : s.freed && s.freed[a] ? { free: 1 } : null;   // removed / the admin freed the name
     if (p === 'sd') return C.seedPart ? C.seedPart(a, +b) : null;   // the wells' data, in parts, for the web version
     if (p === 'pj') { const L = s.jobs && s.jobs[a]; if (!L) return null; const i = findFromEnd(L, b); return i < 0 ? null : clone(L[i]); }
     if (p === 'a') { const i = findFromEnd(s.audit, a); return i < 0 ? null : clone(s.audit[i]); }
@@ -42,6 +42,8 @@
     if (p === 'lk') return s.locks && s.locks[a] ? clone(s.locks[a]) : null;   // an account locked after 7 wrong passwords (only the admin opens it)
     if (p === 'dv') return s.devst && s.devst[a] ? clone(s.devst[a]) : null;   // the admin stopped / brought back a device
     if (p === 'sec') return s.sec ? clone(s.sec) : null;                       // the admin closed / opened the old shared key
+    if (p === 'mv') return s.mfv && s.mfv[a] ? clone(s.mfv[a]) : null;         // a manifold's valves as they really are (the admin sets them)
+    if (p === 'mq') return s.mfq && s.mfq[a] ? clone(s.mfq[a]) : null;         // an engineer asks the admin to change a manifold's valves
     return null;
   }
   // a record written by a person who was removed (their old phone): keep the values, drop the name
@@ -69,14 +71,17 @@
     if (p === 'u') {   // a removed person never comes back
       if (!d || (s.gone && s.gone[root.L.uhash(a)])) return;
       if (d.nph) { const o = s.users[a]; d = Object.assign({}, d); delete d.nph; if (o && o.ph && (o.pt || 0) === (d.pt || 0)) d.ph = o.ph; }   // the sheet keeps other people's password; a known one stays if it did not change
+      else if (!d.ph) { const o = s.users[a]; if (o && o.ph && (o.pt || 0) === (d.pt || 0)) d = Object.assign({}, d, { ph: o.ph }); }   // the admin activated him / changed his job (the admin's phone has no password hash)
       s.users[a] = d; return;
     }
     if (p === 'lk') { s.locks = s.locks || {}; if (d && d.on) s.locks[a] = d; else delete s.locks[a]; return; }
     if (p === 'dv') { s.devst = s.devst || {}; if (d) s.devst[a] = d; else delete s.devst[a]; return; }
     if (p === 'sec') { if (d) s.sec = d; return; }
+    if (p === 'mv') { s.mfv = s.mfv || {}; if (d && d.v) s.mfv[a] = d; return; }
+    if (p === 'mq') { s.mfq = s.mfq || {}; if (d) s.mfq[a] = d; else delete s.mfq[a]; return; }
     if (UMAP[p]) { const m = s[UMAP[p]] || (s[UMAP[p]] = {}); if (d && !(s.gone && s.gone[root.L.uhash(a)])) m[a] = d; else delete m[a]; return; }
     if (p === 'sd') { if (C.onSeed) C.onSeed(a, +b, d); return; }
-    if (p === 'ux') { if (d && d.del) { s.gone = s.gone || {}; s.gone[a] = 1; if (C.onGone) C.onGone(a); } return; }
+    if (p === 'ux') { if (d && d.del) { s.gone = s.gone || {}; s.gone[a] = 1; if (s.freed) delete s.freed[a]; if (C.onGone) C.onGone(a); } else if (d && d.free) { if (s.gone) delete s.gone[a]; s.freed = s.freed || {}; s.freed[a] = Date.now(); } return; }
     if (p === 'pj') { s.jobs = s.jobs || {}; return upsert(s.jobs[a] || (s.jobs[a] = []), b); }
     if (p === 'a') return upsert(s.audit, a);
     if (p === 'rp') { s.reps = s.reps || {}; if (d) s.reps[a] = d; else delete s.reps[a]; }
@@ -90,7 +95,7 @@
   function mark(k, t, force) {
     if (!C) return; const y = st(); if (!y) return; t = t || Date.now();
     y.dirty[k] = t; if (force || k[0] !== 'a' || k[1] !== '|') y.mt[k] = t;
-    schedule(5000);
+    schedule(1500);   // a change goes out right away (a few changes in a row go together)
   }
   // every record on this phone: put(key, time written on it)
   function eachKey(put) {
@@ -110,12 +115,15 @@
     for (const u in s.users) if (!s.users[u]._seed) put('u|' + u, s.users[u].at);   // the admin account from the seed is on every phone already
     for (const p in UMAP) for (const u in s[UMAP[p]] || {}) put(p + '|' + u, s[UMAP[p]][u].t);
     for (const h in s.gone || {}) put('ux|' + h);
+    for (const h in s.freed || {}) put('ux|' + h, s.freed[h]);
     for (const u in s.locks || {}) put('lk|' + u, s.locks[u].t);
     for (const d in s.reps || {}) put('rp|' + d, s.reps[d].t);
     for (const id in s.tests || {}) put('wt|' + id, s.tests[id].t);
     for (const d in s.eng || {}) put('en|' + d, s.eng[d].t);
     for (const d in s.avs || {}) put('as|' + d, s.avs[d].t);
     for (const d in s.hfix || {}) for (const id in s.hfix[d]) put(`hf|${d}|${id}`, s.hfix[d][id].t);
+    for (const m in s.mfv || {}) put('mv|' + m, s.mfv[m].t);
+    for (const q in s.mfq || {}) put('mq|' + q, s.mfq[q].dt || s.mfq[q].t);
     for (const x of s.audit) { if (!x.id) x.id = 'a' + x.ts.toString(36) + Math.random().toString(36).slice(2, 6); put('a|' + x.id, x.ts); }
   }
   // first link (or the sheet was emptied): send everything on this phone
@@ -183,7 +191,7 @@
         const keys = Object.keys(y.dirty).sort((a, b) => y.dirty[a] - y.dirty[b]).slice(0, 300);
         const changes = keys.map(k => ({ k, t: y.dirty[k], u: S().me || '', d: C.meta(k, get(k)) }));
         const who = auth(y); if (!who) throw Object.assign(new Error('محتاج تكتب الباسورد مرة'), { auth: 'login' });
-        const res = await post(Object.assign({ dev: y.dev, cursor: y.cursor, changes, app: C.version, u: S().me || '' }, who));
+        const res = await post(Object.assign({ dev: y.dev, cursor: y.cursor, changes, app: C.version, u: S().me || '' }, y.push ? { push: y.push } : {}, who));   // push: where Firebase sends this phone's notifications
         y.auth = '';
         if (res.renew) y.tok = res.renew;   // the card renews itself every 30 days
         if (res.devs) y.adm = { devs: res.devs, locked: res.locked || [], legacy: res.legacy !== false, t: Date.now() };
@@ -213,8 +221,8 @@
     } catch (e) { y.err = e.message || String(e); y.net = !!e.net; if (e.auth) { y.auth = e.auth; if (e.auth === 'login') y.tok = ''; } return { ok: false, err: y.err, auth: e.auth || '' }; }
     finally {
       running = false; const m = manual || manualAsk; manualAsk = false; C.save(); C.onDone({ got, sent, cfgChanged, usersChanged, repChanged, manual: m });
-      // still something to send: try again soon (no network: every 20 seconds, so it goes as soon as the network is back)
-      if (Object.keys(y.dirty).length && !y.auth) schedule(!y.err ? 3000 : y.net ? 20000 : 60000);
+      // still something to send: try again soon (no network: every 10 seconds, so it goes as soon as the network is back)
+      if (Object.keys(y.dirty).length && !y.auth) schedule(!y.err ? 1500 : y.net ? 10000 : 30000);
     }
   }
   // forget modification times of old days (only recent days can still be edited)
@@ -240,8 +248,9 @@
     if (!s.sync.dev) s.sync.dev = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const W = root.CONFIG || {}; if (W.syncTok && W.syncDev && !s.sync.tok) { s.sync.tok = W.syncTok; s.sync.dev = W.syncDev; }   // the web version logged in before the app started
     moved();
-    setInterval(() => { if (!document.hidden && Date.now() - lastRun > 80000) run(false); }, 30000);
-    window.addEventListener('online', () => schedule(1000));
+    // the app open: what the other phones sent comes every minute (Google counts the sheet's reads a day, so not faster)
+    setInterval(() => { if (!document.hidden && Date.now() - lastRun > 60000) run(false); }, 15000);
+    window.addEventListener('online', () => schedule(300));
     document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(1500); });
     schedule(2000);
   }

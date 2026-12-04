@@ -132,8 +132,13 @@
 
   // ---------- export ----------
   // chemicals the admin can put on a well; the technician writes the tank level %
-  const CHEMS = [['SCI', 'Scale inhibitor'], ['COR', 'Corrosion inhibitor'], ['DEM', 'Demulsifier'], ['PAR', 'Paraffin (Wax) inhibitor'], ['MEOH', 'Methanol']];
+  // the first three: the technician writes the tank, the refill and the drums (the engineer the consumption);
+  // the rest: only the engineers see that the well has it, and where it goes in (downhole / surface)
+  const CHEMS = [['DEM', 'Demulsifier'], ['AF', 'Anti-foulant'], ['MEOH', 'Methanol'], ['SCI', 'Scale inhibitor'], ['COR', 'Corrosion inhibitor'], ['PAR', 'Paraffin (Wax) inhibitor']];
   const CHEM_N = Object.fromEntries(CHEMS), CHEM_MIN = 30;
+  const CHEM_AR = { DEM: 'كيميكال الفصل', AF: 'مانع الترسيب', MEOH: 'ميثانول', SCI: 'مانع السكيل', COR: 'مانع الكروجن', PAR: 'مانع الشمع' };
+  const CHEM_DATA = ['DEM', 'AF', 'MEOH'], isDataChem = c => CHEM_DATA.includes(c);
+  const CHEM_PT = { D: 'Downhole', S: 'Surface' };
   const chemMin = (cfg, c) => { const v = cfg && cfg.chemMin && cfg.chemMin[c]; return typeof v === 'number' ? v : CHEM_MIN; };
   const AREA_N = (seed, id) => (seed.areas.find(a => a.id === id) || { n: id }).n;
   function inRange(day, from, to) { return day >= from && day <= to; }
@@ -185,8 +190,9 @@
       for (const wid in C) {
         const w = byId[wid], x = C[wid]; if (!w || !sel.has(w.a)) continue;
         const codes = [...new Set(['v', 'f', 'dr', 'rt'].flatMap(p => Object.keys(x[p] || {})))];
-        for (const code of codes) { const g = p => (x[p] || {})[code] ?? '', lv = toNum(g('v')), mn = chemMin(S.cfg, code), dr = toNum(g('dr')), rt = toNum(g('rt'));
+        for (const code of codes) { const g = p => (x[p] || {})[code] ?? '', lv = toNum(g('v')), mn = chemMin(S.cfg, code), dr = toNum(g('dr')); let rt = toNum(g('rt'));
           if (lv == null && !g('f') && dr == null && rt == null) continue;
+          if (rt == null && w.cr && w.cr[code] != null) rt = w.cr[code];   // the engineer's consumption, kept on the well
           cr.push([{ date: day }, AREA_N(seed, w.a), w.n, w.t, CHEM_N[code] || code, lv == null ? null : { v: lv, warn: lv < mn }, mn, g('f'), dr, rt, x.byn || '', x.t ? hhmm(x.t) : '']); }
       }
     }
@@ -233,6 +239,6 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   }
-  const api = { srpFix, NOSCAN, INJM, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
+  const api = { srpFix, NOSCAN, INJM, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.L = api;
 })(typeof self !== 'undefined' ? self : this);

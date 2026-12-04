@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.37';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.38';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,17 +28,20 @@
 
   // ---------------- config ----------------
   let WELLS = [], WBY = {}, TANKS = SEED.tanks;
-  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'm'];   // what the engineer / admin can change on a well
+  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'm', 'ci', 'cr', 'g'];   // what the engineer / admin can change on a well
   function rebuildWells() {
     const pick = e => { const o = {}; if (e) for (const k of EDITK) if (k in e) o[k] = e[k]; return o; };
     const added = Object.values(S.cfg.newWells || {});
     // route order (r) from the coordinates and the KML roads; paper order (o) is kept for the PDF
     WELLS = SEED.wells.concat(added).map(w => Object.assign({}, w, pick(S.cfg.edits[w.id]))).sort((a, b) => (a.r ?? a.o) - (b.r ?? b.o) || a.o - b.o);
     WBY = Object.fromEntries(WELLS.map(w => [w.id, w]));
-    // every ESP / SRP well gets a diesel tank, also wells the admin added or changed to ESP / SRP
+    // every ESP / SRP well gets a diesel tank, also wells the admin added or changed to ESP / SRP.
+    // the engineer's generator choice wins: Mantrac or Khalda = diesel (a tank even on another type), Power House or none = no diesel, no tank
     const has = new Set(); for (const t of SEED.tanks) for (const id of t.w) has.add(id);
-    TANKS = SEED.tanks.concat(WELLS.filter(w => (w.t === 'ESP' || w.t === 'SRP') && !has.has(w.id)).map(w => ({ id: 'ta-' + w.id, a: w.a, place: w.n, code: '', cap: null, w: [w.id], grp: '', chk: 1, auto: 1 })));
+    const noD = w => !!(w && w.g && !GEN_D(w.g));
+    TANKS = SEED.tanks.filter(t => !t.w.length || t.w.some(id => !noD(WBY[id]))).concat(WELLS.filter(w => !has.has(w.id) && (w.g ? GEN_D(w.g) : (w.t === 'ESP' || w.t === 'SRP'))).map(w => ({ id: 'ta-' + w.id, a: w.a, place: w.n, code: '', cap: null, w: [w.id], grp: '', chk: 1, auto: 1 })));
   }
+  const GENS = [['', 'مش متحدد'], ['MT', 'Mantrac (إيجار)'], ['KH', 'خالدة'], ['PH', 'Power House'], ['NO', 'مفيش مولد']], GEN_N = Object.fromEntries(GENS), GEN_D = g => g === 'MT' || g === 'KH';
   const SEEDX = () => Object.assign({}, SEED, { tanks: TANKS });
   const H = () => S.cfg.prodDayStart;
   const curDay = () => L.prodDay(Date.now(), H());
@@ -85,6 +88,7 @@
   function dayObj(day) { const D = S.days[day] || (S.days[day] = { r: {}, d: {}, p: {}, c: {} }); if (!D.c) D.c = {}; return D; }
   const dayGet = day => S.days[day] || { r: {}, d: {}, p: {}, c: {} };
   const chemOf = (day, wid) => { const x = (dayGet(day).c || {})[wid]; return x && x.v ? x.v : {}; };
+  const dataCh = w => (w.ch || []).filter(L.isDataChem), injCh = w => (w.ch || []).filter(c => !L.isDataChem(c));   // the technician's chemicals / the engineers' injection only
   function prevReading(wid, day) { const ds = Object.keys(S.days).filter(d => d < day).sort().reverse(); for (const d of ds) { const r = S.days[d].r[wid]; if (r && L.isDone(r)) return { d, r }; } return null; }
   function audit(ref, refn, f, a, b, day, why) { const u = me(), aid = 'a' + uid(); S.audit.push({ id: aid, ts: Date.now(), by: S.me, byn: u ? u.name : '', day, ref, refn, f, a, b, why: why || '' }); mark('a|' + aid); if (S.audit.length > 20000) S.audit.splice(0, S.audit.length - 20000); return aid; }
   // the well screen saves each box when you leave it: one line in the change log per box per visit, from the value it had before the visit
@@ -135,7 +139,7 @@
     const prev = prevReading(w.id, day);
     const ck = L.checks(w, r, prev && prev.r, S.cfg);
     for (const t of tanksOf(w.id)) { const x = dayGet(day).d[t.id]; const v = x && L.toNum(x.v); if (v != null && v < S.cfg.dieselMin) ck.push(`ديزل ${t.code || t.place} ${v}%`); }
-    const cv = chemOf(day, w.id); for (const c of w.ch || []) { const v = L.toNum(cv[c]); if (v != null && v < L.chemMin(S.cfg, c)) ck.push(`${L.CHEM_N[c] || c} ${v}%`); }
+    const cv = chemOf(day, w.id); for (const c of dataCh(w)) { const v = L.toNum(cv[c]); if (v != null && v < L.chemMin(S.cfg, c)) ck.push(`${L.CHEM_N[c] || c} ${v}%`); }
     const after = open ? 0 : restartAt(w.id, day), p = L.progress(w, r, S.cfg, after);
     return { r, open, done: !!open || p.done, p, after, ck };
   }
@@ -151,7 +155,7 @@
     for (const w of visibleWells(aid)) { total++; const s = wellState(w, day); if (s.done) done++; if (s.open) down++; if (s.ck.length) warn++; }
     const D = dayGet(day); let dl = 0;
     for (const t of TANKS) if (t.a === aid) { const x = D.d[t.id]; const v = x && L.toNum(x.v); if (v != null && v < S.cfg.dieselMin) dl++; }
-    let cl = 0; for (const w of visibleWells(aid)) { const cv = chemOf(day, w.id); for (const c of w.ch || []) { const v = L.toNum(cv[c]); if (v != null && v < L.chemMin(S.cfg, c)) cl++; } }
+    let cl = 0; for (const w of visibleWells(aid)) { const cv = chemOf(day, w.id); for (const c of dataCh(w)) { const v = L.toNum(cv[c]); if (v != null && v < L.chemMin(S.cfg, c)) cl++; } }
     return { done, total, down, warn, dl, cl };
   }
 
@@ -279,7 +283,7 @@
   }
   function loginAs(u) {
     closeModal(); PICK = null; S.me = u; S.ui.here = [...new Set([...(S.ui.here || []), u])]; VDAY = null; V = { v: 'home' }; save(); render();
-    const x = me(); if (x && !isPending(x)) { toast('أهلاً ' + (isAdmin() ? x.name : firstName(x.name))); if (isAdmin() || x.role === 'eng') publishSeed(); }
+    const x = me(); if (x && !isPending(x)) { setTimeout(pushInit, 1500); toast('أهلاً ' + (isAdmin() ? x.name : firstName(x.name))); if (isAdmin() || x.role === 'eng') publishSeed(); }
   }
   // forgot the password: a request goes to the admin, he sends a code on WhatsApp, the code + a new password open the account
   function vForgot() {
@@ -352,7 +356,21 @@
       ${ap ? waA(ap, msg, 'ابعت للأدمن على الواتساب', 'wide') : ''}
       <label class="lab" style="margin-top:14px">كود التفعيل</label><div class="pinrow"><input id="ac" inputmode="numeric" maxlength="4" autocomplete="one-time-code"></div>
       <button class="btn pen wide" data-act="activate">فعّل</button><p class="mute" style="margin:10px 0 0" data-sync>${syncLine()}</p></div>
+      <div class="card"><h3 style="margin:0 0 6px">الأدمن فعّلك من غير كود؟</h3><p class="mute" style="margin-top:0">اكتب الباسورد بتاعك وادخل.</p>
+      <div class="pinrow"><input id="awp" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password"></div><button class="btn wide" data-act="waitlogin">ادخل</button></div>
       <button class="btn wide" data-act="logout">خروج</button></main>`;
+  }
+  // activated by the admin without a code: the sheet checks the password and gives this phone its card
+  async function waitLogin() {
+    const k = L.normNum((($('#awp') || {}).value || '').trim()); if (!/^\d{4}$/.test(k)) return toast('الباسورد 4 أرقام');
+    const b = $('[data-act=waitlogin]'); busyBtn(b, 'بيتأكد من الشيت…'); let r;
+    try { r = await SYNC.authOp('login', { idf: S.me, pin: k }); } catch (e) { busyBtn(b, ''); return toast('مفيش نت. جرّب تاني لما يبقى فيه نت'); }
+    busyBtn(b, ''); const p = $('#awp'); if (p) p.value = '';
+    if (r.ok) { putUsers(r.users); save(); WAITING = false; V = { v: 'home' }; render(); SYNC.run(false); setTimeout(pushInit, 1500); return toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
+    if (r.err === 'wait') return toast('الأدمن لسه مفعّلش حسابك');
+    if (r.err === 'pin') return toast('الباسورد غلط' + leftTxt(r.left));
+    if (r.err === 'locked') return lockedBox(S.me);
+    return toast('مقدرش: ' + r.err);
   }
   async function doActivate() {
     if (lockedOut()) return;
@@ -427,6 +445,7 @@
     h += us.map(u => `<div class="urow"><div class="nm"><b>${esc(u.name)}</b>${isPending(u) ? ' <span class="tag new">مستني التفعيل</span>' : ''}<small><bdi dir="ltr">${esc(u.u)}</bdi> · <bdi dir="ltr">${esc(u.phone || '')}</bdi>${u.emp ? ' · ' + esc(u.emp) : ''}</small></div>
       <div class="uact">${u.u === ADM() ? '<span class="urole">أدمن · كل الصلاحيات</span>' : `<select class="in" data-role="${ua(u)}" aria-label="الوظيفة">${ROLES.map(([r, l]) => `<option value="${r}" ${roleOf(u) === r ? 'selected' : ''}>${l}</option>`).join('')}</select>`}<button class="btn sm" data-act="uedit" data-u="${ua(u)}">تعديل</button></div></div>`).join('') || '<p class="empty">مفيش حد بالاسم ده</p>';
     h += `</section><p class="mute">فني: القرايات والعينات. رئيس ورشة: وكمان توزيعة الأفراد. مهندس: وكمان كل حاجة في الآبار (بير جديد، النوع، الخانات الإجبارية، الإعدادات، التقارير، Avocet، تعديل الأيام اللي فاتت)، والصيانات والشغل والمهام. الأدمن: كل ده، وزيادة عليه المستخدمين والربط بالشيت.</p>`;
+    if (isAdmin() && Object.keys(S.gone || {}).length) h += `<section class="sec"><h3>اسم مستخدم اتمسح <small>يتسجل بيه تاني</small></h3><p class="mute" style="margin:0 2px 8px">الأسماء اللي اتمسحت محفوظة متشفّرة، فاكتب الاسم زي ما كان مكتوب. لما تحرّره، أي حد يقدر يعمل حساب جديد بيه.</p><div class="two"><input class="in" id="ufree" dir="ltr" autocapitalize="off" autocomplete="off" placeholder="user name"><button class="btn" data-act="ufree">حرّر الاسم</button></div></section>`;
     return h + '</main>' + tabs('settings');
   }
   function userBox(id) {
@@ -474,6 +493,7 @@
     }
     h += cardBanner();
     if (isAdmin()) { const ev = secEvents(); if (ev.length) h += `<button class="banner bad wide" data-act="go" data-v="users">تنبيه أمان: ${esc(ev.map(e => e.short).join(' · '))} ← راجع</button>`; }
+    if (isAdmin()) for (const m of SEED.mfd || []) { const n = mfPending(m.id).length; if (n) h += `<button class="banner info wide" data-act="mfopen" data-m="${m.id}">${n === 1 ? 'طلب' : n + ' طلبات'} تغيير بلوف في <bdi dir="ltr">${esc(m.n)}</bdi> ${n === 1 ? 'مستني' : 'مستنيين'} موافقتك ←</button>`; }
     if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${n === 1 ? 'طلب' : n + ' طلبات'} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
     if (canWells()) h += `<div class="card"><label class="lab">اليوم اللي بتشوفه <em>(المهندس والأدمن بس يقدروا يفتحوا أيام فاتت ويعدّلوها)</em></label><input class="in" type="date" id="vday" value="${d}" max="${curDay()}"></div>`;
     else if (d !== curDay()) VDAY = null;
@@ -509,7 +529,7 @@
     const d = viewDay(), st = areaStats(a.id, d), tab = V.tab || 'wells';
     const D = dayGet(d), tks = areaTanks(a.id), pts = SEED.points.filter(p => p.a === a.id);
     const nT = tks.length, tDone = tks.filter(t => D.d[t.id] && D.d[t.id].v !== '').length;
-    const chW = visibleWells(a.id).filter(w => (w.ch || []).length), nC = chW.reduce((n, w) => n + w.ch.length, 0), cDone = chW.reduce((n, w) => { const cv = chemOf(d, w.id); return n + w.ch.filter(c => (cv[c] ?? '') !== '').length; }, 0);
+    const chW = visibleWells(a.id).filter(w => dataCh(w).length), nC = chW.reduce((n, w) => n + dataCh(w).length, 0), cDone = chW.reduce((n, w) => { const cv = chemOf(d, w.id); return n + dataCh(w).filter(c => (cv[c] ?? '') !== '').length; }, 0);
     const nP = pts.reduce((n, p) => n + p.h.length, 0), pDone = pts.reduce((n, p) => n + p.h.filter(hd => D.p[p.id] && (D.p[p.id].h[hd || '-'] ?? '') !== '').length, 0);
     const pl = planFor(d, a.id), todo = pl.tasks.filter(t => !t.done).length + pl.maint.length + pl.work.length;
     const nu = unseen(d, [a.id]).length, smp = S.samples.filter(s => s.day === d && sampleArea(s) === a.id), sW = smp.filter(s => s.kind === 'W').length;
@@ -700,8 +720,9 @@
   function areaPress(a, d) {
     const D = dayGet(d), ro = editable() ? '' : 'disabled';
     const ps = SEED.points.filter(p => p.a === a.id).sort((x, y) => x.o - y.o);
-    if (!ps.length) return '<p class="empty">مفيش نقط ضغط في المنطقة دي</p>';
-    let h = `<button class="btn wa2 wide" style="margin-top:12px" data-act="pimg">${ic('share')} ابعت المانيفولد صورة</button>`; const kinds = [...new Set(ps.map(p => p.kind))];
+    const mb = mfdsOf(a.id).map(m => `<button class="btn wide mfbtn" data-act="mfopen" data-m="${m.id}"><span>رسمة <bdi dir="ltr">${esc(m.n)}</bdi></span><small>${canPlan() ? 'البلوف والسبريتورات' : 'البلوف'}${isAdmin() && mfPending(m.id).length ? ` · <b class="nbdg">${mfPending(m.id).length}</b> طلب` : ''}</small></button>`).join('');
+    if (!ps.length) return mb + '<p class="empty">مفيش نقط ضغط في المنطقة دي</p>';
+    let h = mb + `<button class="btn wa2 wide" style="margin-top:12px" data-act="pimg">${ic('share')} ابعت المانيفولد صورة</button>`; const kinds = [...new Set(ps.map(p => p.kind))];
     for (const k of kinds) {
       h += `<section class="sec"><h3>${esc(k)}</h3>`;
       for (const p of ps.filter(x => x.kind === k)) for (const hd of p.h) {
@@ -712,10 +733,86 @@
     }
     return h;
   }
+  // ---------------- a manifold's drawing: the valves as they really are (the admin approves), and the engineers' try ----------------
+  const mfdsOf = aid => (SEED.mfd || []).filter(m => m.a === aid);
+  const mfOf = id => (SEED.mfd || []).find(m => m.id === id);
+  const mfApproved = m => { const x = S.mfv && S.mfv[m.id]; return { v: MF.full(m, x && x.v), t: x ? x.t : 0, byn: x ? x.byn : '', rq: x ? x.rq : '' }; };
+  const mfPending = id => Object.values(S.mfq || {}).filter(q => q.m === id && q.st === 'p').sort((a, b) => a.t - b.t);
+  const mfTry = m => { const T = (S.ui.mft = S.ui.mft || {}); return MF.full(m, T[m.id] || mfApproved(m).v); };
+  const VST = { OP: 'مفتوح', CL: 'مقفول' };
+  const mfChList = (m, ch) => Object.keys(ch).map(id => `<bdi dir="ltr" class="vch">${esc(id)} ${ch[id] === 'OP' ? '<b class="op">OP</b>' : '<b class="cl">CL</b>'}</bdi>`).join('، ');
+  // a well's oil, water and gas: its newest test (from the reports, or the one that came with the drawing), if it is flowing
+  function mfRate(x) {
+    const w = WBY[x.w], off = why => ({ on: false, why, oil: 0, water: 0, gas: 0 });
+    if (!w) return off('مش في البرنامج');
+    if (w.t === 'WIW' || w.t === 'WSW') return off('مش بير زيت');
+    if (w.hid) return off('مقفول (مخفي عن الفنيين)');
+    if (L.openEvent(S.dt, w.id)) return off('واقف دلوقتي');
+    const a = S.tests && S.tests[w.id], b = x.t, t = a && (!b || (a.d || '') >= (b.d || '')) ? a : b;
+    if (!t || !((t.bfpd || 0) > 0 || (t.bopd || 0) > 0)) return off('مفيش تست');
+    const oil = t.src !== 'xl' && t.bopd != null ? t.bopd : (t.bfpd || 0) * (1 - (t.wc || 0) / 100), water = Math.max(0, (t.bfpd || 0) - oil);
+    return { on: true, oil, water, gas: t.gas || 0, t };
+  }
+  const fmtN = (x, dp) => x == null ? '' : Number(x).toLocaleString('en', { minimumFractionDigits: dp || 0, maximumFractionDigits: dp || 0 });
+  function mfResults(m, st, ap) {
+    const A = MF.alloc(m, st, mfRate), B = ap ? MF.alloc(m, ap, mfRate) : null, sn = k => (m.sinks.find(s => s.k === k) || { n: k }).n;
+    const was = (k, f, dp) => { if (!B) return ''; const b = k === '_b' ? B.blocked : B.sinks[k], a = k === '_b' ? A.blocked : A.sinks[k]; return Math.abs(a[f] - b[f]) > 0.005 ? `<small>كان ${fmtN(b[f], dp)}</small>` : ''; };
+    const row = (k, nm, x, cls) => { const g = x.oil + x.water; return `<tr class="${cls || ''}"><th>${nm}</th><td>${fmtN(x.oil)}${was(k, 'oil')}</td><td>${fmtN(x.water)}${was(k, 'water')}</td><td>${g ? fmtN(x.water / g * 100, 1) + '%' : ''}</td><td>${fmtN(x.gas, 3)}${was(k, 'gas', 3)}</td><td>${x.n}</td></tr>`; };
+    const tot = { oil: 0, water: 0, gas: 0, n: 0 }; for (const k in A.sinks) for (const f in tot) tot[f] += A.sinks[k][f];
+    let h = `<section class="sec"><h3>السبريتورات <small>من آخر تست لكل بير</small></h3><div class="mft"><table><thead><tr><th></th><th>BOPD</th><th>BWPD</th><th>W.C</th><th>MMSCFD</th><th>آبار</th></tr></thead><tbody>`;
+    for (const s of m.sinks) h += row(s.k, `<bdi dir="ltr">${esc(s.n)}</bdi>`, A.sinks[s.k]);
+    if (A.blocked.n || (B && B.blocked.n)) h += row('_b', 'مالهاش مخرج', A.blocked, 'bad');
+    h += `<tr class="tot"><th>المجموع</th><td>${fmtN(tot.oil)}</td><td>${fmtN(tot.water)}</td><td>${tot.oil + tot.water ? fmtN(tot.water / (tot.oil + tot.water) * 100, 1) + '%' : ''}</td><td>${fmtN(tot.gas, 3)}</td><td></td></tr></tbody></table></div>`;
+    if (A.blocked.n) h += `<div class="banner bad">${A.blocked.n} ${A.blocked.n === 1 ? 'بير مالوش' : 'آبار مالهاش'} مخرج بالبلوف دي: ${A.wells.filter(x => x.go.k === 'blocked').map(x => esc((WBY[x.x.w] || { n: x.x.w }).n)).join('، ')}</div>`;
+    h += `</section><section class="sec"><h3>الآبار <small>كل بير رايح فين</small></h3><div class="mft"><table><thead><tr><th>البير</th><th>Inlet</th><th>رايح فين</th><th>BOPD</th><th>التست</th></tr></thead><tbody>`;
+    for (const x of A.wells) {
+      const w = WBY[x.x.w] || { n: x.x.w }, g = x.go;
+      const to = g.k === 'flow' ? g.to.map(k => `<bdi dir="ltr">${esc(sn(k))}</bdi>`).join(' + ') + (g.to.length > 1 ? ' <small>(بالتساوي)</small>' : '')
+        : g.k === 'blocked' ? '<b class="cl">مالوش مخرج</b>' : g.k === 'shut' ? `بلف الخط مقفول <small><bdi dir="ltr">${esc(g.why.join(' · '))}</bdi></small>` : `<span class="mute">${esc(g.why)}</span>`;
+      h += `<tr class="${g.k === 'flow' ? '' : 'off'}"><th><bdi dir="ltr">${esc(w.n)}</bdi></th><td>${x.x.in}</td><td>${to}</td><td>${x.f.on ? fmtN(x.f.oil) : ''}</td><td>${x.f.t ? `<small>${esc(x.f.t.d ? x.f.t.d.slice(8, 10) + '/' + x.f.t.d.slice(5, 7) : '')}${x.f.t.src === 'xl' ? ' · الإكسل' : ''}</small>` : ''}</td></tr>`;
+    }
+    return h + '</tbody></table></div></section>';
+  }
+  function mfRedraw() { const w = $('#mfw'), x = w ? w.scrollLeft : 0, y = w ? w.scrollTop : 0, sy = window.scrollY; render(); const w2 = $('#mfw'); if (w2) { w2.scrollLeft = x; w2.scrollTop = y; } window.scrollTo(0, sy); }
+  function vMfd() {
+    const m = mfOf(V.m); if (!m) { V = { v: 'home' }; return vHome(); }
+    const eng = canPlan(), adm = isAdmin(), ap = mfApproved(m), st = eng ? mfTry(m) : ap.v, ch = MF.diff(m, ap.v, st), nch = Object.keys(ch).length;
+    const z = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1);
+    let h = `<header class="top slim"><div class="wrap"><button class="ib" data-act="mfback" aria-label="رجوع">${ic('back')}</button><div class="tt"><h1><bdi dir="ltr">${esc(m.n)}</bdi></h1></div></div></header><main class="wrap mfd">`;
+    h += `<p class="mute" style="margin:10px 2px 6px">البلوف زي ما هي في الموقع: ${ap.t ? `اتعدلت ${esc(L.stamp(ap.t))}${ap.byn ? ' · ' + esc(ap.byn) : ''}` : 'زي شيت الإكسل (3 ديسمبر)'}.${eng ? (adm ? ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام، ولما تعتمد يبقى ده الوضع عند الكل.' : ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام. التغيير على موبايلك بس، ولو عاوزه يتعمل ابعت طلب للأدمن.') : ''}</p>`;
+    h += `<div class="mfzoom"><button class="btn sm" data-act="mfz" data-v="-1" aria-label="صغّر">−</button><button class="btn sm" data-act="mfz" data-v="0">على قد الشاشة</button><button class="btn sm" data-act="mfz" data-v="1" aria-label="كبّر">+</button></div>`;
+    h += `<div class="mfwrap" id="mfw"><div class="mfin" style="width:${Math.round(z * 100)}%">${MF.svg(m, st, { mark: ch, tap: true })}</div></div>`;
+    h += `<p class="mfinfo" id="mfinfo">${eng ? 'دوس على البلف عشان تقفله أو تفتحه. اللي عليه دايرة صفرا اتغير عن الموقع.' : 'دوس على أي بلف تعرف اسمه.'}</p>`;
+    if (eng && nch) h += `<div class="card mfch"><b>غيّرت ${nch === 1 ? 'بلف واحد' : nch + ' بلوف'} عن الموقع:</b> ${mfChList(m, ch)}<div class="btns" style="margin-top:10px"><button class="btn" data-act="mfreset">رجّعها زي الموقع</button>${adm ? '<button class="btn pen" data-act="mfok">اعتمد الوضع ده</button>' : '<button class="btn pen" data-act="mfask">اطلب موافقة الأدمن</button>'}</div></div>`;
+    if (eng) {
+      const qs = Object.values(S.mfq || {}).filter(q => q.m === m.id && (q.st === 'p' || Date.now() - (q.dt || q.t) < 7 * 864e5)).sort((a, b) => (b.st === 'p') - (a.st === 'p') || b.t - a.t);
+      if (qs.length) {
+        h += `<section class="sec"><h3>طلبات تغيير البلوف</h3>`;
+        for (const q of qs) {
+          const tg = q.st === 'p' ? '<span class="tag job">مستني الأدمن</span>' : q.st === 'ok' ? '<span class="tag">اتوافق عليه</span>' : q.st === 'no' ? '<span class="tag bad">اترفض</span>' : '<span class="tag">اتسحب</span>';
+          h += `<div class="req"><div class="nm"><b>${esc(q.byn || '')}</b> ${tg}<small>${esc(L.stamp(q.t))} · ${mfChList(m, q.ch || {})}</small>${q.note ? `<small>${esc(q.note)}</small>` : ''}${q.st !== 'p' && q.dbyn ? `<small>${esc(q.dbyn)} · ${esc(L.stamp(q.dt))}</small>` : ''}</div>`;
+          if (q.st === 'p') h += `<div class="btns"><button class="btn sm" data-act="mfqview" data-q="${q.id}">شوف الأرقام</button>${adm ? `<button class="btn sm pen" data-act="mfqok" data-q="${q.id}">وافق</button><button class="btn sm danger" data-act="mfqno" data-q="${q.id}">ارفض</button>` : q.by === S.me ? `<button class="btn sm" data-act="mfqdel" data-q="${q.id}">اسحب الطلب</button>` : ''}</div>`;
+          h += '</div>';
+        }
+        h += '</section>';
+      }
+      h += mfResults(m, st, nch ? ap.v : null);
+    }
+    return h + '</main>';
+  }
+  // the admin: the valves as they really are from now on (from a request, or his own try)
+  function mfApply(m, v, q) {
+    if (!isAdmin()) return; const ap = mfApproved(m), ch = MF.diff(m, ap.v, v), u = me(), now = Date.now();
+    S.mfv = S.mfv || {}; S.mfv[m.id] = { v: MF.full(m, v), t: now, by: S.me, byn: u ? u.name : '', rq: q ? q.id : '' }; mark('mv|' + m.id);
+    if (q) { S.mfq[q.id] = Object.assign({}, q, { st: 'ok', dt: now, dby: S.me, dbyn: u ? u.name : '' }); mark('mq|' + q.id); }
+    audit('mfd|' + m.id, m.n, 'البلوف', Object.keys(ch).map(id => `${id} ${ap.v[id]}`).join('، '), Object.keys(ch).map(id => `${id} ${ch[id]}`).join('، '), curDay(), q ? 'طلب ' + (q.byn || '') : '');
+    if (S.ui.mft) delete S.ui.mft[m.id];
+    save(); render(); toast('اتعتمد. البلوف دي بقت الوضع عند الكل');
+  }
   const areaTanks = aid => TANKS.filter(t => t.a === aid && (!t.w.length || t.w.some(id => WBY[id] && !WBY[id].hid)));
   function areaDiesel(a, d) {
     const D = dayGet(d), ro = editable() ? '' : 'disabled';
-    const ts = areaTanks(a.id), chW = visibleWells(a.id).filter(w => (w.ch || []).length);
+    const ts = areaTanks(a.id), chW = visibleWells(a.id).filter(w => dataCh(w).length);
     if (!ts.length && !chW.length) return '<p class="empty">مفيش تانكات في المنطقة دي</p>';
     if (!ts.length) return chemSection(chW, d, ro);
     const places = []; for (const t of ts) { let p = places.find(x => x.n === t.place); if (!p) places.push(p = { n: t.place, t: [] }); p.t.push(t); }
@@ -731,8 +828,8 @@
   }
   function chemSection(ws, d, ro) {
     if (!ws.length) return '';
-    let h = `<section class="sec"><h3>الكيميكال <small>التانك، التفويل، البراميل، الاستهلاك</small></h3>`;
-    for (const w of ws) h += `<p class="chwn">${esc(w.n)}</p>` + w.ch.map(c => chemBlock(w, c, d, ro)).join('');
+    let h = `<section class="sec"><h3>الكيميكال <small>التانك، التفويل، البراميل${canWells() ? '، الاستهلاك' : ''}</small></h3>`;
+    for (const w of ws) h += `<p class="chwn">${esc(w.n)}</p>` + dataCh(w).map(c => chemBlock(w, c, d, ro)).join('');
     return h + '</section>';
   }
   // ---------------- المتابعة: people, today's maintenance, work on wells, tasks ----------------
@@ -1108,7 +1205,7 @@
     wpRefresh(); if (WP.onPick) WP.onPick();
   }
   // generator maintenance only on wells that have a generator: ESP, SRP, WSW, or a diesel tank
-  const hasGen = w => !!w && (['ESP', 'SRP', 'WSW'].includes(w.t) || tanksOf(w.id).length > 0);
+  const hasGen = w => !!w && (w.g ? GEN_D(w.g) : (['ESP', 'SRP', 'WSW'].includes(w.t) || tanksOf(w.id).length > 0));
   let MPA = null, MPK = null;
   function planPool(k, mk) {
     let ws = (MPA ? [MPA] : SEED.areas.map(a => a.id)).flatMap(visibleWells);
@@ -1275,10 +1372,11 @@
     const pv = p => { const q = prevChem(w.id, p, c, d); return q !== '' ? `آخر مرة ${esc(p === 'f' ? hmWords(q) : q)}` : ''; };
     const da = `data-chw="${w.id}" data-chc="${c}"`, ft = g('f');
     let ti = timeInput(`cft-${w.id}-${c}`, ft ? tsOfHM(d, ft) : null, ro ? '' : `<button type="button" class="btn sm chnow" data-act="chnow" ${da}>دلوقتي</button>`).replace('<div class="tin"', `<div class="tin" ${da} data-chp="f"`); if (ro) ti = ti.replace(/<input /g, '<input disabled ').replace(/<button /g, '<button disabled ');
-    return `<div class="chb"><div class="irow"><span class="nm"><bdi dir="ltr">${esc(L.CHEM_N[c] || c)}</bdi><small>نسبة التانك · تنبيه تحت ${mn}%</small></span><input inputmode="decimal" ${da} data-chp="v" value="${esc(v)}" class="${n != null && n < mn ? 'low' : ''}" ${ro}><span class="u">%</span></div>
+    const cr = (w.cr || {})[c] ?? '', rtBox = canWells() ? `<label class="chf"><span class="lab">معدل الاستهلاك <em>لتر/يوم</em></span><input class="in" inputmode="decimal" data-chr="${c}" data-chw="${w.id}" value="${esc(cr)}" placeholder="${esc(prevChem(w.id, 'rt', c, d))}" ${canWells() ? '' : 'disabled'}></label>` : '';
+    return `<div class="chb"><div class="irow"><span class="nm"><bdi dir="ltr">${esc(L.CHEM_N[c] || c)}</bdi><small>${esc(L.CHEM_AR[c] || '')} · نسبة التانك · تنبيه تحت ${mn}%</small></span><input inputmode="decimal" ${da} data-chp="v" value="${esc(v)}" class="${n != null && n < mn ? 'low' : ''}" ${ro}><span class="u">%</span></div>
       <div class="chx"><div class="chf"><span class="lab">وقت التفويل</span><div class="chtw">${ti}</div><span class="prev">${ft ? '' : pv('f')}</span></div>
       <div class="two"><label class="chf"><span class="lab">عدد البراميل على البير</span><input class="in" inputmode="numeric" ${da} data-chp="dr" value="${esc(g('dr'))}" placeholder="${esc(prevChem(w.id, 'dr', c, d))}" ${ro}></label>
-      <label class="chf"><span class="lab">معدل الاستهلاك <em>لتر/يوم</em></span><input class="in" inputmode="decimal" ${da} data-chp="rt" value="${esc(g('rt'))}" placeholder="${esc(prevChem(w.id, 'rt', c, d))}" ${ro}></label></div></div></div>`;
+      ${rtBox}</div></div></div>`;
   }
   function renderForm() {
     const w = FM.w, T = L.TYPES[w.t], d = viewDay(), ro = formRo() ? 'disabled' : '';
@@ -1287,7 +1385,7 @@
     const sub = [T.n, w.sec !== T.n ? w.sec : '', w.p ? 'في الورقة: ' + w.p : ''].filter(Boolean).join(' · ');
     let h = `<header class="fhead"><div class="wrap"><button class="ib" data-act="fclose" aria-label="رجوع">${ic('back')}</button><div class="tt"><h2 class="fname">${esc(w.n)}</h2><p class="sub">${esc(sub)}</p></div><span class="fsv" id="fsv" aria-live="polite"></span></div></header><div class="fbody"><div class="wrap">`;
     h += statusHtml(w, ro);
-    if (canWells()) h += `<button class="linkbtn" data-act="wedit" data-w="${w.id}">✎ بيانات البير: النوع، التارجت، الفاكتور، يظهر ولا لأ، الكيميكال</button>`;
+    if (canWells()) h += `<button class="linkbtn" data-act="wedit" data-w="${w.id}">✎ بيانات البير: النوع، التارجت، الفاكتور، يظهر ولا لأ، المولد، الكيميكال</button>`;
     if (w.hid) h += `<div class="banner">البير ده مخفي عن الفنيين. لو سجلت قراية، المهندس والأدمن هيعرفوا.</div>`;
     if (w.t === 'GL') h += `<div class="banner info">العداد: <b>${esc(w.m || (w.k > 0 ? 'Orifice' : '—'))}</b>${w.k > 0 ? ` · Factor ${w.k}` : ' · قراية مباشرة'}${w.tg ? ` · التارجت ${w.tg}` : ''}</div>`;
     if (w.disc) h += `<div class="banner">العداد Disconnected. القرايات مش إجبارية، اكتب اللي حصل في الكومنت.</div>`;
@@ -1295,11 +1393,12 @@
     h += `<div id="need">${needHtml(w)}</div><div class="grid">${fs.map(k => fieldHtml(w, k, prev, ro, rq)).join('')}</div>${injmHtml(w, ro)}<div id="calc">${calcHtml(w)}</div>`;
     const tk = tanksOf(w.id), D = dayGet(d);
     if (tk.length) {
-      h += `<p class="flab">الديزل</p><section class="sec" style="margin-top:0">`;
+      h += `<p class="flab">الديزل${w.g ? ' · مولد ' + esc(GEN_N[w.g]) : ''}</p><section class="sec" style="margin-top:0">`;
       for (const [i, t] of tk.entries()) { const x = D.d[t.id], v = x ? x.v : '', n = L.toNum(v); h += `<div class="irow"><span class="nm">${tk.length > 1 ? 'تانك ' + (i + 1) : 'التانك'}<small>${esc(t.code || 'من غير كود')}${t.cap ? ' · ' + t.cap.toLocaleString('en') + ' لتر' : ''}${t.w.length > 1 ? ' · مشترك مع ' + t.w.filter(x => x !== w.id).map(x => WBY[x] ? esc(WBY[x].n) : '').join(' + ') : ''}</small></span><input inputmode="decimal" data-ftk="${t.id}" value="${esc(v)}" class="${n != null && n < S.cfg.dieselMin ? 'low' : ''}" ${ro}><span class="u">%</span></div>`; }
       h += '</section>';
     }
-    if ((w.ch || []).length) h += `<p class="flab">الكيميكال</p><section class="sec" style="margin-top:0">${w.ch.map(c => chemBlock(w, c, d, ro)).join('')}</section>`;
+    if (dataCh(w).length) h += `<p class="flab">الكيميكال</p><section class="sec" style="margin-top:0">${dataCh(w).map(c => chemBlock(w, c, d, ro)).join('')}</section>`;
+    if (canWells() && (w.ch || []).length) h += `<div class="banner info">الحقن على البير: ${(w.ch || []).map(c => `<bdi dir="ltr">${esc(L.CHEM_N[c] || c)}</bdi>${(w.ci || {})[c] ? ` <small>(${L.CHEM_PT[w.ci[c]]})</small>` : ''}`).join(' · ')}</div>`;
     h += `<p class="flab">كومنت</p><textarea class="in" id="fn" ${ro} placeholder="${w.disc ? 'إيه حالة العداد؟' : 'اختياري'}">${esc(FM.n)}</textarea>`;
     if (prev) h += `<p class="mute" style="margin-top:10px">آخر قراية: ${esc(prev.d)}${prev.r.byn ? ' · ' + esc(prev.r.byn) : ''}</p>`;
     h += ro ? (FM.ro ? '<p class="mute center">فتحته فرجة بس، مفيش حاجة هتتغير.</p>' : '') : `<p class="mute center autosv">${ic('check')} كل خانة بتتحفظ لوحدها أول ما تخرج منها. مفيش زرار حفظ.</p>`;
@@ -1967,11 +2066,12 @@
   function setEdit(id, k, val) {
     if (!canWells()) return;
     const e = S.cfg.edits[id] || (S.cfg.edits[id] = {}); const base = SEED.wells.find(w => w.id === id) || (S.cfg.newWells || {})[id] || {}; const old = WBY[id] ? WBY[id][k] : undefined;
-    const same = k === 'ch' ? JSON.stringify(base.ch || []) === JSON.stringify(val || []) : (base[k] || 0) === (val || 0);
+    const OBJ = { ch: [], ci: {}, cr: {} }, same = k in OBJ ? JSON.stringify(base[k] || OBJ[k]) === JSON.stringify(val || OBJ[k]) : (base[k] || 0) === (val || 0);
     if (same) delete e[k]; else e[k] = val; const u = me(); e.by = S.me; e.byn = u ? u.name : ''; e.at = Date.now(); // not stampBy(): its "t" is the type here
     if (!EDITK.some(x => x in e)) delete S.cfg.edits[id]; mark('cw|' + id);
-    const lab = { hid: 'يظهر للفنيين', int: 'تشغيل متقطع', t: 'النوع', r: 'مكانه في ترتيب الطريق', ch: 'الكيميكال', k: 'Factor', tg: 'التارجت', m: 'العداد' }[k];
-    const fmt = v => k === 'hid' ? (v ? 'مخفي' : 'يظهر') : k === 'int' ? (v ? 'أيوه' : 'لأ') : k === 'ch' ? (v || []).map(c => L.CHEM_N[c] || c).join('، ') : v;
+    const lab = { hid: 'يظهر للفنيين', int: 'تشغيل متقطع', t: 'النوع', r: 'مكانه في ترتيب الطريق', ch: 'الكيميكال', k: 'Factor', tg: 'التارجت', m: 'العداد', ci: 'مكان حقن الكيميكال', cr: 'معدل استهلاك الكيميكال', g: 'المولد' }[k];
+    const fmt = v => k === 'hid' ? (v ? 'مخفي' : 'يظهر') : k === 'int' ? (v ? 'أيوه' : 'لأ') : k === 'ch' ? (v || []).map(c => L.CHEM_N[c] || c).join('، ')
+      : k === 'ci' ? Object.entries(v || {}).map(([c, p]) => `${L.CHEM_N[c] || c} ${L.CHEM_PT[p] || p}`).join('، ') : k === 'cr' ? Object.entries(v || {}).map(([c, x]) => `${L.CHEM_N[c] || c} ${x} لتر/يوم`).join('، ') : k === 'g' ? GEN_N[v || ''] : v;
     if (k === 'r') audit(id, WBY[id] ? WBY[id].n : id, lab, '', 'اتنقل', curDay()); else audit(id, WBY[id] ? WBY[id].n : id, lab, fmt(old), fmt(val), curDay());
     rebuildWells(); save();
   }
@@ -1993,7 +2093,9 @@
       <div class="two"><div><label class="lab">النوع</label><select class="in" id="wbt">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select></div>
       <div class="wbsw">${sw('wbv', !w.hid, 'يظهر للفنيين', 'ظاهر', 'مخفي', 1)}${sw('wbi', w.int, 'التشغيل', 'متقطع', 'مستمر', 0)}</div></div>
       <div id="wbx"></div>
-      <p class="lab" style="margin-top:12px">الكيميكال اللي على البير</p>${L.CHEMS.map(([c, n]) => `<label class="ck"><input type="checkbox" data-wch="${c}" ${(w.ch || []).includes(c) ? 'checked' : ''}><bdi dir="ltr">${esc(n)}</bdi></label>`).join('')}
+      <label class="lab" style="margin-top:12px">المولد</label><select class="in" id="wbgen">${GENS.map(([k, n]) => `<option value="${k}" ${(w.g || '') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <p class="mute" style="margin:4px 2px 0">Mantrac وخالدة: ديزل وتانك. Power House أو مفيش مولد: مفيش ديزل ولا تانكات للبير.</p>
+      <p class="lab" style="margin-top:12px">الكيميكال اللي على البير</p><p class="mute" style="margin:0 2px 6px">أول 3 الفني بيكتب التانك بتاعهم. الباقي بيظهر للمهندسين بس، ومعاه مكان الحقن.</p>${L.CHEMS.map(([c, n]) => `<div class="ckrow"><label class="ck"><input type="checkbox" data-wch="${c}" ${(w.ch || []).includes(c) ? 'checked' : ''}><bdi dir="ltr">${esc(n)}</bdi> <small class="mute">${esc(L.CHEM_AR[c] || '')}</small></label><select class="in ci" data-wci="${c}" aria-label="مكان الحقن"><option value="">مكان الحقن</option>${Object.entries(L.CHEM_PT).map(([k, t]) => `<option value="${k}" ${(w.ci || {})[c] === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
       <label class="lab" style="margin-top:12px">مكانه في ترتيب الطريق: ييجي بعد</label>${wpHtml({ ws: ws.filter(x => x.id !== w.id), first: 'أول بير في الطريق', sel: [i > 0 ? ws[i - 1].id : '__first'] })}
       ${w.add && canWells() ? '<button class="btn danger wide" style="margin-top:12px" data-act="wdel">امسح البير ده</button>' : ''}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="weditok">حفظ</button></div>`);
@@ -2021,6 +2123,9 @@
     if (k !== undefined && k !== (w.k || 0)) setEdit(w.id, 'k', k || 0);
     if (m !== undefined && m !== (w.m || '')) setEdit(w.id, 'm', m);
     if (JSON.stringify(ch) !== JSON.stringify(w.ch || [])) setEdit(w.id, 'ch', ch);
+    const ci = {}; for (const el of document.querySelectorAll('[data-wci]')) if (el.value && ch.includes(el.dataset.wci)) ci[el.dataset.wci] = el.value;
+    if (JSON.stringify(ci) !== JSON.stringify(w.ci || {})) setEdit(w.id, 'ci', ci);
+    const g = $('#wbgen') ? $('#wbgen').value : undefined; if (g !== undefined && g !== (w.g || '')) setEdit(w.id, 'g', g);
     if (sel !== prevId) setEdit(w.id, 'r', rAfter(w.a, sel, w.id));
     closeModal(); if (FM && FM.w.id === w.id) { FM.w = WBY[w.id]; renderForm(); } else render(); toast('اتحفظ');
   }
@@ -2099,7 +2204,7 @@
     if (isPending(me())) { stopGeo(); WAITING = true; app.innerHTML = vWait(); return; }
     if (!(V.v === 'area' && (V.tab || 'wells') === 'wells' && S.ui.mode === 'map')) stopGeo();
     const v = V.v;
-    app.innerHTML = v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
+    app.innerHTML = v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
     if (v === 'pmail') pmFit();
   }
   let WAITING = false; // the waiting screen of a new account was shown
@@ -2189,6 +2294,33 @@
     const a = b.dataset.act;
     switch (a) {
       case 'go': return go(b.dataset.v, b.dataset.d ? { rpd: b.dataset.d } : null);
+      case 'mfopen': { const m = mfOf(b.dataset.m); if (m) go('mfd', { m: m.id, a: m.a }); return; }
+      case 'mfback': { const m = mfOf(V.m); V = m ? { v: 'area', a: m.a, tab: 'press' } : { v: 'home' }; render(); return window.scrollTo(0, 0); }
+      case 'mfz': { const z0 = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1), d = +b.dataset.v; S.ui.mfz = d === 0 ? 1 : Math.max(1, Math.min(5, Math.round((z0 + d * 0.6) * 10) / 10)); save(); return mfRedraw(); }
+      case 'mfv': {
+        const m = mfOf(V.m), id = b.dataset.mv; if (!m || !id) return; const info = $('#mfinfo'), desc = (m.desc || {})[id] || id;
+        if (!canPlan()) { const v = mfApproved(m).v[id]; if (info) info.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · ${VST[v]}`; return; }
+        const T = (S.ui.mft = S.ui.mft || {}), cur = mfTry(m); cur[id] = cur[id] === 'OP' ? 'CL' : 'OP'; T[m.id] = cur; save(); mfRedraw();
+        const i2 = $('#mfinfo'); if (i2) i2.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · بقى ${cur[id] === 'OP' ? '<b class="op">مفتوح</b>' : '<b class="cl">مقفول</b>'}`; return;
+      }
+      case 'mfreset': { const m = mfOf(V.m); if (m && S.ui.mft) delete S.ui.mft[m.id]; save(); return mfRedraw(); }
+      case 'mfask': {
+        const m = mfOf(V.m); if (!m || !canPlan()) return; const ch = MF.diff(m, mfApproved(m).v, mfTry(m)); if (!Object.keys(ch).length) return;
+        modal(`<h3>اطلب موافقة الأدمن</h3><p>${mfChList(m, ch)}</p><label class="lab">السبب <em>اختياري</em></label><textarea class="in" id="mfnote" rows="2"></textarea><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mfsend">ابعت الطلب</button></div>`); return;
+      }
+      case 'mfsend': {
+        const m = mfOf(V.m); if (!m || !canPlan()) return closeModal(); const ap = mfApproved(m), ch = MF.diff(m, ap.v, mfTry(m)); if (!Object.keys(ch).length) return closeModal();
+        const u = me(), id = 'q' + uid(); S.mfq = S.mfq || {};
+        S.mfq[id] = { id, m: m.id, ch, base: ap.t, note: (($('#mfnote') || {}).value || '').trim().slice(0, 300), by: S.me, byn: u ? u.name : '', t: Date.now(), st: 'p' }; mark('mq|' + id);
+        audit('mfd|' + m.id, m.n, 'طلب تغيير البلوف', '', Object.keys(ch).map(k => `${k} ${ch[k]}`).join('، '), curDay());
+        closeModal(); save(); render(); SYNC.run(false); return toast('الطلب اتبعت للأدمن');
+      }
+      case 'mfok': { const m = mfOf(V.m); if (!m || !isAdmin()) return; const n = Object.keys(MF.diff(m, mfApproved(m).v, mfTry(m))).length; return confirmBox(`تعتمد ${n === 1 ? 'البلف ده' : n + ' بلوف'}؟ ده هيبقى الوضع عند كل الموبايلات.`, 'اعتمد', () => mfApply(m, mfTry(m))); }
+      case 'mfqview': { const m = mfOf(V.m), q = (S.mfq || {})[b.dataset.q]; if (!m || !q || !canPlan()) return; (S.ui.mft = S.ui.mft || {})[m.id] = Object.assign(mfApproved(m).v, q.ch); save(); mfRedraw(); return toast('دي البلوف لو الطلب اتوافق عليه'); }
+      case 'mfqok': { const m = mfOf(V.m), q = (S.mfq || {})[b.dataset.q]; if (!m || !q || !isAdmin() || q.st !== 'p') return; const ap = mfApproved(m);
+        return confirmBox(`توافق على طلب ${q.byn || ''}؟${q.base !== ap.t ? ' البلوف في الموقع اتغيرت بعد الطلب، والطلب هيتطبق على الوضع الحالي.' : ''}`, 'وافق', () => mfApply(m, Object.assign({}, ap.v, q.ch), q)); }
+      case 'mfqno': case 'mfqdel': { const q = (S.mfq || {})[b.dataset.q]; if (!q || q.st !== 'p') return; const no = a === 'mfqno'; if (no ? !isAdmin() : q.by !== S.me) return;
+        const u = me(); S.mfq[q.id] = Object.assign({}, q, { st: no ? 'no' : 'x', dt: Date.now(), dby: S.me, dbyn: u ? u.name : '' }); mark('mq|' + q.id); save(); render(); return toast(no ? 'اترفض' : 'الطلب اتسحب'); }
       case 'area': S.ui.lastArea = b.dataset.a; save(); return go('area', { a: b.dataset.a, tab: b.dataset.t || 'wells' });
       case 'downs': return go('downs', { dk: b.dataset.k, da: b.dataset.a || '' });
       case 'rigi': return go('rigi', { rk: b.dataset.k, ri: +b.dataset.i || 0 });
@@ -2268,6 +2400,12 @@
       case 'install': { const e = window.__installEvt; if (e) { e.prompt(); e.userChoice.finally(() => { window.__installEvt = null; render(); }); } return; }
       case 'noinst': S.ui.noInstall = 1; save(); return render();
       case 'weblinkcopy': return copyText(webLink());
+      case 'waitlogin': return waitLogin();
+      case 'ufree': {
+        if (!isAdmin()) return; const x = latinDigits(($('#ufree') || {}).value || '').trim().toLowerCase(), h = x ? L.uhash(x) : ''; if (!x) return toast('اكتب اسم المستخدم');
+        if (!(S.gone && S.gone[h])) return toast(S.users[x] ? 'الاسم ده لسه عليه حساب' : 'الاسم ده مش من الأسماء اللي اتمسحت');
+        return confirmBox(`تحرّر الاسم ${x}؟ أي حد هيقدر يعمل بيه حساب جديد، والحساب القديم مش هيرجع.`, 'حرّر', () => { delete S.gone[h]; S.freed = S.freed || {}; S.freed[h] = Date.now(); mark('ux|' + h); audit('user', '', 'تحرير اسم مستخدم اتمسح', '', 'اتحرر', curDay()); save(); render(); SYNC.run(false); toast('اتحرر. يقدر يتسجل بيه تاني'); });
+      }
       case 'udel': { if (!isAdmin()) return; const u = S.users[b.dataset.u]; if (!u) return; closeModal(); if (u.u === S.me || u.u === ADM()) return toast('مينفعش تمسح حساب الأدمن');
         return confirmBox(`تمسح ${u.name} من التطبيق خالص؟ اسمه ورقمه هيتشالوا من كل الموبايلات ومن الشيت. القرايات اللي كتبها هتفضل من غير اسم.`, 'امسح', () => { scrubUser(u.u); audit('user', '', 'مسح مستخدم', '', '', curDay()); save(); render(); toast('اتمسح'); }); }
       case 'stcopyall': { if (!canStaff()) return; const d = viewDay(); for (const a of SEED.areas) { const y = planFor(L.addDays(d, -1), a.id).staff; if (y.length && !planFor(d, a.id).staff.length) { planObj(d, a.id).staff = y.slice(); mark(`ps|${d}|${a.id}`); } }
@@ -2383,6 +2521,12 @@
     if (t.dataset.pt) { const x = L.toNum(t.value); if (t.value !== '' && x == null) { toast('اكتب رقم'); return; } setPoint(t.dataset.pt, t.dataset.h, t.value, viewDay()); return toast('اتحفظ'); }
     if (t.dataset.tk) { const x = L.toNum(t.value); if (t.value !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); } t.classList.remove('bad'); if (!setTank(t.dataset.tk, t.value, viewDay())) return; save(); return toast(x != null && x < S.cfg.dieselMin ? `اتحفظ. الديزل تحت ${S.cfg.dieselMin}%` : 'اتحفظ'); }
     if (t.dataset.chw && t.dataset.chp) return saveChemInput(t);
+    if (t.dataset.chw && t.dataset.chr) {
+      if (!canWells()) return; const w = WBY[t.dataset.chw], c = t.dataset.chr, v = L.normNum(t.value).trim(), x = L.toNum(v); if (!w) return;
+      if (v !== '' && (x == null || x < 0 || x > 100000)) { t.classList.add('bad'); return toast('معدل الاستهلاك رقم (لتر في اليوم)'); }
+      t.classList.remove('bad'); const cr = Object.assign({}, w.cr || {}); if (v === '') delete cr[c]; else cr[c] = x;
+      setEdit(w.id, 'cr', cr); if (FM && FM.w.id === w.id) { FM.w = WBY[w.id]; savedTick(); } else toast('اتحفظ'); return;
+    }
     { const tin = t.closest && t.closest('.tin[data-chp]'); if (tin) return saveChemTime(tin); }
     // the well screen: each box is saved when it is left
     if (FM && formEl.contains(t)) {
@@ -2449,6 +2593,32 @@
   setInterval(() => { if (!FM && modalEl.hidden && me() && !VDAY && V.v !== 'pmail' && document.activeElement === document.body) render(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { flushForm(); bgStash(); saveNow(); } });
 
+  // ---------------- notifications like WhatsApp's (Android, Firebase) ----------------
+  // the build has Firebase (CONFIG.push): ask once for the permission, give the sheet this phone's token; the sheet sends the
+  // notifications (a stopped well, an area's maintenance…). A notification tapped opens where it is about.
+  function PN() { if (!(window.CONFIG && CONFIG.push) || CONFIG.web) return null; const C0 = window.Capacitor; return C0 && C0.Plugins && C0.Plugins.PushNotifications || null; }
+  let PNON = false;
+  async function pushInit() {
+    const P = PN(); if (!P || PNON || !me() || isPending(me()) || !S.sync) return; PNON = true;
+    try {
+      await P.createChannel({ id: 'hudhud', name: 'هدهد', description: 'الآبار الواقفة والصيانات والمهام', importance: 5, visibility: 1, vibration: true, lights: true });
+      await P.addListener('registration', t => { if (t && t.value && S.sync.push !== t.value) { S.sync.push = t.value; save(); SYNC.schedule(800); } });
+      await P.addListener('registrationError', e => logErr('push: ' + JSON.stringify(e)));
+      await P.addListener('pushNotificationReceived', n => { toast([n.title, n.body].filter(Boolean).join(': ')); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { } SYNC.run(false); });
+      await P.addListener('pushNotificationActionPerformed', a => pushGo((a && a.notification && a.notification.data) || {}));
+      let st = await P.checkPermissions(); if (st.receive === 'prompt' || st.receive === 'prompt-with-rationale') st = await P.requestPermissions();
+      if (st.receive === 'granted') await P.register(); else S.ui.pushNo = 1;
+    } catch (e) { logErr('push: ' + (e && e.message || e)); }
+  }
+  function pushGo(d) {
+    if (!me() || FM) return; closeModal(); SYNC.run(false);
+    if (d.go === 'downs' && canPlan()) return go('downs');
+    if (d.go === 'mfd' && mfOf(d.m) && canPlan()) return go('mfd', { m: d.m, a: mfOf(d.m).a });
+    if (d.go === 'users' && isAdmin()) return go('users');
+    if (d.go === 'area' && areaOf(d.a)) { V = { v: 'area', a: d.a, tab: 'dt' }; render(); return window.scrollTo(0, 0); }
+    go('home');
+  }
+
   // ---------------- sending in the background (Android) ----------------
   // the app goes to the background with changes still waiting: the phone keeps them and sends them by itself
   // as soon as it has a network, also if the app is closed. When the app is back, it takes over again.
@@ -2488,6 +2658,7 @@
     if (p === 'p') { const x = SEED.points.find(q => q.id === b); if (x) { o._n = x.n; o._a = an(x.a); } }
     if (p === 'e') { const w = WBY[d.w]; if (w) { o._n = w.n; o._a = an(w.a); } o._av = L.avocet(d.r); }
     if (p === 's') { const w = WBY[d.w]; o._n = w ? w.n : d.pt; o._a = w ? an(w.a) : d.a ? an(d.a) : ''; }
+    if (p === 'pm' || p === 'pw' || p === 'pt') o._an = an(b);
     if (p === 'pm') o._txt = MAINT[d.k] + ': ' + (d.w || []).map(id => WBY[id] ? WBY[id].n : id).join('، ') + (d.n ? ' — ' + d.n : '');
     if (p === 'pw') o._txt = (WBY[d.w] ? WBY[d.w].n : d.w) + ' · ' + d.k + (d.n ? ' — ' + d.n : '');
     if (p === 'pt') o._txt = d.x + (d.w && WBY[d.w] ? ' · ' + WBY[d.w].n : '');
@@ -2498,7 +2669,7 @@
     if (r.cfgChanged) rebuildWells();
     if (r.usersChanged) seedAdmin();
     const quiet = !FM && modalEl.hidden && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
-    if (WAITING && me() && !isPending(me())) { WAITING = false; V = { v: 'home' }; render(); toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
+    if (WAITING && me() && !isPending(me())) { WAITING = false; V = { v: 'home' }; render(); setTimeout(pushInit, 1500); toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
     else if (!me() && !app.querySelector('.auth')) { if (FM) { FM = null; formEl.hidden = true; formEl.innerHTML = ''; document.body.classList.remove('lock'); } closeModal(); V = { v: 'home' }; render(); }   // this account was removed on another phone
     else if (r.got && me() && quiet) render();
     if (r.repChanged && canWells()) { const last = Object.values(S.reps || {}).sort((a, b) => b.t - a.t)[0]; if (last && last.t > (S.ui.rpSeen || 0)) { S.ui.rpSeen = last.t; save(); toast(`${last.byn || 'حد'} عمل مقارنة مع تقرير يوم ${last.day}: اتقفل ${last.close.length} بير`); } }
@@ -2537,13 +2708,13 @@
     SYNC.init({ getS: () => S, save, meta: syncMeta, onDone: syncDone, onGone, seedPart, onSeed, cutDay: () => L.addDays(curDay(), -60), version: VERSION, bgOn: () => !!BG(), before: bgTake });
     // the web version: the person already logged in on the first screen (the sheet gave this computer its card)
     if (window.CONFIG && CONFIG.web && Array.isArray(CONFIG.syncUsers) && CONFIG.syncUsers.length && !S.me && S.sync.tok === CONFIG.syncTok) { putUsers(CONFIG.syncUsers); S.me = CONFIG.syncUsers[0].u; S.ui.here = [...new Set([...(S.ui.here || []), S.me])]; save(); }
-    for (const h of GONE0) if (!(S.gone && S.gone[h])) { const x = Object.keys(S.users).find(u => L.uhash(u) === h); if (x) { scrubUser(x); save(); } else { S.gone = S.gone || {}; S.gone[h] = 1; } } // a phone that never had the person only remembers the hash
+    for (const h of GONE0) if (!(S.gone && S.gone[h]) && !(S.freed && S.freed[h])) { const x = Object.keys(S.users).find(u => L.uhash(u) === h); if (x) { scrubUser(x); save(); } else { S.gone = S.gone || {}; S.gone[h] = 1; } } // a phone that never had the person only remembers the hash
     // forget "seen" marks of plan items older than a few days
     { const keep = new Set(); for (let i = 0; i < 4; i++) for (const a of SEED.areas) for (const x of planItems(L.addDays(curDay(), -i), a.id)) keep.add(x.it.id);
       for (const m of ['seen', 'alerted']) if (S.ui[m]) for (const id in S.ui[m]) if (!keep.has(id)) delete S.ui[m][id]; }
-    rebuildWells(); render(); setTimeout(checkAlerts, 1500);
+    rebuildWells(); render(); setTimeout(checkAlerts, 1500); setTimeout(pushInit, 2500);
     if (me() && (isAdmin() || me().role === 'eng')) publishSeed();
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installEvt = e; if (V.v === 'home' && !FM) render(); });
   })();
-  window.__ws = { get S() { return S; }, get MAPV() { return MAPV; }, get FM() { return FM; }, get WELLS() { return WELLS; }, get SEEDX() { return SEEDX(); }, L, rebuildWells, render, timeInput, readTime, saveNow, isAdmin, isPending, nReqs };
+  window.__ws = { get S() { return S; }, get V() { return V; }, get TANKS() { return TANKS; }, get MAPV() { return MAPV; }, get FM() { return FM; }, get WELLS() { return WELLS; }, get SEEDX() { return SEEDX(); }, L, rebuildWells, render, timeInput, readTime, saveNow, isAdmin, isPending, nReqs };
 })();

@@ -550,3 +550,28 @@ button.banner{display:block;width:100%;text-align:start;font:inherit;font-size:1
 .tag.ar{background:var(--pen2);border-color:var(--pen);color:var(--ink);font-weight:700}
 .tag.new{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
 .secev{margin:6px 0;padding:8px 10px;border-inline-start:4px solid var(--bad);background:var(--bad2);border-radius:6px}
+/* a manifold's drawing: the valves open (OP, green) and closed (CL, red), the separators under it */
+.mfbtn{margin-top:12px;flex-direction:column;gap:0;min-height:56px;border-color:var(--pen);color:var(--pen)}
+.mfbtn small{font-size:12px;font-weight:400;color:var(--mute)}
+.mfd .mfzoom{display:flex;gap:8px;justify-content:center;margin:4px 0 8px}
+.mfwrap{overflow:auto;border:1px solid var(--rule);border-radius:10px;background:#fff;max-height:72vh;-webkit-overflow-scrolling:touch;direction:ltr}
+.mfin{min-width:100%}
+.mfin svg.mfsvg{width:100%;height:auto;display:block}
+.mfsvg .mfv{cursor:pointer}
+.mfinfo{margin:8px 2px;font-size:14px;color:var(--mute);min-height:21px}
+b.op{color:#1e7e34}b.cl{color:#c62828}
+@media (prefers-color-scheme:dark){b.op{color:#4ade80}b.cl{color:#ff8b7b}}
+.mfch{border-color:#f59e0b;margin-top:6px}
+.mft{overflow-x:auto;margin:0 -2px}
+.mft table{border-collapse:collapse;width:100%;font-size:14px}
+.mft th,.mft td{padding:7px 6px;border-top:1px solid var(--rule);text-align:center;white-space:nowrap;vertical-align:top}
+.mft thead th{font-size:12px;color:var(--mute);font-weight:600;border-top:0}
+.mft tbody th{text-align:start;font-weight:700}
+.mft td small{display:block;font-size:11px;color:var(--mute);font-weight:400}
+.mft tr.tot th,.mft tr.tot td{font-weight:700;border-top:2px solid var(--grid)}
+.mft tr.bad th,.mft tr.bad td{color:var(--bad);background:var(--bad2)}
+.mft tr.off th,.mft tr.off td{color:var(--mute)}
+.ckrow{display:flex;align-items:center;gap:8px;border-top:1px solid var(--rule)}
+.ckrow:first-of-type{border-top:0}
+.ckrow .ck{flex:1;border-top:0}
+.ckrow select.ci{width:auto;min-height:40px;font-size:14px;padding:0 8px}
