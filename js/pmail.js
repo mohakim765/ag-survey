@@ -70,7 +70,7 @@
     if (tk != null && tn) rows.push({ n: tn, dt: 0, r: `Received ${tk ? 'one' : 'no'} oil truck today from the well’s EPF.`, diff: typeof o.mtk.bbl === 'number' ? (tk ? o.mtk.bbl : -o.mtk.bbl) : null });
     const down = [], back = [];
     for (const w of wells) {
-      if (w.hid || w.t === 'WSW' || w.t === 'WIW' || inRot.has(w.id)) continue;
+      if (w.hid || w.t === 'WSW' || w.t === 'WIW' || w.t === 'WTU' || inRot.has(w.id)) continue;
       // (running all day both days, or down all day both days: nothing new to tell, the table would never end; a well that
       // stopped is told the day it stopped and the day it ran again)
       const dT = downH(w, day, s0, e0), dY = downH(w, yd, y0, y1); if (!dT && !dY) continue; if (dT >= 24 && dY >= 24) continue;
@@ -163,15 +163,16 @@
     for (const s of ['Injector well', 'WHIP<br>psi', 'CSG<br>psi', 'Actual<br>bbl', 'Target<br>bbl', 'Achieved<br>%', 'Support for wells', 'Online<br>hrs/day', 'Downtime cause']) h += th(s, C.h2);
     h += '</tr>';
     rows.forEach((s, gi) => {
-      const bg = gi % 2 ? C.alt : '#FFFFFF', n = Math.max(1, s.inj.length);
+      // sources running together on the same injectors: a row each, the injectors opposite them, the water total once
+      const srcs = [s].concat(s.more || []), k = srcs.length, bg = gi % 2 ? C.alt : '#FFFFFF', n = Math.max(k, s.inj.length);
       for (let i = 0; i < n; i++) {
         const x = s.inj[i], top = i === 0, o = { bg, top };
         h += '<tr>';
-        if (top) {
-          const so = { bg, top, rs: n };
-          h += cell(esc(s.w.n), Object.assign({}, so, { fg: C.name, b: 1 })) + rd(s.whp, so) + rd(s.flp, so) + rd(s.amp, so) + rd(s.hz, so);
-          h += s.tot == null ? cell('Missing', Object.assign({}, so, { bg: C.miss[0] || so.bg, fg: C.miss[1] })) : cell(n0(s.tot), Object.assign({}, so, { bg: C.soft, fg: s.part ? C.hrs[1] : C.ink, b: 1 }));
-          h += hr(s.h, so) + cz(s.c, Object.assign({}, so, { bg: C.soft }));
+        if (i < k) {
+          const q = srcs[i], so = { bg, top, rs: i === k - 1 ? n - i : 1 }, src = c => cell(esc(q.w.n), c) + rd(q.whp, so) + rd(q.flp, so) + rd(q.amp, so) + rd(q.hz, so);
+          h += src(Object.assign({}, so, { fg: C.name, b: 1 }));
+          if (top) { const to = { bg, top, rs: n }; h += s.tot == null ? cell('Missing', Object.assign({}, to, { bg: C.miss[0] || to.bg, fg: C.miss[1] })) : cell(n0(s.tot), Object.assign({}, to, { bg: C.soft, fg: s.part ? C.hrs[1] : C.ink, b: 1 })); }
+          h += hr(q.h, so) + cz(q.c, Object.assign({}, so, { bg: C.soft }));
         }
         if (x) h += cell(esc(x.w.n), Object.assign({}, o, { fg: C.name, b: 1 })) + rd(x.whip, o) + rd(x.csg, o) + (x.act.miss ? cell('Missing', Object.assign({}, o, { bg: C.miss[0] || o.bg, fg: C.miss[1] })) : cell(n0(x.act.v), Object.assign({}, o, x.act.o ? { bg: C.old[0], fg: C.old[1], b: 1 } : { bg: C.soft, b: 1 })))
           + cell(n0(x.tg), o) + pc(x.pct, o) + cell(esc(x.sup), Object.assign({}, o, { fg: C.name, b: 1, al: 'left' })) + hr(x.h, o) + cz(x.c, Object.assign({}, o, { bg: C.soft }));

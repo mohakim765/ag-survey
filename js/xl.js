@@ -169,7 +169,8 @@
       const m = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
       const name = td8.decode(buf.subarray(p + 46, p + 46 + nl)); files[name] = { m, cs, lo }; p += 46 + nl + xl + cl;
     }
-    return async name => { const f = files[name]; if (!f) return null; const s = f.lo + 30 + dv.getUint16(f.lo + 26, true) + dv.getUint16(f.lo + 28, true), d = buf.subarray(s, s + f.cs); return td8.decode(f.m === 8 ? await inflate(d) : d); };
+    const get = async name => { const f = files[name]; if (!f) return null; const s = f.lo + 30 + dv.getUint16(f.lo + 26, true) + dv.getUint16(f.lo + 28, true), d = buf.subarray(s, s + f.cs); return td8.decode(f.m === 8 ? await inflate(d) : d); };
+    get.names = Object.keys(files); return get;
   }
   const ent = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, x) => x === 'lt' ? '<' : x === 'gt' ? '>' : x === 'quot' ? '"' : x === 'apos' ? "'" : x === 'amp' ? '&' : String.fromCodePoint(x[1] === 'x' || x[1] === 'X' ? parseInt(x.slice(2), 16) : +x.slice(1)));
   const colNum = s => { let n = 0; for (const ch of s) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
@@ -201,5 +202,5 @@
   }
   // Excel day number -> YYYY-MM-DD
   const serialDay = n => { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 864e5); return d.toISOString().slice(0, 10); };
-  root.XL = { read, serialDay, _sha1: sha1, _md5: md5 };
+  root.XL = { read, serialDay, unzip: unzipIndex, _sha1: sha1, _md5: md5 };
 })(typeof self !== 'undefined' ? self : this);

@@ -40,7 +40,7 @@
        app has no newer reading of the well (an app reading of the same day comes first) */
     const ref = o.ref && o.ref.d && o.ref.d <= day && o.ref.r ? o.ref : null;
     function reading(w, f) {
-      const fld = f === 'WH' ? (w.t === 'GL' || w.t === 'WIW' ? 'WHIP' : 'WHP') : f;
+      const fld = f === 'WH' ? (w.t === 'GL' || w.t === 'WIW' ? 'WHIP' : w.t === 'WTU' ? 'PRS' : 'WHP') : f;
       let y = null;
       for (const d of days) {
         const r = S.days[d].r && S.days[d].r[w.id]; if (!r || !r.v) continue;
@@ -56,6 +56,13 @@
       return y;
     }
     const srcOf = x => x && x.ref ? 'ميل الإنتاج ' + x.d : 'آخر قراية في البرنامج';
+    // the fields of a well's reading far from its reading before (the app asked «متأكد؟»): { field: { p, typo } }
+    const oddC = new Map();
+    function oddOf(w, r, d) {
+      const ck = w.id + '|' + d; if (oddC.has(ck)) return oddC.get(ck);
+      let pv = null; for (const x of days) { if (x >= d) continue; const p = S.days[x].r && S.days[x].r[w.id]; if (p && p.v && L.isDone(p)) { pv = p; break; } }
+      const o = pv ? L.deviations(w, r, pv, S.cfg) : {}; oddC.set(ck, o); return o;
+    }
     // a manifold line's pressure: the day's, else the newest before it
     function mfdReading(p, l) {
       const one = ln => { for (const d of days) { const x = S.days[d].p && S.days[d].p[p]; const v = x && x.h ? num(x.h[ln || '-']) : null; if (v != null) return { v, d }; } return null; };
@@ -106,15 +113,16 @@
       return null;
     }
 
-    return { byId, over, reading, srcOf, mfdReading, appHours, hours, cause, causeOf };
+    return { byId, over, reading, srcOf, oddOf, mfdReading, appHours, hours, cause, causeOf };
   }
 
   function build(o) {
     const { S, A, L, wells, day } = o, prev = o.prev || null, snap = {}, chg = [];
-    const { byId, over, reading, srcOf, mfdReading, hours, cause, causeOf } = kit(o), lists = A.lists || {};
-    const rev = [], st = { y: 0, r: 0, rows: 0, hrs: {}, untied: 0, down: 0 };
+    const { byId, over, reading, srcOf, oddOf, mfdReading, hours, cause, causeOf } = kit(o), lists = A.lists || {};
+    const rev = [], st = { y: 0, r: 0, o: 0, rows: 0, hrs: {}, untied: 0, down: 0 };
     const tabOrder = A.tabs.map(t => t.id).concat('MFD');
-    const add = (tab, n, col, v, src, d, why, fill) => { rev.push({ tab, n, col, v, src, d, why, fill }); if (fill === 'y') st.y++; if (fill === 'r') st.r++; };
+    const add = (tab, n, col, v, src, d, why, fill) => { rev.push({ tab, n, col, v, src, d, why, fill }); if (fill === 'y') st.y++; if (fill === 'r') st.r++; if (fill === 'o') st.o++; };
+    const ODDK = { WH: ['WHP', 'WHIP'], GAS: ['GINJ', 'DIFF', 'DS'], SPM: ['PSPD', 'SPM'] };
 
     const sheets = [], injP = new Map();
     for (const t of A.tabs) {
@@ -134,7 +142,12 @@
           if (shut && RUNNING.has(F)) return { v: 0 };
           const fx = F === 'INJ' && hrs != null && hrs < 24 ? v => r2(v * hrs / 24) : v => v, why = v => F === 'INJ' && hrs != null && hrs < 24 ? `المعدل ${v} × ${hrs} ساعة ÷ 24` : '';
           const x = w ? reading(w, F) : null;
-          if (x) { const v = fx(x.v); if (x.d < day) { add(t.id, row.n, c, v, srcOf(x), x.d, why(x.v), 'y'); return { v, fill: 'y', d: x.d, r: x.r }; } return { v, d: x.d, r: x.r }; }
+          if (x) { const v = fx(x.v); if (x.d < day) { add(t.id, row.n, c, v, srcOf(x), x.d, why(x.v), 'y'); return { v, fill: 'y', d: x.d, r: x.r }; }
+            if (x.r && !x.ref) {   // far from the well's reading before: orange, and whether the writer said «متأكد»
+              const od = oddOf(w, x.r, x.d), k = (ODDK[F] || [F]).find(q => od[q]);
+              if (k) { add(t.id, row.n, c, v, 'قراية اليوم', x.d, L.devTxt(k, od[k]) + (L.devOk(x.r, k) ? ' · اللي كتبها اتأكد منها' : ' · محدش أكّدها'), 'o'); return { v, fill: 'o', d: x.d, r: x.r }; }
+            }
+            return { v, d: x.d, r: x.r }; }
           const b = row.b && row.b[c];
           if (b) {
             if (typeof b[0] === 'number') { const v = fx(b[0]); add(t.id, row.n, c, v, 'الشيت القديم', b[1], why(b[0]), 'y'); return { v, fill: 'y', d: b[1] }; }
@@ -240,6 +253,7 @@
       ['آبار وقفت في اليوم ده (أقل من 24 ساعة)', st.down],
       ['قيم من يوم قبل كده (أصفر)', st.y],
       ['قيم ناقصة أو مش في قوايم Avocet (أحمر)', st.r],
+      ['قرايات بعيدة عن اللي قبلها: راجعها (برتقالي)', st.o],
       ['آبار مش في البرنامج (قراياتها من الشيت القديم)', st.untied],
       ...Object.entries(st.hrs).map(([k, v]) => ['الساعات من ' + k, v]),
       ['من فين القراية', 'قراية اليوم، وإلا آخر قراية للبير في البرنامج، وإلا آخر قيمة في الشيت القديم. البير الواقف طول اليوم الأمبير والهيرتز والرن تايم والجاز والحقن بتاعه صفر.'],
@@ -399,7 +413,9 @@
       return { h: { v: h }, c, shut: h === 0 };
     }
     const out = [];
-    for (const [sid, design] of net.src) {
+    // a source row: its readings, hours and cause (several sources running together on the same injectors: one row each, s.more)
+    const srow = w => { const s = hc(w); return { w, whp: val(w, 'WH', false), flp: val(w, 'FLP', false), amp: val(w, 'AMP', s.shut), hz: val(w, 'HZ', s.shut), h: s.h, c: s.c }; };
+    for (const [sid, design, others] of net.src) {
       const w = byId.get(sid); if (!w) continue;
       const s = hc(w), inj = [];
       for (const [iid, src, sup] of net.inj) {
@@ -411,7 +427,8 @@
       }
       const tot = inj.some(i => i.act.miss) ? null : r2(inj.reduce((a, i) => a + i.act.v, 0));
       out.push({ w, whp: val(w, 'WH', false), flp: val(w, 'FLP', false), amp: val(w, 'AMP', s.shut), hz: val(w, 'HZ', s.shut), tot, design: design || 0,
-        pct: tot == null ? null : design ? tot / design : 'N/A', part: inj.some(i => i.act.miss), h: s.h, c: s.c, inj });
+        pct: tot == null ? null : design ? tot / design : 'N/A', part: inj.some(i => i.act.miss), h: s.h, c: s.c, inj,
+        more: (others || []).map(id => byId.get(id)).filter(Boolean).map(srow) });
     }
     return out;
   }

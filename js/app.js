@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.38';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.51';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,7 +28,7 @@
 
   // ---------------- config ----------------
   let WELLS = [], WBY = {}, TANKS = SEED.tanks;
-  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'm', 'ci', 'cr', 'g'];   // what the engineer / admin can change on a well
+  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'm', 'ci', 'cr', 'g', 'll'];   // what the engineer / admin can change on a well (ll: its place, from a KML)
   function rebuildWells() {
     const pick = e => { const o = {}; if (e) for (const k of EDITK) if (k in e) o[k] = e[k]; return o; };
     const added = Object.values(S.cfg.newWells || {});
@@ -102,7 +102,8 @@
     if (x) { x.b = b; x.ts = Date.now(); x.why = why || ''; if (window.SYNC) SYNC.mark('a|' + id, 0, true); return; }
     fm.aud[key] = audit(ref, refn, f, a0, b, day, why);
   }
-  const mark = k => { if (window.SYNC) SYNC.mark(k); };
+  // a stop written, changed or deleted: the injectors of a running water source stop with it (admx.js, before it goes out)
+  const mark = k => { if (k[0] === 'e' && k[1] === '|' && window.ADMX) try { ADMX.evMarked(k.slice(2)); } catch (e) { logErr('injectors: ' + e.message); } if (window.SYNC) SYNC.mark(k); };
   const pushEv = ev => { S.dt.push(ev); mark('e|' + ev.id); return ev; };
   const stampBy = () => { const u = me(); return { by: S.me, byn: u ? u.name : '', t: Date.now() }; };
 
@@ -117,7 +118,7 @@
   const editable = () => viewDay() === curDay() || canWells();   // a day gone: the engineer and the admin (the morning's fixes)
 
   // ---------------- icons ----------------
-  const P = { search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', 
+  const P = { chev: '<path d="M6 9l6 6 6-6"/>', drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>', pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', tabs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', 
     back: '<path d="M9 5l7 7-7 7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>', flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/>',
     dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -491,7 +492,7 @@
       const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
       h += `<div class="banner info inst"><span>${ios ? 'عشان تثبّته على الآيفون: من Safari دوس زرار المشاركة <b>⬆</b> وبعدين <b>Add to Home Screen</b>.' : window.__installEvt ? 'تقدر تثبّت البرنامج على الكمبيوتر وتفتحه من أيقونة.' : 'تقدر تثبّته من قايمة Chrome أو Edge: <b>Install Hudhud</b>.'}</span>${!ios && window.__installEvt ? '<button class="btn sm pen" data-act="install">ثبّت</button>' : ''}<button class="ib3 xs" data-act="noinst" aria-label="اقفل">×</button></div>`;
     }
-    h += cardBanner();
+    h += cardBanner() + updBanner();
     if (isAdmin()) { const ev = secEvents(); if (ev.length) h += `<button class="banner bad wide" data-act="go" data-v="users">تنبيه أمان: ${esc(ev.map(e => e.short).join(' · '))} ← راجع</button>`; }
     if (isAdmin()) for (const m of SEED.mfd || []) { const n = mfPending(m.id).length; if (n) h += `<button class="banner info wide" data-act="mfopen" data-m="${m.id}">${n === 1 ? 'طلب' : n + ' طلبات'} تغيير بلوف في <bdi dir="ltr">${esc(m.n)}</bdi> ${n === 1 ? 'مستني' : 'مستنيين'} موافقتك ←</button>`; }
     if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${n === 1 ? 'طلب' : n + ' طلبات'} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
@@ -526,7 +527,7 @@
   // ---------------- area ----------------
   function vArea() {
     const a = areaOf(V.a); if (!a) { V = { v: 'home' }; return vHome(); }
-    const d = viewDay(), st = areaStats(a.id, d), tab = V.tab || 'wells';
+    const d = viewDay(), st = areaStats(a.id, d), tab = window.ADMX ? ADMX.tabOk(a.id, V.tab || 'wells') : V.tab || 'wells';
     const D = dayGet(d), tks = areaTanks(a.id), pts = SEED.points.filter(p => p.a === a.id);
     const nT = tks.length, tDone = tks.filter(t => D.d[t.id] && D.d[t.id].v !== '').length;
     const chW = visibleWells(a.id).filter(w => dataCh(w).length), nC = chW.reduce((n, w) => n + dataCh(w).length, 0), cDone = chW.reduce((n, w) => { const cv = chemOf(d, w.id); return n + dataCh(w).filter(c => (cv[c] ?? '') !== '').length; }, 0);
@@ -536,16 +537,19 @@
     let h = `<header class="top slim"><div class="wrap"><button class="ib" data-act="go" data-v="home" aria-label="رجوع">${ic('back')}</button><div class="tt"><h1>${esc(a.n)}</h1></div>
       <button class="fbtn ${tab === 'dt' ? 'on' : ''}" data-act="stab" data-v="dt">${ic('list')}المتابعة${nu ? `<b class="nbdg">${nu}</b>` : todo ? `<span class="fcnt">${todo}</span>` : ''}</button>${isAdmin() ? '<span class="tag" style="color:#f2f3f5;border-color:#f2f3f5">أدمن</span>' : ''}</div></header><main class="wrap">`;
     const tile = (k, label, big, sub) => `<button class="atab ${tab === k ? 'on' : ''}" data-act="stab" data-v="${k}"><span class="al">${label}</span><span class="ab">${big}</span>${sub ? `<span class="as">${sub}</span>` : ''}</button>`;
-    h += `<div class="atabs">${tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : '')}${tile('samples', 'العينات', String(smp.length), smp.length ? Object.entries(SKN).map(([k, n]) => [n, smp.filter(s => (s.kind || 'O') === k).length]).filter(([n, c], i) => c || i < 2).map(([n, c]) => `${n} ${c}`).join(' · ') : 'مفيش لسه')}${tile('press', 'المانيفولد', nP ? `${pDone}/${nP}` : '—', '')}${tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · '))}</div>`;
+    const T = { wells: tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : ''), samples: tile('samples', 'العينات', String(smp.length), smp.length ? Object.entries(SKN).map(([k, n]) => [n, smp.filter(s => (s.kind || 'O') === k).length]).filter(([n, c], i) => c || i < 2).map(([n, c]) => `${n} ${c}`).join(' · ') : 'مفيش لسه'), press: tile('press', 'المانيفولد', nP ? `${pDone}/${nP}` : '—', ''), diesel: tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · ')) };
+    h += `<div class="atabs">${window.ADMX ? ADMX.areaTabs(a, d, T, tile) : Object.values(T).join('')}</div>`;   // the admin's order, hidden tabs, his own tabs
     if (!editable()) h += `<div class="banner">ده يوم قديم. التعديل للمهندس والأدمن بس.</div>`;
-    if (tab === 'wells') h += areaWells(a, d);
+    if (window.ADMX) h += ADMX.srcBanner(a, d);   // injectors still stopped after their source ran again: is the injection back?
+    if (tab.startsWith('c:')) h += ADMX.customTab(a, d, tab.slice(2));
+    else if (tab === 'wells') h += areaWells(a, d);
     else if (tab === 'press') h += areaPress(a, d);
     else if (tab === 'diesel') h += areaDiesel(a, d);
     else if (tab === 'samples') h += areaSamples(a, d);
     else { h += areaDown(a, d); markSeen(d, [a.id]); }
     return h + '</main>' + tabs('home');
   }
-  const TYPE_AR = { ESP: 'ESP', SRP: 'SRP', GL: 'Gas Lift', NF: 'Natural Flow', PL: 'Plunger Lift', WSW: 'WSW · مصدر مية', WIW: 'WIW · حقن مية' };
+  const TYPE_AR = { ESP: 'ESP', SRP: 'SRP', GL: 'Gas Lift', NF: 'Natural Flow', PL: 'Plunger Lift', WSW: 'WSW · مصدر مية', WIW: 'WIW · حقن مية', WTU: 'WTU · وحدة معالجة مية' };
   const tchip = t => `<span class="tc t-${t}">${t === 'GL' ? 'GL' : t}</span>`;
   function wellRow(w, d, opt) {
     opt = opt || {}; const s = wellState(w, d); const sum = s.r ? L.summary(w, s.r) : '';
@@ -745,7 +749,7 @@
   function mfRate(x) {
     const w = WBY[x.w], off = why => ({ on: false, why, oil: 0, water: 0, gas: 0 });
     if (!w) return off('مش في البرنامج');
-    if (w.t === 'WIW' || w.t === 'WSW') return off('مش بير زيت');
+    if (w.t === 'WIW' || w.t === 'WSW' || w.t === 'WTU') return off('مش بير زيت');
     if (w.hid) return off('مقفول (مخفي عن الفنيين)');
     if (L.openEvent(S.dt, w.id)) return off('واقف دلوقتي');
     const a = S.tests && S.tests[w.id], b = x.t, t = a && (!b || (a.d || '') >= (b.d || '')) ? a : b;
@@ -773,6 +777,7 @@
     }
     return h + '</tbody></table></div></section>';
   }
+  let MFTAP = null;   // the valve tapped last (two taps on it change it)
   function mfRedraw() { const w = $('#mfw'), x = w ? w.scrollLeft : 0, y = w ? w.scrollTop : 0, sy = window.scrollY; render(); const w2 = $('#mfw'); if (w2) { w2.scrollLeft = x; w2.scrollTop = y; } window.scrollTo(0, sy); }
   function vMfd() {
     const m = mfOf(V.m); if (!m) { V = { v: 'home' }; return vHome(); }
@@ -782,7 +787,7 @@
     h += `<p class="mute" style="margin:10px 2px 6px">البلوف زي ما هي في الموقع: ${ap.t ? `اتعدلت ${esc(L.stamp(ap.t))}${ap.byn ? ' · ' + esc(ap.byn) : ''}` : 'زي شيت الإكسل (3 ديسمبر)'}.${eng ? (adm ? ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام، ولما تعتمد يبقى ده الوضع عند الكل.' : ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام. التغيير على موبايلك بس، ولو عاوزه يتعمل ابعت طلب للأدمن.') : ''}</p>`;
     h += `<div class="mfzoom"><button class="btn sm" data-act="mfz" data-v="-1" aria-label="صغّر">−</button><button class="btn sm" data-act="mfz" data-v="0">على قد الشاشة</button><button class="btn sm" data-act="mfz" data-v="1" aria-label="كبّر">+</button></div>`;
     h += `<div class="mfwrap" id="mfw"><div class="mfin" style="width:${Math.round(z * 100)}%">${MF.svg(m, st, { mark: ch, tap: true })}</div></div>`;
-    h += `<p class="mfinfo" id="mfinfo">${eng ? 'دوس على البلف عشان تقفله أو تفتحه. اللي عليه دايرة صفرا اتغير عن الموقع.' : 'دوس على أي بلف تعرف اسمه.'}</p>`;
+    h += `<p class="mfinfo" id="mfinfo">${eng ? 'دوس مرتين على البلف عشان تقفله أو تفتحه، ودوسة واحدة بتقولك اسمه. كبّر وصغّر بصباعين. اللي عليه دايرة صفرا اتغير عن الموقع.' : 'دوس على أي بلف تعرف اسمه. كبّر وصغّر بصباعين.'}</p>`;
     if (eng && nch) h += `<div class="card mfch"><b>غيّرت ${nch === 1 ? 'بلف واحد' : nch + ' بلوف'} عن الموقع:</b> ${mfChList(m, ch)}<div class="btns" style="margin-top:10px"><button class="btn" data-act="mfreset">رجّعها زي الموقع</button>${adm ? '<button class="btn pen" data-act="mfok">اعتمد الوضع ده</button>' : '<button class="btn pen" data-act="mfask">اطلب موافقة الأدمن</button>'}</div></div>`;
     if (eng) {
       const qs = Object.values(S.mfq || {}).filter(q => q.m === m.id && (q.st === 'p' || Date.now() - (q.dt || q.t) < 7 * 864e5)).sort((a, b) => (b.st === 'p') - (a.st === 'p') || b.t - a.t);
@@ -1016,20 +1021,25 @@
   }
   function areaDown(a, d) {
     const now = Date.now(), [s0, e0] = L.dayWindow(d, H()), cp = canPlan() && editable(), cs = canStaff() && editable();
-    let h = `<section class="sec plan"><h3>المتابعة · الأفراد <small>${esc(a.n)}</small></h3><div class="pbody">${staffBlock(a.id, d, cs, false)}</div></section>`;
-    h += planSections([a.id], d, cp, false) + stopLists(a, d, now);
+    // each section with its key: the admin hides some and puts them in his order (admx.js)
+    const P = [], secs = (x, keys) => { const y = x.split('</section>').filter(t => t.trim()); keys.forEach((k, i) => P.push([k, y[i] ? y[i] + '</section>' : ''])); };
+    const out = () => window.ADMX ? ADMX.orderSecs(P) : P.map(x => x[1]).join('');
+    P.push(['staff', `<section class="sec plan"><h3>المتابعة · الأفراد <small>${esc(a.n)}</small></h3><div class="pbody">${staffBlock(a.id, d, cs, false)}</div></section>`]);
+    secs(planSections([a.id], d, cp, false), ['maint', 'work', 'tasks']); secs(stopLists(a, d, now), ['need', 'stopped', 'back']);
     const ws = WELLS.filter(w => w.a === a.id && !w.hid);
     const sp = downSplit(ws.map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e), now);
-    if (!canPlan()) return h + downCards({ long: [], int: sp.int }, a.id);   // the technician: the older stops are in the wells list
+    if (!canPlan()) { P.push(['downs', downCards({ long: [], int: sp.int }, a.id)]); return out(); }   // the technician: the older stops are in the wells list
     // the engineer and the admin: the stopped for more than a day, every stop of the day with its hours, and the hours online
-    h += downCards(sp, a.id);
+    P.push(['downs', downCards(sp, a.id)]);
     const today = S.dt.filter(e => WBY[e.w] && WBY[e.w].a === a.id && e.s < e0 && (e.e == null || e.e > s0)).sort((x, y) => y.s - x.s);
-    h += `<section class="sec"><h3>وقفات النهارده <small>${today.length}</small></h3>`;
+    let h = `<section class="sec"><h3>وقفات النهارده <small>${today.length}</small></h3>`;
     h += today.length ? today.map(e => { const w = WBY[e.w]; return `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">${hmA(e.s)} ← ${e.e ? hmA(e.e) : 'لسه واقف'} · ${durTxt((e.e || now) - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), Math.min(e.e || now, e0, now))) : ''}</span><span class="wm"></span></button>`; }).join('') : '<p class="empty">مفيش وقفات النهارده</p>';
-    h += `</section><section class="sec"><h3>ساعات التشغيل <small>من ${H()} الصبح لحد دلوقتي · الوقوف بالساعات الكاملة</small></h3>`;
+    P.push(['today', h + '</section>']);
+    h = `<section class="sec"><h3>ساعات التشغيل <small>من ${H()} الصبح لحد دلوقتي · الوقوف بالساعات الكاملة</small></h3>`;
     const rows = visibleWells(a.id).map(w => ({ w, u: L.uptime(S.dt, w.id, d, H(), now, L.hfixOf(S, d, w.id)) })).filter(x => x.u.down > 0);
     h += rows.length ? rows.map(({ w, u }) => `<div class="irow"><span class="nm">${esc(w.n)}<small>شغال ${u.up} من ${u.span} ساعة${u.fix ? ' · اتعدلت من التقرير' : ''}</small></span></div>`).join('') : '<p class="empty">كل الآبار شغالة طول الوقت لحد دلوقتي</p>';
-    return h + '</section>';
+    P.push(['hours', h + '</section>']);
+    return out();
   }
   // people: pick from the people registered on the app (list + search, several at once), or type a name (phone optional)
   let PP = null; // { t: {aid}|{job}|{newJob}, sel: [user names], q, have: Set of names already in the box }
@@ -1278,17 +1288,39 @@
   const formRo = () => !FM || FM.ro || !editable();
   // the box you are in is saved before the screen closes (the back arrow, the phone's back button, the app going to the background)
   function flushForm() { if (!FM) return true; const a = document.activeElement; if (a && formEl.contains(a) && /INPUT|TEXTAREA/.test(a.tagName)) a.blur(); return !formEl.querySelector('.bad'); }
-  function closeForm() {
+  function closeForm(force) {
     if (!FM) return;
     if (!flushForm()) { const b = formEl.querySelector('.bad'); if (b) b.focus(); return toast('فيه رقم غلط متحفظش. صلّحه أو امسحه'); }
+    if (!force) { const odd = oddNow(); if (odd.length) return oddAsk(odd); }
     FM = null; formEl.hidden = true; formEl.innerHTML = ''; document.body.classList.remove('lock'); render(); setTimeout(() => { checkAlerts(); if (isAdmin()) secCheck(); }, 300);
+  }
+  // the reading's fields far from the well's last reading that the writer has not said «متأكد» on
+  function oddNow() {
+    if (!FM || formRo()) return [];
+    const w = FM.w, d = viewDay(), r = dayGet(d).r[w.id], prev = prevReading(w.id, d);
+    if (!r || !prev) return [];
+    const dv = L.deviations(w, r, prev.r, S.cfg);
+    return Object.keys(dv).filter(k => !L.devOk(r, k)).map(k => Object.assign({ k, v: r.v[k], b: prev.r.v[k] }, dv[k]));
+  }
+  // «متأكد؟» before the well's page closes. The technician is not shown the last value (only the engineer and the admin)
+  function oddAsk(odd) {
+    const eng = canWells();
+    const li = odd.map(x => `<li><b dir="ltr">${esc(fname(x.k))} ${esc(x.v)}</b>${eng ? ` <span class="mute">(آخر مرة <bdi dir="ltr">${esc(x.b)}</bdi>)</span>` : ''}${x.typo ? '<br><span class="mute">شكله فيه صفر زيادة أو ناقص</span>' : ''}</li>`).join('');
+    MCB = () => oddConfirm(odd);
+    modal(`<h3 style="margin:0 0 8px">اتأكد من القراية</h3><p style="margin:0 0 8px">${odd.length > 1 ? 'الأرقام دي بعيدة' : 'الرقم ده بعيد'} أوي عن آخر قراية للبير. بص على العداد تاني.</p><ul class="oddl">${li}</ul><div class="btns"><button class="btn" data-act="oddfix" data-k="${esc(odd[0].k)}">صحّح</button><button class="btn pen" data-act="mok">أيوه متأكد</button></div>`);
+  }
+  function oddConfirm(odd) {
+    if (!FM) return; const w = FM.w, d = viewDay(), r = dayObj(d).r[w.id];
+    if (r && r.v) { r.cf = Object.assign({}, r.cf || {}); for (const x of odd) if (r.v[x.k] != null) r.cf[x.k] = String(r.v[x.k]); mark(`r|${d}|${w.id}`); save(); }
+    closeForm(true);
   }
   function savedTick() { const el = $('#fsv'); if (!el) return; el.innerHTML = ic('check') + 'اتحفظ'; el.classList.add('on'); clearTimeout(savedTick.t); savedTick.t = setTimeout(() => el.classList.remove('on'), 1800); }
   function fieldHtml(w, k, prev, ro, rq) {
     const F = L.FIELDS[k], v = FM.v[k] ?? '', star = rq && rq.includes(k) ? '<b class="rq" title="إجباري">★</b>' : '';
     if (F.k === 'csg') return `<div class="fwide"><span class="lab">CSG Status</span><div class="seg" data-csg>${[['F', 'Open to flare'], ['P', 'Open to production'], ['C', 'Closed']].map(([c, l]) => `<button type="button" class="${v === c ? 'on' : ''}" data-act="csg" data-v="${c}" ${ro}>${l}</button>`).join('')}</div></div>`;
-    const pv = prev && prev.r.v[k]; const dv = prev ? L.deviations(w, { v: { [k]: v } }, prev.r)[k] : null;
-    return `<label class="fld${star ? ' must' : ''}"><span class="lab"><span>${star}<bdi dir="ltr">${esc(F.l)}</bdi></span> ${F.u ? `<em dir="ltr">${esc(F.u)}</em>` : ''}${F.sub ? `<small class="lsub" dir="ltr">${esc(F.sub)}</small>` : ''}</span><input inputmode="decimal" data-f="${k}" value="${esc(v)}" ${ro} autocomplete="off"><span class="prev" data-pv="${k}">${pv != null && pv !== '' ? `آخر مرة ${esc(pv)}` : ''}${dv ? ` <span class="w">${dv > 0 ? '+' : ''}${dv}%</span>` : ''}</span></label>`;
+    const eng = canWells(), pv = eng && prev ? prev.r.v[k] : null, dx = eng && prev ? L.deviations(w, { v: { [k]: v } }, prev.r, S.cfg)[k] : null;   // the last value: not for the technician (it is not copied)
+    const dv = dx ? (dx.p == null ? 'اتغيرت' : (dx.p > 0 ? '+' : '') + dx.p + '%') : '';
+    return `<label class="fld${star ? ' must' : ''}"><span class="lab"><span>${star}<bdi dir="ltr">${esc(F.l)}</bdi></span> ${F.u ? `<em dir="ltr">${esc(F.u)}</em>` : ''}${F.sub ? `<small class="lsub" dir="ltr">${esc(F.sub)}</small>` : ''}</span><input inputmode="decimal" data-f="${k}" value="${esc(v)}" ${ro} autocomplete="off"><span class="prev" data-pv="${k}">${pv != null && pv !== '' ? `آخر مرة ${esc(pv)}` : ''}${dv ? ` <span class="w">${dv}</span>` : ''}</span></label>`;
   }
   // what the reading still needs (★ fields), and when the well ran again today: a reading after that time
   function needHtml(w) {
@@ -1418,7 +1450,8 @@
     if (w.t === 'WIW' && w.m === L.NOSCAN && v.INJ != null && !v.INJM) { v.INJM = FM.v.INJM = 'E'; const b = document.querySelector('[data-act=injm][data-v=E]'); if (b) b.classList.add('on'); }
     const now = Date.now(), ft = old.ft ? Object.assign({}, old.ft) : Object.fromEntries(Object.keys(ov).map(k => [k, old.t || now]));
     for (const k of keys) { if (v[k] != null) ft[k] = now; else delete ft[k]; }
-    if (Object.keys(v).length || n) { D.r[w.id] = Object.assign({ v, n, ft }, stampBy()); if (w.t === 'GL' || w.t === 'WIW') { const o = old.v && 'wk' in old ? old : w0(w); D.r[w.id].wk = o === w ? w.k || 0 : o.wk; D.r[w.id].wt = o === w ? w.tg ?? null : o.wt; } } else delete D.r[w.id];
+    const cf = old.cf ? Object.fromEntries(Object.entries(old.cf).filter(([k, x]) => v[k] != null && String(x) === v[k])) : {};   // «متأكد» stays on a value that did not change
+    if (Object.keys(v).length || n) { D.r[w.id] = Object.assign({ v, n, ft }, stampBy()); if (Object.keys(cf).length) D.r[w.id].cf = cf; if (w.t === 'GL' || w.t === 'WIW') { const o = old.v && 'wk' in old ? old : w0(w); D.r[w.id].wk = o === w ? w.k || 0 : o.wk; D.r[w.id].wt = o === w ? w.tg ?? null : o.wt; } } else delete D.r[w.id];
     mark(`r|${d}|${w.id}`);
     if (w.hid && !FM.hidAud) { FM.hidAud = 1; audit(w.id, w.n, 'قراية على بير مخفي', '', 'اتسجل', d, FM.why); }
     save(); savedTick(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w);
@@ -1840,8 +1873,8 @@
   const rotNow = () => S.cfg.irot || SEED.irot || null;
   const mtkNow = () => S.cfg.mtk || SEED.mtk || null;   // the EPF's oil truck every other day (the email's line and Deferred row)
   // the water-flood network: the engineer's WF sheet (the seed), with the design capacities and wells supported he changed
-  const wfNet = () => { const n = SEED.wf || { src: [], inj: [] }, x = S.cfg.wfx || {}, dd = x.d || {}, ss = x.s || {};
-    return { src: n.src.map(([id, v]) => [id, dd[id] != null ? dd[id] : v]), inj: n.inj.map(([id, s, sup]) => [id, s, ss[id] != null ? ss[id] : sup]) }; };
+  // the network of the email: the running source of each group, the injectors on their running source (wf.js)
+  const wfNet = () => WF.net(SEED.wf, S.cfg.wfx);
   const pmBuild = d => PMAIL.build({ S, L, AV, A: SEED.avocet, ref: SEED.ref, wells: WELLS, day: d, H: H(), now: Date.now(), net: wfNet(), rot: rotNow(), testOf: w => (S.tests && S.tests[w.id]) || null, pmail: SEED.pmail, fix: SEED.pmfix, mtk: mtkNow() });
   function pmStatus(d) {
     const r = PMAIL.rotOn(rotNow(), d, L), nm = ids => PMAIL.names(ids.map(id => WBY[id]).filter(Boolean));
@@ -1903,7 +1936,7 @@
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="irok">حفظ</button></div>`);
   }
   function irotPick(k) {
-    const pool = WELLS.filter(w => !w.hid && w.t !== 'WSW' && w.t !== 'WIW').sort((x, y) => L.natural(x.n, y.n));
+    const pool = WELLS.filter(w => !w.hid && w.t !== 'WSW' && w.t !== 'WIW' && w.t !== 'WTU').sort((x, y) => L.natural(x.n, y.n));
     modal(`<h3>المجموعة ${k === 'a' ? 1 : 2}</h3>${wpHtml({ ws: pool, multi: true, sel: IR[k].slice(), many: true })}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="irback">رجوع</button><button class="btn pen" data-act="irpickok" data-k="${k}">تمام</button></div>`);
   }
@@ -1942,7 +1975,7 @@
   function wfxOk() {
     const n = SEED.wf || { src: [], inj: [] }, d = {}, s = {};
     for (const el of document.querySelectorAll('[data-wfs]')) { const v = el.value.trim(), o = n.inj.find(x => x[0] === el.dataset.wfs); if (!o || o[2] !== v) s[el.dataset.wfs] = v; }
-    S.cfg.wfx = Object.assign({ d: (S.cfg.wfx || {}).d || {}, s, at: Date.now() }, stampBy()); mark('wx'); save(); closeModal(); toast('اتحفظت');
+    S.cfg.wfx = Object.assign({}, S.cfg.wfx || {}, { d: (S.cfg.wfx || {}).d || {}, s }, stampBy(), { at: Date.now() }); mark('wx'); save(); closeModal(); toast('اتحفظت');   // the sources, the groups and the moves stay
   }
   function vRep() {
     let h = top('تحديث من التقارير', 'المهندس والأدمن', 'settings') + '<main class="wrap">';
@@ -2019,45 +2052,71 @@
     h += `<div class="card"><h3 style="margin:0 0 8px">${esc(u.name)}</h3><div class="kv"><b>اسم المستخدم</b><span dir="ltr">${esc(u.u)}</span><b>الرقم الوظيفي</b><span>${esc(u.emp || '—')}</span><b>الموبايل</b><span dir="ltr">${esc(u.phone || '—')}</span></div>
       ${q && q.st === 'wait' ? `<p class="banner info" style="margin:10px 0 0">طلب تعديل بياناتك مستني موافقة الأدمن.</p>` : q && q.st === 'no' ? `<p class="banner" style="margin:10px 0 0">الأدمن رفض طلب تعديل بياناتك اللي بعته. <button class="ib3 xs" data-act="profdis" aria-label="اقفل">×</button></p>` : ''}
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="pinchg">غيّر الباسورد</button>${isAdmin() ? '' : '<button class="btn" data-act="profreq">عدّل بياناتي</button>'}<button class="btn" data-act="logout">خروج</button></div></div>`;
+    h += bgCard();
     if (isAdmin()) { const n = nReqs(); h += `<div class="card"><h3 style="margin:0 0 8px">الأدمن</h3><div class="adm3"><button class="btn admb" data-act="go" data-v="users">${ic('users')}<span>المستخدمين</span>${n ? `<b class="nbdg">${n}</b>` : ''}</button><button class="btn admb" data-act="go" data-v="admin">${ic('gear')}<span>الآبار والإعدادات</span></button><button class="btn admb" data-act="go" data-v="audit">${ic('hist')}<span>سجل التعديلات</span></button></div><button class="btn wide" style="margin-top:8px" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button></div>`; }
     else if (canWells()) h += `<div class="card"><h3 style="margin:0 0 8px">المهندس</h3><div class="btns"><button class="btn pen" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button><button class="btn" data-act="go" data-v="admin">${ic('gear')} الآبار والإعدادات</button></div></div>`;
+    h += updCard();
     if ((S.errs || []).length) h += `<div class="card"><h3 style="margin:0 0 6px">سجل الأخطاء (${S.errs.length})</h3><p class="mute" style="margin-top:0">التطبيق قابل مشكلة. ابعتلي السجل ده، وبعد ما يتبعت بيتمسح.</p><button class="btn wide" data-act="errsend">ابعت سجل الأخطاء</button></div>`;
     h += `<div class="card"><h3 style="margin:0 0 6px">نسخة احتياطية</h3><p class="mute" style="margin-top:0">${SYNC.url() ? 'الداتا بتتبعت للشيت لوحدها. النسخة دي لو حبيت تحتفظ بملف على جنب.' : 'لحد ما الموبايل يتربط بالشيت، الداتا عليه بس. ابعت نسخة كل كام يوم.'}</p><button class="btn wide" data-act="backup">ابعت نسخة احتياطية</button></div>`;
     return h + '</main>' + tabs('settings');
   }
+  // how far a reading may move from the last one before «متأكد؟»: per field a percent and a difference (both set: both passed)
+  let DEVO = false;
+  const DEV_LIST = [...new Set(L.TYPE_ORDER.flatMap(t => L.TYPES[t].f))].filter(k => L.FIELDS[k].k !== 'csg' && k !== 'SPM');
+  const limTxt = m => [m.p > 0 ? m.p + '%' : '', m.a > 0 ? 'فرق ' + m.a : ''].filter(Boolean).join(' و') || 'من غير';
+  function farCard(bare) {
+    const row = k => { const m = L.devLim(S.cfg, k), u = L.FIELDS[k].u; return `<div class="dvrow"><b dir="ltr">${esc(fname(k))}</b><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="p" value="${m.p > 0 ? m.p : ''}" placeholder="—"><span>%</span></label><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="a" value="${m.a > 0 ? m.a : ''}" placeholder="—"><span dir="ltr">${esc(u || 'فرق')}</span></label></div>`; };
+    const top0 = bare ? '' : `<div class="card"><details id="devd"${DEVO ? ' open' : ''}><summary><h3 style="margin:0;display:inline">القراية البعيدة عن آخر قراية</h3></summary>`;
+    return `${top0}<p class="mute" style="margin:8px 0">لما الفني يقفل البير والرقم بعيد عن آخر قراية بالنسبة دي <b>وبالفرق ده مع بعض</b>، البرنامج يسأله «متأكد؟». سيب المربع فاضي لو مش عاوزه. الرقم اللي فيه صفر زيادة أو ناقص بيتسأل عنه دايمًا.</p><div class="dvhead"><span></span><span>نسبة</span><span>فرق مش أقل من</span></div>${DEV_LIST.map(row).join('')}${S.cfg.dev && Object.keys(S.cfg.dev).length ? '<button class="btn sm" style="margin-top:8px" data-act="devdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</details></div>'}`;
+  }
   // the required fields (★) of each well type: the engineer or the admin taps a field to make it required or not
   const reqOf = t => (S.cfg.req && Array.isArray(S.cfg.req[t]) ? S.cfg.req[t] : L.TYPES[t].req).filter(k => L.TYPES[t].f.includes(k));
-  function reqCard() {
-    let h = `<div class="card"><h3 style="margin:0 0 4px">الخانات الإجبارية <small class="mute">★</small></h3><p class="mute" style="margin:0 0 8px">البير ياخد ✓ لما الخانات دي كلها تتكتب. دوس على الخانة تخليها إجبارية أو لأ. في الـ Gas Lift: DS وDiff للآبار اللي ليها فاكتور، وGas للقراية المباشرة.</p>`;
+  function reqCard(bare) {
+    let h = `${bare ? '' : '<div class="card"><h3 style="margin:0 0 4px">الخانات الإجبارية <small class="mute">★</small></h3>'}<p class="mute" style="margin:0 0 8px">البير ياخد ✓ لما الخانات دي كلها تتكتب. دوس على الخانة تخليها إجبارية أو لأ. في الـ Gas Lift: DS وDiff للآبار اللي ليها فاكتور، وGas للقراية المباشرة.</p>`;
     for (const t of L.TYPE_ORDER) {
       const T = L.TYPES[t], on = reqOf(t);
       h += `<div class="rqrow"><b>${esc(TYPE_AR[t] || t)}</b><div class="rqcs">${T.f.filter(k => L.FIELDS[k].k !== 'csg').map(k => `<button type="button" class="rqc ${on.includes(k) ? 'on' : ''}" aria-pressed="${on.includes(k)}" data-act="rqt" data-t="${t}" data-k="${k}" dir="ltr">${esc(fname(k))}</button>`).join('')}</div></div>`;
     }
-    return h + `${S.cfg.req && Object.keys(S.cfg.req).length ? '<button class="btn sm" style="margin-top:8px" data-act="rqdef">رجّع الافتراضي</button>' : ''}</div>`;
+    return h + `${S.cfg.req && Object.keys(S.cfg.req).length ? '<button class="btn sm" style="margin-top:8px" data-act="rqdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</div>'}`;
+  }
+  /* the admin's and the engineer's page: the tools on top, then every part in a box that opens and closes (S.ui.acc keeps
+     which are open); «افتح الكل» / «اقفل الكل» */
+  const ACC = [['wells', 'الآبار'], ['gen', 'الإعدادات العامة'], ['req', 'الخانات الإجبارية ★'], ['far', 'القراية البعيدة عن آخر قراية'], ['sheet', 'الربط بالشيت'], ['web', 'نسخة الآيفون والكمبيوتر']];
+  function acc(k, sub, body) {
+    const open = S.ui.acc && S.ui.acc[k], t = (ACC.find(x => x[0] === k) || [, k])[1];
+    return `<details class="acc" data-acc="${k}"${open ? ' open' : ''}><summary><span class="act"><b>${esc(t)}</b><small>${sub}</small></span><span class="chev">${ic('chev')}</span></summary><div class="accb">${body}</div></details>`;
   }
   function vAdmin() {
     const aid = V.a || SEED.areas[0].id, q = (V.q || '').trim().toUpperCase();
     let h = top('الآبار والإعدادات', isAdmin() ? 'الأدمن' : 'المهندس', 'settings') + '<main class="wrap">';
-    if (canWells()) h += `<div class="card"><h3 style="margin:0 0 8px">الإعدادات</h3><div class="two"><div><label class="lab">يوم الإنتاج بيبدأ الساعة</label><input class="in" id="ch" inputmode="numeric" value="${S.cfg.prodDayStart}"></div><div><label class="lab">تنبيه الديزل تحت %</label><input class="in" id="cd" inputmode="numeric" value="${S.cfg.dieselMin}"></div></div>
-      <div class="two" style="margin-top:10px"><div><label class="lab">تنبيه فرق الجاز عن التارجت %</label><input class="in" id="cg" inputmode="numeric" value="${S.cfg.gasDiffPct}"></div><div></div></div>
-      <p class="lab" style="margin-top:12px">تنبيه الكيميكال تحت %</p><div class="cmins">${L.CHEMS.map(([c, n]) => `<label class="cmin"><bdi dir="ltr">${esc(n)}</bdi><input class="in" data-cmin="${c}" inputmode="numeric" value="${L.chemMin(S.cfg, c)}"></label>`).join('')}</div>
-      <button class="btn pen wide" style="margin-top:12px" data-act="cfgsave">حفظ</button></div>`;
-    if (canWells()) h += reqCard();
-    if (isAdmin()) h += `<div class="card"><h3 style="margin:0 0 8px">الربط بالشيت</h3><label class="lab">رابط الشيت (Web app URL)</label><input class="in" id="surl" dir="ltr" value="${esc(SYNC.url())}" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn pen wide" style="margin-top:8px" data-act="surlsave">حفظ وجرّب</button><p style="margin:10px 0 0" data-sync>${syncLine()}</p></div>`;
-    if (isAdmin() && SYNC.url() && !(window.CONFIG && CONFIG.web)) h += `<div class="card"><h3 style="margin:0 0 6px">نسخة الآيفون والكمبيوتر</h3><p class="mute" style="margin:0 0 10px">ابعت اللينك ده للي عاوز يشتغل من آيفون أو كمبيوتر. بيفتح البرنامج مربوط بالشيت، وبيانات الآبار بتنزل بعد ما يفتحه. اللينك ده زي باسورد للشيت، متبعتوش غير لناس الشغل.</p>
-      <div class="btns"><button class="btn wa" data-act="weblinkshare">${ic('share')} ابعته</button><button class="btn" data-act="weblinkcopy">انسخ</button></div><p class="mute" style="margin:8px 0 0">${S.seedPub === SEED.version ? 'بيانات الآبار متحدثة على الشيت.' : 'بيانات الآبار هتتبعت للشيت مع أول إرسال.'}</p></div>`;
-    h += `<div class="stabs">${SEED.areas.map(a => `<button class="stab ${a.id === aid ? 'on' : ''}" data-act="aarea" data-a="${a.id}">${esc(a.n)}</button>`).join('')}</div>
+    if (window.ADMX) h += ADMX.adminCard();   // the injection network, the wells' places from a KML, the tabs
+    h += `<div class="acctool"><button class="linkbtn" data-act="accall" data-v="1">افتح الكل</button><button class="linkbtn" data-act="accall" data-v="0">اقفل الكل</button></div>`;
+    // the wells of an area
+    const all = WELLS.filter(w => w.a === aid), ws = all.filter(w => !q || w.n.toUpperCase().includes(q)), nh = all.filter(w => w.hid).length;
+    let b = `<div class="stabs">${SEED.areas.map(a => `<button class="stab ${a.id === aid ? 'on' : ''}" data-act="aarea" data-a="${a.id}">${esc(a.n)}</button>`).join('')}</div>
       <div class="search"><input id="aq" placeholder="دوّر على بير" value="${esc(V.q || '')}" dir="ltr"></div>
-      <p class="mute" style="margin:10px 2px 0">"يظهر" يعني الفنيين يشوفوه في قايمة المنطقة. البير المخفي بيفضل بالداتا بتاعته وترجعه في أي وقت. تغيير النوع بيغيّر الخانات اللي الفني بيشوفها. ${SYNC.url() ? 'أي تغيير هنا بيوصل لكل الموبايلات أول ما يتبعت للشيت.' : 'التغيير هيوصل لكل الموبايلات لما الموبايل ده يتربط بالشيت.'}</p><div class="card">`;
-    const ws = WELLS.filter(w => w.a === aid && (!q || w.n.toUpperCase().includes(q)));
-    h += `<h3 style="margin:4px 0 8px">الآبار <small class="mute">بترتيب الطريق</small></h3>${canWells() ? `<button class="btn pen wide" style="margin-bottom:8px" data-act="nwell">+ بير جديد في ${esc(areaOf(aid).n)}</button>` : ''}`;
-    h += ws.map(w => `<div class="arow"><div class="nm">${esc(w.n)}<small>${w.add ? 'بير جديد' : w.geo ? 'اتنسب بالإحداثيات' : 'من ورقة السيرفاي'}${(w.ch || []).length ? ' · كيميكال ' + w.ch.length : ''}</small></div>
+      <p class="mute" style="margin:10px 0 0">"يظهر" يعني الفنيين يشوفوه في قايمة المنطقة. البير المخفي بيفضل بالداتا بتاعته وترجعه في أي وقت. تغيير النوع بيغيّر الخانات اللي الفني بيشوفها. ${SYNC.url() ? 'أي تغيير هنا بيوصل لكل الموبايلات أول ما يتبعت للشيت.' : 'التغيير هيوصل لكل الموبايلات لما الموبايل ده يتربط بالشيت.'}</p>
+      ${canWells() ? `<button class="btn pen wide" style="margin:10px 0 8px" data-act="nwell">+ بير جديد في ${esc(areaOf(aid).n)}</button>` : ''}<p class="lab" style="margin:8px 0 0">بترتيب الطريق</p>`;
+    b += ws.map(w => `<div class="arow"><div class="nm">${esc(w.n)}<small>${w.add ? 'بير جديد' : w.geo ? 'اتنسب بالإحداثيات' : 'من ورقة السيرفاي'}${(w.ch || []).length ? ' · كيميكال ' + w.ch.length : ''}</small></div>
       <select class="in tsel" data-type="${w.id}">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select>
       <div class="tgi">${tg2(`data-int="${w.id}"`, w.int, 'متقطع', 'مستمر', 0)}</div>
       <div class="tgv">${tg2(`data-vis="${w.id}"`, !w.hid, 'ظاهر', 'مخفي', 1)}</div>
       <button class="btn sm" data-act="wedit" data-w="${w.id}">تعديل</button></div>`).join('');
-    return h + '</div></main>' + tabs('settings');
+    h += acc('wells', `${esc(areaOf(aid).n)} · ${all.length} بير${nh ? ` · ${nh} مخفي` : ''}`, b);
+    if (canWells()) {
+      h += acc('gen', `يوم الإنتاج من الساعة ${S.cfg.prodDayStart} · الديزل تحت ${S.cfg.dieselMin}% · فرق الجاز ${S.cfg.gasDiffPct}%`, `<div class="two"><div><label class="lab">يوم الإنتاج بيبدأ الساعة</label><input class="in" id="ch" inputmode="numeric" value="${S.cfg.prodDayStart}"></div><div><label class="lab">تنبيه الديزل تحت %</label><input class="in" id="cd" inputmode="numeric" value="${S.cfg.dieselMin}"></div></div>
+      <div class="two" style="margin-top:10px"><div><label class="lab">تنبيه فرق الجاز عن التارجت %</label><input class="in" id="cg" inputmode="numeric" value="${S.cfg.gasDiffPct}"></div><div></div></div>
+      <p class="lab" style="margin-top:12px">تنبيه الكيميكال تحت %</p><div class="cmins">${L.CHEMS.map(([c, n]) => `<label class="cmin"><bdi dir="ltr">${esc(n)}</bdi><input class="in" data-cmin="${c}" inputmode="numeric" value="${L.chemMin(S.cfg, c)}"></label>`).join('')}</div>
+      <button class="btn pen wide" style="margin-top:12px" data-act="cfgsave">حفظ</button>`);
+      h += acc('req', `الخانات اللي لازم تتكتب عشان البير ياخد ✓${S.cfg.req && Object.keys(S.cfg.req).length ? ' · متعدلة' : ''}`, reqCard(true));
+      h += acc('far', `«متأكد؟» لما الرقم يبعد عن آخر قراية${S.cfg.dev && Object.keys(S.cfg.dev).length ? ' · متعدلة' : ''}`, farCard(true));
+    }
+    if (isAdmin()) h += acc('sheet', SYNC.url() ? 'متربط' : 'مش متربط لسه', `<label class="lab">رابط الشيت (Web app URL)</label><input class="in" id="surl" dir="ltr" value="${esc(SYNC.url())}" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn pen wide" style="margin-top:8px" data-act="surlsave">حفظ وجرّب</button><p style="margin:10px 0 0" data-sync>${syncLine()}</p>`);
+    if (isAdmin() && SYNC.url() && !(window.CONFIG && CONFIG.web)) h += acc('web', 'لينك للي بيشتغل من آيفون أو كمبيوتر', `<p class="mute" style="margin:0 0 10px">ابعت اللينك ده للي عاوز يشتغل من آيفون أو كمبيوتر. بيفتح البرنامج مربوط بالشيت، وبيانات الآبار بتنزل بعد ما يفتحه. اللينك ده زي باسورد للشيت، متبعتوش غير لناس الشغل.</p>
+      <div class="btns"><button class="btn wa" data-act="weblinkshare">${ic('share')} ابعته</button><button class="btn" data-act="weblinkcopy">انسخ</button></div><p class="mute" style="margin:8px 0 0">${S.seedPub === SEED.version ? 'بيانات الآبار متحدثة على الشيت.' : 'بيانات الآبار هتتبعت للشيت مع أول إرسال.'}</p>`);
+    return h + '</main>' + tabs('settings');
   }
+
   // a yes / no choice as two buttons with words. yes: the word when the box is checked; first: which word comes first (on the right)
   function tg2(attr, on, yes, no, first) {
     const b = (v, l) => `<button type="button" class="${!!on === v ? 'on' : ''}" aria-pressed="${!!on === v}" data-act="tg2" data-v="${v ? 1 : 0}">${l}</button>`;
@@ -2066,12 +2125,12 @@
   function setEdit(id, k, val) {
     if (!canWells()) return;
     const e = S.cfg.edits[id] || (S.cfg.edits[id] = {}); const base = SEED.wells.find(w => w.id === id) || (S.cfg.newWells || {})[id] || {}; const old = WBY[id] ? WBY[id][k] : undefined;
-    const OBJ = { ch: [], ci: {}, cr: {} }, same = k in OBJ ? JSON.stringify(base[k] || OBJ[k]) === JSON.stringify(val || OBJ[k]) : (base[k] || 0) === (val || 0);
+    const OBJ = { ch: [], ci: {}, cr: {}, ll: null }, same = k in OBJ ? JSON.stringify(base[k] || OBJ[k]) === JSON.stringify(val || OBJ[k]) : (base[k] || 0) === (val || 0);
     if (same) delete e[k]; else e[k] = val; const u = me(); e.by = S.me; e.byn = u ? u.name : ''; e.at = Date.now(); // not stampBy(): its "t" is the type here
     if (!EDITK.some(x => x in e)) delete S.cfg.edits[id]; mark('cw|' + id);
-    const lab = { hid: 'يظهر للفنيين', int: 'تشغيل متقطع', t: 'النوع', r: 'مكانه في ترتيب الطريق', ch: 'الكيميكال', k: 'Factor', tg: 'التارجت', m: 'العداد', ci: 'مكان حقن الكيميكال', cr: 'معدل استهلاك الكيميكال', g: 'المولد' }[k];
+    const lab = { hid: 'يظهر للفنيين', int: 'تشغيل متقطع', t: 'النوع', r: 'مكانه في ترتيب الطريق', ch: 'الكيميكال', k: 'Factor', tg: 'التارجت', m: 'العداد', ci: 'مكان حقن الكيميكال', cr: 'معدل استهلاك الكيميكال', g: 'المولد', ll: 'المكان (الإحداثيات)' }[k];
     const fmt = v => k === 'hid' ? (v ? 'مخفي' : 'يظهر') : k === 'int' ? (v ? 'أيوه' : 'لأ') : k === 'ch' ? (v || []).map(c => L.CHEM_N[c] || c).join('، ')
-      : k === 'ci' ? Object.entries(v || {}).map(([c, p]) => `${L.CHEM_N[c] || c} ${L.CHEM_PT[p] || p}`).join('، ') : k === 'cr' ? Object.entries(v || {}).map(([c, x]) => `${L.CHEM_N[c] || c} ${x} لتر/يوم`).join('، ') : k === 'g' ? GEN_N[v || ''] : v;
+      : k === 'ci' ? Object.entries(v || {}).map(([c, p]) => `${L.CHEM_N[c] || c} ${L.CHEM_PT[p] || p}`).join('، ') : k === 'cr' ? Object.entries(v || {}).map(([c, x]) => `${L.CHEM_N[c] || c} ${x} لتر/يوم`).join('، ') : k === 'g' ? GEN_N[v || ''] : k === 'll' ? (Array.isArray(v) ? `${v[1]}, ${v[0]}` : '—') : v;
     if (k === 'r') audit(id, WBY[id] ? WBY[id].n : id, lab, '', 'اتنقل', curDay()); else audit(id, WBY[id] ? WBY[id].n : id, lab, fmt(old), fmt(val), curDay());
     rebuildWells(); save();
   }
@@ -2204,7 +2263,7 @@
     if (isPending(me())) { stopGeo(); WAITING = true; app.innerHTML = vWait(); return; }
     if (!(V.v === 'area' && (V.tab || 'wells') === 'wells' && S.ui.mode === 'map')) stopGeo();
     const v = V.v;
-    app.innerHTML = v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
+    app.innerHTML = window.ADMX && ADMX.has(v) ? ADMX.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
     if (v === 'pmail') pmFit();
   }
   let WAITING = false; // the waiting screen of a new account was shown
@@ -2296,10 +2355,12 @@
       case 'go': return go(b.dataset.v, b.dataset.d ? { rpd: b.dataset.d } : null);
       case 'mfopen': { const m = mfOf(b.dataset.m); if (m) go('mfd', { m: m.id, a: m.a }); return; }
       case 'mfback': { const m = mfOf(V.m); V = m ? { v: 'area', a: m.a, tab: 'press' } : { v: 'home' }; render(); return window.scrollTo(0, 0); }
-      case 'mfz': { const z0 = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1), d = +b.dataset.v; S.ui.mfz = d === 0 ? 1 : Math.max(1, Math.min(5, Math.round((z0 + d * 0.6) * 10) / 10)); save(); return mfRedraw(); }
+      case 'mfz': { const z0 = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1), d = +b.dataset.v; S.ui.mfz = d === 0 ? 1 : Math.max(1, Math.min(8, Math.round((z0 + d * 0.6) * 10) / 10)); save(); return mfRedraw(); }
       case 'mfv': {
         const m = mfOf(V.m), id = b.dataset.mv; if (!m || !id) return; const info = $('#mfinfo'), desc = (m.desc || {})[id] || id;
         if (!canPlan()) { const v = mfApproved(m).v[id]; if (info) info.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · ${VST[v]}`; return; }
+        const now = Date.now(), twice = MFTAP && MFTAP.id === id && now - MFTAP.t < 500; MFTAP = twice ? null : { id, t: now };
+        if (!twice) { if (info) info.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · ${VST[mfTry(m)[id]]} · دوس عليه تاني عشان تغيّره`; return; }
         const T = (S.ui.mft = S.ui.mft || {}), cur = mfTry(m); cur[id] = cur[id] === 'OP' ? 'CL' : 'OP'; T[m.id] = cur; save(); mfRedraw();
         const i2 = $('#mfinfo'); if (i2) i2.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · بقى ${cur[id] === 'OP' ? '<b class="op">مفتوح</b>' : '<b class="cl">مقفول</b>'}`; return;
       }
@@ -2368,9 +2429,11 @@
       case 'errsend': { const n = (S.errs || []).length; return shareFile(`ag-survey-errors_${curDay()}.txt`, new TextEncoder().encode(`v${VERSION}\n` + (S.errs || []).map(x => `${L.stamp(x.t)} [${x.v}] ${x.m}`).join('\n')), 'text/plain').then(r => { if (r === 'ok') { S.errs = (S.errs || []).slice(n); save(); render(); toast('اتبعت السجل واتمسح من الموبايل'); } }); }
       case 'well': return openWell(b.dataset.w);
       case 'fclose': return closeForm();
+      case 'oddfix': { closeModal(); const el = FM && formEl.querySelector(`[data-f="${b.dataset.k}"]`); if (el) { el.focus(); try { el.select(); } catch (x) { } } return; }
       case 'wview': closeModal(); return openWell(b.dataset.w, null);
       case 'rqt': { if (!canWells()) return; const t = b.dataset.t, k = b.dataset.k, cur = reqOf(t), nx = cur.includes(k) ? cur.filter(x => x !== k) : L.TYPES[t].f.filter(x => x === k || cur.includes(x));
         S.cfg.req = Object.assign({}, S.cfg.req || {}, { [t]: nx }); mark('cs'); audit('cfg', 'الإعدادات', 'خانات إجبارية ' + t, cur.map(fname).join(', '), nx.map(fname).join(', '), curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return; }
+      case 'devdef': { if (!canWells()) return; S.cfg.dev = {}; mark('cs'); audit('cfg', 'الإعدادات', 'القراية البعيدة', 'متعدلة', 'الافتراضي', curDay()); save(); DEVO = true; const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
       case 'rqdef': { if (!canWells()) return; S.cfg.req = {}; mark('cs'); audit('cfg', 'الإعدادات', 'خانات إجبارية', 'متعدلة', 'الافتراضي', curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
       case 'injm': if (!FM || formRo()) return; FM.v.INJM = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return commitReading();
       case 'rdfresh': { if (!FM || formRo()) return; const w = FM.w, d = viewDay(), r = dayObj(d).r[w.id]; if (!r) return; const now = Date.now(); r.ft = Object.fromEntries(Object.keys(r.v || {}).map(k => [k, now])); r.t = now; mark(`r|${d}|${w.id}`); audit(w.id, w.n, 'القراية بعد ما رجع', '', 'نفس الأرقام', d); save(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w); return toast('اتسجلت إن القراية بعد ما البير رجع'); }
@@ -2440,8 +2503,16 @@
       case 'cardok': return cardOk();
       case 'secgo': closeModal(); return go('users');
       case 'unlock': case 'devst': case 'legacy': return isAdmin() ? devAct(b) : null;
-      case 'logout': if (FM) closeForm(); S.me = null; VDAY = null; save(); V = { v: 'home' }; return render();
+      case 'logout': if (FM) closeForm(true); S.me = null; VDAY = null; save(); V = { v: 'home' }; return render();
       case 'pinchg': return pinBox();
+      case 'bgbat': { const B = BG(); if (B) within(B.askBattery(), 4000).then(r => { if (!r || !r.opened) toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد ← البطارية ← من غير قيود'); }, () => toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد ← البطارية ← من غير قيود')); return; }
+      case 'bgauto': { const B = BG(); if (B) within(B.openAutostart(), 5000).then(r => toast(r && r.opened === 'auto' ? 'فعّل «هدهد» وارجع' : 'دوّر على «التشغيل التلقائي» أو «البطارية» وفعّلهم لهدهد'), () => toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد')); return; }
+      case 'bgautook': S.ui.autoOk = 1; save(); return bgModal();
+      case 'bgnotif': { const B = BG(); if (B) within(B.openNotif(), 4000).catch(() => toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد ← الإشعارات')); return; }
+      case 'bgclose': closeModal(); return render();
+      case 'bgset': return bgAsk(true);
+      case 'updnow': return updNow(false);
+      case 'updsend': return updSend();
       case 'pinok': return pinOk();
       case 'profreq': return profBox();
       case 'profok': return profOk();
@@ -2477,6 +2548,7 @@
       case 'repread': return canPlan() ? doRepRead() : null;
       case 'backup': return backup();
       case 'aarea': V.a = b.dataset.a; V.q = ''; return render();
+      case 'accall': { S.ui.acc = {}; if (b.dataset.v === '1') for (const el of document.querySelectorAll('details.acc')) S.ui.acc[el.dataset.acc] = 1; save(); return render(); }
       case 'cfgsave': { if (!canWells()) return;
         const h = parseInt(L.normNum($('#ch').value), 10), dm = parseFloat(L.normNum($('#cd').value)), g = parseFloat(L.normNum($('#cg').value));
         if (!(h >= 0 && h <= 23)) return toast('الساعة من 0 لـ 23'); if (!(dm > 0 && dm < 100) || !(g > 0 && g < 100)) return toast('راجع النسب');
@@ -2529,6 +2601,15 @@
     }
     { const tin = t.closest && t.closest('.tin[data-chp]'); if (tin) return saveChemTime(tin); }
     // the well screen: each box is saved when it is left
+    if (t.dataset.devk) {
+      if (!canWells()) return; const k = t.dataset.devk, f = t.dataset.devp, raw = L.normNum(t.value).trim(), x = raw === '' ? null : L.toNum(raw);
+      if (raw !== '' && (x == null || x < 0 || (f === 'p' && x > 1000))) { t.classList.add('bad'); return toast(f === 'p' ? 'النسبة رقم من 1 لـ 1000' : 'الفرق رقم موجب'); }
+      t.classList.remove('bad'); if (raw !== t.value) t.value = raw;
+      const cur = L.devLim(S.cfg, k), nx = { p: cur.p > 0 ? cur.p : null, a: cur.a > 0 ? cur.a : null }; nx[f] = x > 0 ? x : null;
+      if (nx.p === (cur.p > 0 ? cur.p : null) && nx.a === (cur.a > 0 ? cur.a : null)) return;
+      S.cfg.dev = Object.assign({}, S.cfg.dev || {}, { [k]: nx }); mark('cs'); audit('cfg', 'الإعدادات', 'القراية البعيدة ' + fname(k), limTxt(cur), limTxt(nx), curDay()); save();
+      return toast(`${fname(k)}: ${nx.p || nx.a ? 'يسأل لو ' + limTxt(nx) : 'مش هيسأل (غير الصفر الزيادة)'}`);
+    }
     if (FM && formEl.contains(t)) {
       if (t.dataset.f || t.id === 'fn') return commitReading();
       if (t.dataset.ftk) { if (formRo()) return; const v = L.normNum(t.value).trim(), x = L.toNum(v); if (v !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); }
@@ -2580,14 +2661,51 @@
   document.addEventListener('pointerup', pointerEnd); document.addEventListener('pointercancel', pointerEnd);
   document.addEventListener('click', e => { if (NOCLICK && e.target.closest('svg.map')) { e.stopPropagation(); e.preventDefault(); } }, true);
   document.addEventListener('wheel', e => { if (!MAPV || !e.target.closest('svg.map')) return; e.preventDefault(); const p = svgPt(e), an = mapInv(p[0], p[1]); MAPV.z = Math.max(0.5, Math.min(40, MAPV.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); keepAnchor(an, p); redraw(); }, { passive: false });
+  // the manifold drawing: one finger moves it (past its edge the page moves), two fingers zoom it in and out around them
+  const MFP = new Map(); let MFG = null, MFNOCLICK = false;
+  const mfZ = () => S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1);
+  function mfGest() {
+    const w = $('#mfw'), inn = w && w.querySelector('.mfin'), pts = [...MFP.values()];
+    if (!w || !inn || !pts.length) return (MFG = null);
+    const z = MFG ? MFG.z : mfZ(), moved = MFG ? MFG.moved : false, r = w.getBoundingClientRect();
+    if (pts.length === 1) MFG = { w, inn, z, moved, last: pts[0], start: pts[0] };
+    else { const [a, b] = pts, mx = (a[0] + b[0]) / 2 - r.left, my = (a[1] + b[1]) / 2 - r.top;
+      MFG = { w, inn, z, z0: z, moved: true, pinch: true, d0: Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, fx: (w.scrollLeft + mx) / inn.offsetWidth, fy: (w.scrollTop + my) / inn.offsetHeight }; }
+  }
+  document.addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('#mfw')) return; MFP.set(e.pointerId, [e.clientX, e.clientY]); mfGest(); });
+  document.addEventListener('pointermove', e => {
+    if (!MFG || !MFP.has(e.pointerId)) return; MFP.set(e.pointerId, [e.clientX, e.clientY]); const pts = [...MFP.values()], w = MFG.w, inn = MFG.inn;
+    if (MFG.pinch && pts.length >= 2) {
+      const [a, b] = pts, r = w.getBoundingClientRect(), mx = (a[0] + b[0]) / 2 - r.left, my = (a[1] + b[1]) / 2 - r.top;
+      MFG.z = Math.max(1, Math.min(8, MFG.z0 * Math.hypot(b[0] - a[0], b[1] - a[1]) / MFG.d0)); inn.style.width = (MFG.z * 100).toFixed(1) + '%';
+      w.scrollLeft = MFG.fx * inn.offsetWidth - mx; w.scrollTop = MFG.fy * inn.offsetHeight - my;
+    } else if (!MFG.pinch && pts.length === 1) {
+      const p = pts[0]; if (!MFG.moved && Math.hypot(p[0] - MFG.start[0], p[1] - MFG.start[1]) < 8) return; MFG.moved = true;
+      const dx = p[0] - MFG.last[0], dy = p[1] - MFG.last[1]; MFG.last = p;
+      w.scrollLeft -= dx; const y0 = w.scrollTop; w.scrollTop -= dy; const rest = dy - (y0 - w.scrollTop); if (Math.abs(rest) >= 1) window.scrollBy(0, -rest);
+    } else return;
+    e.preventDefault();
+  }, { passive: false });
+  function mfEnd(e) {
+    if (!MFP.has(e.pointerId)) return; MFP.delete(e.pointerId);
+    if (MFP.size) return mfGest();
+    const g = MFG; MFG = null; if (!g) return;
+    if (Math.abs(g.z - mfZ()) > 0.01) { S.ui.mfz = Math.round(g.z * 100) / 100; save(); }
+    if (g.moved) { MFNOCLICK = true; setTimeout(() => MFNOCLICK = false, 120); }
+  }
+  document.addEventListener('toggle', e => { if (e.target && e.target.id === 'devd') DEVO = e.target.open;
+    const k = e.target && e.target.dataset && e.target.dataset.acc; if (k) { S.ui.acc = S.ui.acc || {}; if (e.target.open) S.ui.acc[k] = 1; else delete S.ui.acc[k]; save(); } }, true);   // the admin page's boxes stay as he left them
+  document.addEventListener('pointerup', mfEnd); document.addEventListener('pointercancel', mfEnd);
+  document.addEventListener('click', e => { if (MFNOCLICK && e.target.closest && e.target.closest('#mfw')) { e.stopPropagation(); e.preventDefault(); } }, true);
   document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const id = e.target.id; if (id === 'lp') doLogin(); else if (id === 'ac') doActivate(); else if (id === 'fk2') forgot2(); else if (id === 'fu') forgot1(); });
-  window.addEventListener('popstate', () => { if (FM) closeForm(); });
+  window.addEventListener('popstate', () => { if (FM) { closeForm(); if (FM) history.pushState({ f: 1 }, ''); } });   // «متأكد؟» kept the page open
   // Android back button
   if (Cap && Cap.App) Cap.App.addListener('backButton', () => { if (!modalEl.hidden) return closeModal(); if (FM) return closeForm();
     if (!me()) { if (V.auth) { V = { v: 'home', lu: V.lu }; return render(); } return Cap.App.exitApp(); }
     if (V.v === 'downs' && V.da) return go('area', { a: V.da, tab: 'dt' });
     if (V.v === 'rigi') return go('rig');
     if (V.v === 'pmail') return go('export', { pmd: V.pmd });
+    if (window.ADMX && ADMX.has(V.v)) return go('admin');
     if (V.v !== 'home' && !isPending(me())) return go(['admin', 'audit', 'users', 'rep'].includes(V.v) ? 'settings' : ['staff', 'downs', 'rig'].includes(V.v) ? 'follow' : 'home'); Cap.App.exitApp(); });
   // a new production day starts while the app is open
   setInterval(() => { if (!FM && modalEl.hidden && me() && !VDAY && V.v !== 'pmail' && document.activeElement === document.body) render(); }, 60000);
@@ -2599,7 +2717,9 @@
   function PN() { if (!(window.CONFIG && CONFIG.push) || CONFIG.web) return null; const C0 = window.Capacitor; return C0 && C0.Plugins && C0.Plugins.PushNotifications || null; }
   let PNON = false;
   async function pushInit() {
-    const P = PN(); if (!P || PNON || !me() || isPending(me()) || !S.sync) return; PNON = true;
+    if (!me() || isPending(me())) return;
+    const P = PN(); if (!P) return setTimeout(() => bgAsk(false), 1500);
+    if (PNON || !S.sync) return setTimeout(() => bgAsk(false), 1500); PNON = true;
     try {
       await P.createChannel({ id: 'hudhud', name: 'هدهد', description: 'الآبار الواقفة والصيانات والمهام', importance: 5, visibility: 1, vibration: true, lights: true });
       await P.addListener('registration', t => { if (t && t.value && S.sync.push !== t.value) { S.sync.push = t.value; save(); SYNC.schedule(800); } });
@@ -2609,6 +2729,7 @@
       let st = await P.checkPermissions(); if (st.receive === 'prompt' || st.receive === 'prompt-with-rationale') st = await P.requestPermissions();
       if (st.receive === 'granted') await P.register(); else S.ui.pushNo = 1;
     } catch (e) { logErr('push: ' + (e && e.message || e)); }
+    setTimeout(() => bgAsk(false), 1500);
   }
   function pushGo(d) {
     if (!me() || FM) return; closeModal(); SYNC.run(false);
@@ -2617,6 +2738,7 @@
     if (d.go === 'users' && isAdmin()) return go('users');
     if (d.go === 'area' && areaOf(d.a)) { V = { v: 'area', a: d.a, tab: 'dt' }; render(); return window.scrollTo(0, 0); }
     go('home');
+    if (d.go === 'update') Promise.resolve(SYNC.run(false)).catch(() => { }).then(() => { if (updOn()) { render(); updNow(false); } });   // the update's notification: the download starts
   }
 
   // ---------------- sending in the background (Android) ----------------
@@ -2645,6 +2767,104 @@
       try { const r = await within(B.take(), 4000); if (bg && r && Array.isArray(r.sent) && r.sent.includes(bg.id)) SYNC.sentBy(bg.keys); } catch (e) { }
       S.sync.bg = null; save();
     })().finally(() => { BGT = null; }));
+  }
+
+  // ---------------- the phone must let Hudhud work when it is closed (Android) ----------------
+  // many phones stop an app that is closed: no notifications and no sending until it is opened again. Until it is set, once a day
+  // the app asks for it: notifications on, the battery not optimized (the phone's own question) and, on the phones that have it, autostart.
+  const AUTO_MK = /xiaomi|redmi|poco|oppo|realme|oneplus|vivo|iqoo|huawei|honor|infinix|tecno|itel|transsion|asus|letv|meizu/;
+  const PUSHB = () => !!(window.CONFIG && CONFIG.push);
+  let BGST = null, BGASK = false, BGPOLL = null, BGBUSY = null;
+  const needAuto = st => !!st && AUTO_MK.test((st.maker || '') + ' ' + (st.brand || ''));
+  const bgAllOk = st => !!st && !!st.battery && (!PUSHB() || !!st.notif) && (!needAuto(st) || !!S.ui.autoOk);
+  function bgPower() {
+    const B = BG(); if (!B) return Promise.resolve(null);
+    return BGBUSY || (BGBUSY = within(B.power(), 3000).then(r => (BGST = r && typeof r.battery === 'boolean' ? r : null), () => (BGST = null)).finally(() => { BGBUSY = null; }));
+  }
+  async function bgAsk(force) {
+    if (!force && (BGASK || !me() || isPending(me()))) return; if (!force) BGASK = true;
+    const st = await bgPower(); if (!st) return;
+    if (!force && (bgAllOk(st) || (S.ui.bgAskT && Date.now() - S.ui.bgAskT < 20 * 3600e3) || !modalEl.hidden || FM)) return;
+    if (!force) { S.ui.bgAskT = Date.now(); save(); }
+    bgModal();
+  }
+  function bgModal() {
+    const st = BGST; if (!st) return;
+    const auto = needAuto(st), ok = bgAllOk(st); let n = 0;
+    const row = (t, done, act, btn, how) => `<div class="bgrow${done ? ' ok' : ''}"><span class="bgn">${++n}</span><div class="bgt"><b>${t}</b>${done ? '' : `<small>${how}</small>`}</div>${done ? '<span class="bgok">✓ تمام</span>' : `<button class="btn sm pen" data-act="${act}">${btn}</button>`}</div>`;
+    let h = `<h3 style="margin:0 0 6px">${ok ? 'الموبايل جاهز ✓' : 'عشان الإشعارات توصل والبرنامج يبعت وهو مقفول'}</h3><p class="mute" style="margin:0 0 6px">${ok ? 'هدهد هيبعت الداتا ويوصّلك الإشعارات حتى وهو مقفول.' : 'الموبايل بيقفل البرامج اللي في الخلفية عشان يوفّر البطارية. اعمل الخطوات دي مرة واحدة بس:'}</p>`;
+    if (PUSHB()) h += row('الإشعارات', !!st.notif, 'bgnotif', 'افتح', 'شغّل الإشعارات لهدهد وارجع هنا');
+    h += row('البطارية', !!st.battery, 'bgbat', 'اسمح', 'هيطلع سؤال من الموبايل: دوس «سماح»');
+    if (auto) h += row('التشغيل التلقائي', !!S.ui.autoOk, 'bgauto', 'افتح', 'فعّل «هدهد» في الصفحة اللي هتفتح، وارجع دوس «فعّلته»') + (S.ui.autoOk ? '' : '<div class="btns" style="margin-top:8px"><button class="btn sm" data-act="bgautook">فعّلته ✓</button></div>');
+    h += `<div class="btns" style="margin-top:14px"><button class="btn${ok ? ' pen' : ''}" data-act="bgclose">${ok ? 'تمام' : 'بعدين'}</button></div>`;
+    modal(h); bgPoll();
+  }
+  // back from the phone's settings: the steps tick themselves
+  function bgPoll() {
+    clearInterval(BGPOLL); let n = 0;
+    BGPOLL = setInterval(async () => {
+      if (modalEl.hidden || !modalEl.querySelector('.bgrow') || ++n > 120) return clearInterval(BGPOLL);
+      const a = JSON.stringify(BGST), st = await bgPower();
+      if (st && JSON.stringify(st) !== a && !modalEl.hidden && modalEl.querySelector('.bgrow')) bgModal();
+    }, 1500);
+  }
+  function bgCard() {
+    if (!BG()) return '';
+    if (!BGST) { bgPower().then(st => { if (st && V.v === 'settings') render(); }); return ''; }
+    const ok = bgAllOk(BGST);
+    return `<div class="card"><h3 style="margin:0 0 6px">الإشعارات والإرسال وهو مقفول</h3><p class="mute" style="margin:0 0 10px">${ok ? '✓ الموبايل سايب هدهد يبعت الداتا ويوصّل الإشعارات وهو مقفول.' : 'لسه فيه خطوة عشان الإشعارات توصل والبرنامج يبعت وهو مقفول.'}</p><button class="btn${ok ? '' : ' pen'}" data-act="bgset">ظبط الموبايل</button></div>`;
+  }
+
+  // ---------------- the app's update (Android) ----------------
+  // the admin presses «ابعت التحديث» (the newest version on GitHub): every phone with an older version gets a notification and
+  // «حدّث». The phone takes the APK from the sheet (with its card) and opens Android's installer; the person taps «تثبيت».
+  const newerV = (a, b) => { const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false; };
+  const UPD = { st: '', wait: 0 };
+  const updOn = () => !!(BG() && S.upd && newerV(S.upd.v, VERSION));
+  function updBanner() {
+    if (!updOn()) return '';
+    if (UPD.st) return `<div class="banner info wide">بينزّل نسخة <bdi dir="ltr">${esc(S.upd.v)}</bdi>… سيبه يكمّل</div>`;
+    return `<button class="banner info wide" data-act="updnow">فيه نسخة جديدة <bdi dir="ltr">${esc(S.upd.v)}</bdi>. دوس هنا عشان تحدّث ←</button>`;
+  }
+  const UPD_ERR = { login: 'أكّد الباسورد الأول وبعدين حدّث', stopped: 'الموبايل ده متوقف من الأدمن', locked: 'حسابك مقفول، كلّم الأدمن', nokey: 'الأدمن لسه محطش مفتاح GitHub في الشيت',
+    noapk: 'آخر نسخة على GitHub ملهاش ملف APK', key: 'مفتاح GitHub اللي في الشيت خلص أو اتلغى. كلّم الأدمن', 'bad apk': 'الملف اللي نزل مش سليم. جرّب تاني', adm: 'للأدمن بس' };
+  async function updNow(auto) {
+    const B = BG(); if (!updOn() || UPD.st) return;
+    if (typeof B.update !== 'function') return toast('النسخة دي متقدرش تحدّث نفسها. خد الملف من الأدمن');
+    const q = SYNC.cardReq('apk', { v: S.upd.v }); if (!q) return toast(UPD_ERR.login);
+    UPD.st = 'dl'; if (V.v === 'home' && !FM) render(); toast('بينزّل التحديث…');
+    let r = null, err = '';
+    try { r = await within(B.update({ url: q.url, body: q.body, v: S.upd.v }), 300000); } catch (e) { err = String((e && e.message) || e); }
+    UPD.st = ''; if (V.v === 'home' && !FM) render();
+    if (err) { logErr('update: ' + err); return toast(UPD_ERR[err] || (/timeout|net|http|unable|failed|socket|connect/i.test(err) ? 'النت فصل والتحميل وقف. جرّب تاني' : 'مقدرش يحدّث: ' + err)); }
+    if (r && r.need === 'perm') {
+      if (auto) return toast('لسه مسمحتش لهدهد يثبّت التحديث. دوس «حدّث» تاني');
+      return confirmBox('عشان هدهد يثبّت التحديث لازم تسمحله مرة واحدة بس: هتفتحلك صفحة، فعّل «السماح من المصدر ده» وارجع للبرنامج.', 'افتح الصفحة', () => {
+        UPD.wait = 1; within(B.allowInstall(), 4000).catch(() => toast('افتح الإعدادات ← التطبيقات ← هدهد ← تثبيت تطبيقات غير معروفة')); });
+    }
+    toast(r && r.opened ? 'دوس «تثبيت» عشان تخلّص التحديث' : 'مقدرش يفتح التثبيت. جرّب تاني');
+  }
+  // back from the page that lets Hudhud install: go on by itself (once)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && UPD.wait) { UPD.wait = 0; setTimeout(() => updNow(true), 700); } });
+  // the admin: send the newest version to everybody
+  function updCard() {
+    if (!isAdmin() || !window.SYNC || !SYNC.url()) return '';
+    const u = S.upd;
+    return `<div class="card"><h3 style="margin:0 0 6px">تحديث البرنامج</h3><p class="mute" style="margin:0 0 10px">${u ? `آخر تحديث اتبعت: <b dir="ltr">${esc(u.v)}</b> من ${sinceTxt(u.t)}.` : 'بعد ما نسخة جديدة تنزل على GitHub دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».'}</p><button class="btn pen" data-act="updsend">ابعت التحديث للكل</button></div>`;
+  }
+  let UPDB = false;
+  async function updSend() {
+    if (UPDB) return; UPDB = true; toast('بيشوف آخر نسخة…');
+    let j; try { j = await SYNC.cardOp('ver', {}); } catch (e) { j = { ok: false, err: 'net' }; } finally { UPDB = false; }
+    if (!j.ok) return toast(j.err === 'net' ? 'مفيش نت' : j.err === 'nokey' ? 'حط مفتاح GitHub في الشيت الأول: سيرفاي ← مفتاح GitHub (لتحديث البرنامج)' : j.err === 'key' ? 'مفتاح GitHub خلص أو اتلغى. اعمل واحد جديد وحطه في الشيت' : UPD_ERR[j.err] || 'مقدرش يعرف آخر نسخة: ' + j.err);
+    if (!/^\d+\.\d+\.\d+$/.test(String(j.v || ''))) return toast('آخر نسخة على GitHub ملهاش رقم. ابنيها تاني');
+    const again = S.upd && S.upd.v === j.v;
+    confirmBox(again ? `نسخة ${j.v} اتبعتت قبل كده. تبعت الإشعار تاني؟` : `آخر نسخة ${j.v}. هيتبعت إشعار لكل موبايل عليه نسخة أقدم، ويظهرله زرار «حدّث». تبعت؟`, 'ابعت', () => {
+      S.upd = { v: j.v, t: Date.now(), by: S.me, byn: me().name }; mark('up'); save(); SYNC.run(false);
+      toast('اتبعت ✓'); render();
+    });
   }
 
   function syncMeta(k, d) {
@@ -2695,6 +2915,10 @@
   function logErr(m) { try { m = String(m); if (HARMLESS.test(m)) return; S.errs = (S.errs || []).concat([{ t: Date.now(), m: m.slice(0, 400), v: V.v + '/' + (V.tab || '') + '/' + S.ui.mode }]).slice(-30); save(); } catch (e) { } }
   window.addEventListener('error', e => { const m = (e.message || 'error') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; if (HARMLESS.test(m)) return; logErr(m); toast('حصلت مشكلة. اتسجلت في الإعدادات.'); });
   window.addEventListener('unhandledrejection', e => { logErr('promise: ' + (e.reason && e.reason.message || e.reason)); });
+  // what admx.js (the network, the KML, the tabs) uses of the app
+  window.APPX = { get S() { return S; }, get V() { return V; }, get WELLS() { return WELLS; }, get WBY() { return WBY; }, SEED, L, esc, ic, top, tabs, modal, closeModal, toast, confirmBox, render, go, save, mark,
+    put: k => { if (window.SYNC) SYNC.mark(k); }, stampBy, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, rebuildWells, rAfter, setEdit, me,
+    shareText: (text, title) => { if (Cap && Cap.Share) return Cap.Share.share({ text, dialogTitle: title }).catch(() => { }); if (navigator.share) return navigator.share({ text }).catch(() => { }); copyText(text); } };
   (async function init() {
     const st = await loadState(); if (st && st.v === 1) S = Object.assign(fresh(), st, { cfg: Object.assign(fresh().cfg, st.cfg || {}), ui: Object.assign(fresh().ui, st.ui || {}) });
     S.ui.mode = 'type'; // the app opens on the list by type
@@ -2713,6 +2937,7 @@
     { const keep = new Set(); for (let i = 0; i < 4; i++) for (const a of SEED.areas) for (const x of planItems(L.addDays(curDay(), -i), a.id)) keep.add(x.it.id);
       for (const m of ['seen', 'alerted']) if (S.ui[m]) for (const id in S.ui[m]) if (!keep.has(id)) delete S.ui[m][id]; }
     rebuildWells(); render(); setTimeout(checkAlerts, 1500); setTimeout(pushInit, 2500);
+    setTimeout(() => { const B = BG(); if (B && !updOn()) try { const p = typeof B.updClean === 'function' && B.updClean(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }, 4000);   // the update is installed: its file goes
     if (me() && (isAdmin() || me().role === 'eng')) publishSeed();
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installEvt = e; if (V.v === 'home' && !FM) render(); });
   })();

@@ -8,7 +8,7 @@
   const st = () => S().sync;
   const clone = x => x == null ? null : JSON.parse(JSON.stringify(x));
   const strip = d => { if (!d || typeof d !== 'object' || Array.isArray(d)) return d; const o = {}; for (const k in d) if (k[0] !== '_') o[k] = d[k]; return o; };
-  const DAY_KEYS = { r: 'r', d: 'd', p: 'p', c: 'c' };
+  const DAY_KEYS = { r: 'r', d: 'd', p: 'p', c: 'c', cv: 'cv' };   // cv: a box of the admin's own tabs (cv|day|area~tab~box)
   const PLAN = { pm: 'maint', pw: 'work', pt: 'tasks' };
   const UMAP = { uc: 'ucode', ur: 'ureq', uq: 'uprof' };   // codes from the admin, password requests, requests to change a name / number
 
@@ -27,7 +27,7 @@
     if (p === 'ir') return s.cfg.irot ? clone(s.cfg.irot) : null;   // the intermittent rotation (the daily email)
     if (p === 'wx') return s.cfg.wfx ? clone(s.cfg.wfx) : null;     // the engineer's water-flood network: design capacities, wells supported
     if (p === 'tk') return s.cfg.mtk ? clone(s.cfg.mtk) : null;     // the EPF's oil truck every other day (the daily email)
-    if (p === 'cs') return { prodDayStart: s.cfg.prodDayStart, dieselMin: s.cfg.dieselMin, gasDiffPct: s.cfg.gasDiffPct, chemMin: clone(s.cfg.chemMin || {}), req: clone(s.cfg.req || {}) };
+    if (p === 'cs') return { prodDayStart: s.cfg.prodDayStart, dieselMin: s.cfg.dieselMin, gasDiffPct: s.cfg.gasDiffPct, chemMin: clone(s.cfg.chemMin || {}), req: clone(s.cfg.req || {}), dev: clone(s.cfg.dev || {}) };
     if (p === 'u') return s.users[a] ? clone(s.users[a]) : null;
     if (UMAP[p]) { const m = s[UMAP[p]]; return m && m[a] ? clone(m[a]) : null; }
     if (p === 'ux') return s.gone && s.gone[a] ? { del: 1 } : s.freed && s.freed[a] ? { free: 1 } : null;   // removed / the admin freed the name
@@ -44,6 +44,8 @@
     if (p === 'sec') return s.sec ? clone(s.sec) : null;                       // the admin closed / opened the old shared key
     if (p === 'mv') return s.mfv && s.mfv[a] ? clone(s.mfv[a]) : null;         // a manifold's valves as they really are (the admin sets them)
     if (p === 'mq') return s.mfq && s.mfq[a] ? clone(s.mfq[a]) : null;         // an engineer asks the admin to change a manifold's valves
+    if (p === 'up') return s.upd ? clone(s.upd) : null;                        // the admin sent a new version of the app
+    if (p === 'tb') return s.cfg.tabs ? clone(s.cfg.tabs) : null;              // the admin's tabs: the area tabs and follow-up sections, his own tabs
     return null;
   }
   // a record written by a person who was removed (their old phone): keep the values, drop the name
@@ -67,7 +69,7 @@
     if (p === 'ir') { if (d) s.cfg.irot = d; return; }
     if (p === 'wx') { if (d) s.cfg.wfx = d; return; }
     if (p === 'tk') { if (d) s.cfg.mtk = d; return; }
-    if (p === 'cs') { if (d) { for (const f of ['prodDayStart', 'dieselMin', 'gasDiffPct']) if (typeof d[f] === 'number') s.cfg[f] = d[f]; if (d.chemMin && typeof d.chemMin === 'object') s.cfg.chemMin = d.chemMin; if (d.req && typeof d.req === 'object' && !Array.isArray(d.req)) s.cfg.req = d.req; } return; }
+    if (p === 'cs') { if (d) { for (const f of ['prodDayStart', 'dieselMin', 'gasDiffPct']) if (typeof d[f] === 'number') s.cfg[f] = d[f]; if (d.chemMin && typeof d.chemMin === 'object') s.cfg.chemMin = d.chemMin; if (d.req && typeof d.req === 'object' && !Array.isArray(d.req)) s.cfg.req = d.req; if (d.dev && typeof d.dev === 'object' && !Array.isArray(d.dev)) s.cfg.dev = d.dev; } return; }
     if (p === 'u') {   // a removed person never comes back
       if (!d || (s.gone && s.gone[root.L.uhash(a)])) return;
       if (d.nph) { const o = s.users[a]; d = Object.assign({}, d); delete d.nph; if (o && o.ph && (o.pt || 0) === (d.pt || 0)) d.ph = o.ph; }   // the sheet keeps other people's password; a known one stays if it did not change
@@ -79,6 +81,8 @@
     if (p === 'sec') { if (d) s.sec = d; return; }
     if (p === 'mv') { s.mfv = s.mfv || {}; if (d && d.v) s.mfv[a] = d; return; }
     if (p === 'mq') { s.mfq = s.mfq || {}; if (d) s.mfq[a] = d; else delete s.mfq[a]; return; }
+    if (p === 'up') { if (d && /^\d+\.\d+\.\d+$/.test(String(d.v))) s.upd = d; return; }
+    if (p === 'tb') { if (d && typeof d === 'object' && !Array.isArray(d)) s.cfg.tabs = d; return; }
     if (UMAP[p]) { const m = s[UMAP[p]] || (s[UMAP[p]] = {}); if (d && !(s.gone && s.gone[root.L.uhash(a)])) m[a] = d; else delete m[a]; return; }
     if (p === 'sd') { if (C.onSeed) C.onSeed(a, +b, d); return; }
     if (p === 'ux') { if (d && d.del) { s.gone = s.gone || {}; s.gone[a] = 1; if (s.freed) delete s.freed[a]; if (C.onGone) C.onGone(a); } else if (d && d.free) { if (s.gone) delete s.gone[a]; s.freed = s.freed || {}; s.freed[a] = Date.now(); } return; }
@@ -110,8 +114,9 @@
     if (s.cfg.irot) put('ir', s.cfg.irot.at);
     if (s.cfg.wfx) put('wx', s.cfg.wfx.at);
     if (s.cfg.mtk) put('tk', s.cfg.mtk.at);
+    if (s.cfg.tabs) put('tb', s.cfg.tabs.at);
     // settings: only when this phone changed them, so a new phone doesn't push the defaults over the admin's values
-    const y = st(), D = root.SEED || {}; if (y.mt.cs || ['prodDayStart', 'dieselMin', 'gasDiffPct'].some(f => D[f] != null && s.cfg[f] !== D[f]) || Object.keys(s.cfg.chemMin || {}).length || Object.keys(s.cfg.req || {}).length) put('cs');
+    const y = st(), D = root.SEED || {}; if (y.mt.cs || ['prodDayStart', 'dieselMin', 'gasDiffPct'].some(f => D[f] != null && s.cfg[f] !== D[f]) || Object.keys(s.cfg.chemMin || {}).length || Object.keys(s.cfg.req || {}).length || Object.keys(s.cfg.dev || {}).length) put('cs');
     for (const u in s.users) if (!s.users[u]._seed) put('u|' + u, s.users[u].at);   // the admin account from the seed is on every phone already
     for (const p in UMAP) for (const u in s[UMAP[p]] || {}) put(p + '|' + u, s[UMAP[p]][u].t);
     for (const h in s.gone || {}) put('ux|' + h);
@@ -241,6 +246,12 @@
     return j;
   }
   const admInfo = () => (st() && st().adm) || null;
+  // asked of the sheet with this phone's card, outside the queue (the app's update). cardReq: the request (the phone's own download)
+  function cardReq(op, o) { const y = st(); if (!y || !url() || !y.tok || y.auth) return null; return { url: url(), body: JSON.stringify(Object.assign({}, o, { op, dev: y.dev, app: C.version, tok: y.tok })) }; }
+  async function cardOp(op, o) {
+    const q = cardReq(op, o); if (!q) return { ok: false, err: 'login' };
+    try { return await post(JSON.parse(q.body), true); } catch (e) { if (e.net) throw e; return { ok: false, err: String(e.message || e) }; }
+  }
 
   function init(ctx) {
     C = ctx; const s = S();
@@ -268,5 +279,5 @@
   // the background job sent these: they are not waiting any more (unless they changed again since)
   function sentBy(keys) { const y = st(); let n = 0; if (!y) return 0; for (const k in keys || {}) if (y.dirty[k] === keys[k]) { delete y.dirty[k]; n++; } if (n) { y.last = Date.now(); y.err = ''; y.net = false; } return n; }
   function forget(k) { const y = st(); if (y) { delete y.dirty[k]; delete y.mt[k]; } }
-  root.SYNC = { init, mark, run, status, setUrl, url, each, forget, outbox, sentBy, schedule, authOp, admInfo, _get: get, _set: set };
+  root.SYNC = { init, mark, run, status, setUrl, url, each, forget, outbox, sentBy, schedule, authOp, admInfo, cardReq, cardOp, _get: get, _set: set };
 })(typeof self !== 'undefined' ? self : this);

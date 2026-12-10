@@ -75,7 +75,7 @@
     const status = w => { const e = S.dt.find(x => x.w === w.id && x.s <= endT && (x.e == null || x.e > endT)); if (e) return { t: 'Down · ' + e.r, down: true }; const u = L.uptime(S.dt, w.id, day, h, now, L.hfixOf(S, day, w.id)); return u.down > 0 ? { t: `On ${u.up}h`, warn: true } : ''; };
     const dsl = w => { const v = tanks.filter(t => t.w.includes(w.id)).map(t => D.d[t.id] ? D.d[t.id].v : '').filter(x => x !== ''); if (!v.length) return ''; const low = v.some(x => L.toNum(x) < S.cfg.dieselMin); return { t: v.join('-') + '%', warn: low }; };
     const csg = v => v === 'F' ? 'Flare' : v === 'P' ? 'Prod.' : v === 'C' ? 'Closed' : '';
-    const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL'];
+    const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL', 'WTU'];
     const COLS = {
       NF: [['Well Name', 'n', 3], ['WHP', 'WHP'], ['FLP', 'FLP'], ['CSGP', 'CSGP'], ['P. Choke', 'CHK'], ['SCSSSV P.', 'SSSV', 1.2], ['SSV P.', 'SSV'], ['Status', 'st', 2.2]],
       PL: [['Well Name', 'n', 3], ['WHP', 'WHP'], ['FLP', 'FLP'], ['CSGP', 'CSGP'], ['Status', 'st', 2.2]],
@@ -84,8 +84,9 @@
       WSW: [['WSW Well Name', 'n', 2.6], ['WHP', 'WHP'], ['FLP', 'FLP'], ['CSGP', 'CSGP'], ['CSG', 'CSG'], ['Amp', 'AMP'], ['Hz', 'HZ'], ['PI', 'PI'], ['PD', 'PD'], ['Ti', 'TI'], ['Tm', 'TM'], ['Diesel', 'dsl', 1.3], ['Status', 'st', 1.8]],
       WIW: [['WIW Well Name', 'n', 2.6], ['WHIP', 'WHIP'], ['FLP', 'FLP'], ['CSGP', 'CSGP'], ['CSG', 'CSG'], ['Inj. Rate', 'INJ', 1.2], ['Target', 'tg', 1.2], ['Status', 'st', 2]],
       GL: [['Gas Lift Well Name', 'n', 2.6], ['WHIP', 'WHIP'], ['FLP', 'FLP'], ['DS', 'DS'], ['US', 'US'], ['Diff', 'DIFF'], ['Temp', 'TEMP'], ['Gas Inj.', 'q', 1.2], ['Target', 'tg', 1.1], ['Metering', 'm', 1.6], ['Status', 'st', 1.8]],
+      WTU: [['WTU Name', 'n', 2.6], ['Rate (BWPD)', 'WRATE', 1.4], ['Pressure', 'PRS', 1.2], ['Turbidity (NTU)', 'TURB', 1.6], ['Hz', 'HZ'], ['Oil in water', 'OIW', 1.4], ['TSS', 'TSS'], ['Status', 'st', 2]],
     };
-    const TN = { NF: 'Natural Flow', PL: 'Plunger Lift', ESP: 'ESP', SRP: 'SRP', WSW: 'WSW (Water Source)', WIW: 'WIW (Water Injection)', GL: 'Gas Lift' };
+    const TN = { NF: 'Natural Flow', PL: 'Plunger Lift', ESP: 'ESP', SRP: 'SRP', WSW: 'WSW (Water Source)', WIW: 'WIW (Water Injection)', GL: 'Gas Lift', WTU: 'WTU (Water Treatment Unit)' };
     for (const t of order) {
       const list = ws.filter(w => w.t === t); if (!list.length) continue;
       const cols = COLS[t].map(([hh, k, w]) => ({ h: hh, k, w: w || 1 }));

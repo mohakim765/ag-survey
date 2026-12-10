@@ -12,6 +12,9 @@
     FLD: { l: 'Fluid Load', u: '', s: 'Fluid' }, SPM: { l: 'Pump speed (SPM)', u: '' },   // v0.6.37: SPM is the pump speed; old readings keep it, it shows as PSPD
     DS: { l: 'Downstream P. (DS)', u: 'psi', s: 'DS' }, US: { l: 'Upstream P. (US)', u: 'psi', s: 'US' }, DIFF: { l: 'Diff. P.', u: '', s: 'Diff' },
     TEMP: { l: 'Temperature', u: '°F', s: 'Temp' }, GINJ: { l: 'Gas Injection', u: 'MMSCFD', s: 'Gas' }, INJ: { l: 'Injection Rate', u: 'BWPD', s: 'Inj' },
+    // a water treatment unit (WTU): a water source like a WSW, its hours from its stops like a well
+    WRATE: { l: 'Rate', u: 'BWPD', s: 'Rate' }, PRS: { l: 'Pressure', u: 'psi', s: 'P' }, TURB: { l: 'Turbidity', u: 'NTU', s: 'Turb' },
+    OIW: { l: 'Oil in water', u: 'ppm', s: 'OIW' }, TSS: { l: 'TSS', u: 'mg/L', s: 'TSS' },
   };
   // an SRP reading written before v0.6.37 may have the pump speed in SPM only: it is the same value
   const srpFix = v => { if (v && v.SPM != null && v.SPM !== '' && (v.PSPD == null || v.PSPD === '')) v.PSPD = v.SPM; return v; };
@@ -23,11 +26,12 @@
     WSW: { n: 'WSW', f: ['WHP', 'FLP', 'CSGP', 'CSG', 'AMP', 'HZ', 'PI', 'PD', 'TI', 'TM'], key: ['WHP', 'AMP', 'HZ'], req: ['WHP', 'AMP', 'HZ'] },
     WIW: { n: 'WIW', f: ['WHIP', 'FLP', 'CSGP', 'CSG', 'INJ'], key: ['WHIP', 'INJ'], req: ['WHIP', 'INJ'] },
     GL: { n: 'Gas Lift', f: ['WHIP', 'FLP', 'DS', 'US', 'DIFF', 'TEMP', 'GINJ'], key: ['WHIP', 'DS', 'DIFF', 'GINJ'], req: ['WHIP', 'DS', 'DIFF', 'GINJ'] },
+    WTU: { n: 'Water Treatment Unit', f: ['WRATE', 'PRS', 'TURB', 'HZ', 'OIW', 'TSS'], key: ['WRATE', 'PRS', 'TURB'], req: ['WRATE', 'PRS'] },
   };
   const CSG = { F: 'Open to flare', P: 'Open to production', C: 'Closed' };
   // a WIW without a scanner: the injection is read with an ultrasonic meter or estimated
   const NOSCAN = 'No scanner', INJM = { U: 'Ultrasonic', E: 'Estimated' };
-  const TYPE_ORDER = ['ESP', 'SRP', 'GL', 'NF', 'PL', 'WSW', 'WIW'];
+  const TYPE_ORDER = ['ESP', 'SRP', 'GL', 'NF', 'PL', 'WSW', 'WIW', 'WTU'];
   const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
   function dist(a, b) { const R = 6371000, p1 = a[1] * Math.PI / 180, p2 = b[1] * Math.PI / 180, dl = (b[0] - a[0]) * Math.PI / 180, dp = p2 - p1; const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
   function bearing(a, b) { const p1 = a[1] * Math.PI / 180, p2 = b[1] * Math.PI / 180, dl = (b[0] - a[0]) * Math.PI / 180; const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl); return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360; }
@@ -115,16 +119,41 @@
     if (!s && r.n) s = r.n.slice(0, 40); return s;
   }
   // > 30% change against the previous reading of the same field
-  function deviations(w, r, prev) {
-    const out = {}; if (!r || !prev) return out;
-    for (const k of TYPES[w.t].f) { if (FIELDS[k].k) continue; const a = toNum(r.v[k]), b = toNum(prev.v[k]); if (a == null || b == null || b === 0) continue; const d = Math.round((a - b) / Math.abs(b) * 100); if (Math.abs(d) > 30) out[k] = d; }
+  /* a reading far from the well's last one: the app asks «متأكد؟». Per field: a percent (p) and a difference (a); with both
+     set the reading must pass both. The engineer changes them (cfg.dev; a field set with both empty is not checked). A value
+     10 times (or a tenth of) the last one is always asked: a zero too many or too few. */
+  const P30 = { p: 50, a: 30 };
+  const DEV_DEF = { WHP: P30, WHIP: P30, FLP: P30, CSGP: P30, SSSV: P30, SSV: P30, PI: P30, PD: P30, DP: P30, DS: P30, US: P30,
+    CHK: { p: 50, a: 8 }, AMP: { p: 30, a: 5 }, HZ: { p: 10, a: 3 }, RUN: { a: 25 }, FILL: { a: 25 }, INFO: { p: 50, a: 20 }, PSPD: { p: 20, a: 2 },
+    PEAK: { p: 30, a: 1000 }, MINL: { p: 30, a: 1000 }, FLD: { p: 30, a: 1000 }, TI: { a: 20 }, TM: { a: 20 }, TEMP: { a: 20 },
+    DIFF: { p: 50, a: 5 }, GINJ: { p: 30, a: 0.1 }, INJ: { p: 30, a: 100 },
+    WRATE: { p: 30, a: 500 }, PRS: P30, TURB: { p: 100, a: 5 }, OIW: { p: 100, a: 20 }, TSS: { p: 100, a: 10 } };
+  const DEV_FIELDS = Object.keys(DEV_DEF);
+  function devLim(cfg, k) { const c = cfg && cfg.dev && cfg.dev[k]; return c && typeof c === 'object' ? c : DEV_DEF[k] || { p: 50 }; }
+  // how far a value is from the last one: null = not too far; { p: percent (null from 0), typo: a zero too many or too few }
+  function devOf(k, a, b, cfg) {
+    if (a == null || b == null) return null;
+    const d = a - b, p = b !== 0 ? Math.round(d / Math.abs(b) * 100) : null;
+    if (a !== 0 && b !== 0) { const q = Math.abs(a / b); if ((q >= 9.5 && q <= 10.5) || (q >= 1 / 10.5 && q <= 1 / 9.5)) return { p, typo: 1 }; }
+    const m = devLim(cfg, k), hp = m.p > 0, ha = m.a > 0;
+    if (!hp && !ha) return null;
+    const okP = !hp || (p == null ? d !== 0 : Math.abs(p) >= m.p), okA = !ha || Math.abs(d) >= m.a;
+    return okP && okA ? { p } : null;
+  }
+  // the fields of a reading far from the last reading: { field: { p, typo } }
+  function deviations(w, r, prev, cfg) {
+    const out = {}; if (!r || !r.v || !prev || !prev.v) return out;
+    for (const k of TYPES[w.t].f) { if (FIELDS[k].k) continue; const x = devOf(k, toNum(r.v[k]), toNum(prev.v[k]), cfg); if (x) out[k] = x; }
     return out;
   }
+  // the writer said «متأكد» on that field's value (r.cf: the values confirmed; a changed value is asked again)
+  const devOk = (r, k) => !!(r && r.cf && r.v && r.cf[k] != null && String(r.cf[k]) === String(r.v[k]));
+  const devTxt = (k, x) => `${FIELDS[k].s || FIELDS[k].l} ${x.p == null ? 'اتغيرت كتير' : (x.p > 0 ? '+' : '') + x.p + '%'} عن آخر قراية${x.typo ? ' (صفر زيادة أو ناقص؟)' : ''}`;
   // the target and factor a reading was written with (they can change later; old days keep theirs)
   function wAt(w, r) { return r && 'wk' in r ? Object.assign({}, w, { k: r.wk || 0, tg: r.wt }) : w; }
   function checks(w, r, prev, cfg) {
     const out = []; if (!r) return out; w = wAt(w, r);
-    for (const [k, p] of Object.entries(deviations(w, r, prev))) out.push(`${FIELDS[k].s || FIELDS[k].l} ${p > 0 ? '+' : ''}${p}% عن آخر قراية`);
+    for (const [k, x] of Object.entries(deviations(w, r, prev, cfg))) out.push(devTxt(k, x) + (devOk(r, k) ? ' · اتأكد منها' : ''));
     if (w.t === 'GL') { const g = gasDiff(w, gasValue(w, r.v), cfg.gasDiffPct); if (g && g.bad) out.push(`الجاز ${g.d > 0 ? '+' : ''}${g.d}% عن التارجت`); }
     if (w.t === 'WIW' && w.tg > 0) { const inj = toNum(r.v.INJ); if (inj != null && inj < 0.8 * w.tg) out.push(`الحقن ${Math.round(inj / w.tg * 100)}% من التارجت`); }
     return out;
@@ -147,7 +176,7 @@
     const byId = Object.fromEntries(wells.map(w => [w.id, w]));
     const days = Object.keys(S.days).filter(d => inRange(d, from, to)).sort();
     const sheets = [];
-    const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL'];
+    const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL', 'WTU'];
     for (const t of order) {
       const fs = TYPES[t].f, extra = t === 'GL' ? ['Metering', 'Factor', 'Gas Inj (MMSCFD)', 'Target (MMSCFD)', 'Diff %'] : t === 'WIW' ? ['Target (BWPD)', '% of target', 'Inj. reading'] : [];
       const rows = [['Prod. Day', 'Area', 'Table', 'Well', 'Status', 'Hours online', ...fs.map(k => (FIELDS[k].sub ? `${FIELDS[k].l} (${FIELDS[k].sub})` : FIELDS[k].l) + (FIELDS[k].u ? ` (${FIELDS[k].u})` : '')), ...extra, 'Comment', 'Technician', 'Time']];
@@ -239,6 +268,6 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   }
-  const api = { srpFix, NOSCAN, INJM, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
+  const api = { DEV_DEF, DEV_FIELDS, devLim, devOf, devOk, devTxt, srpFix, NOSCAN, INJM, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.L = api;
 })(typeof self !== 'undefined' ? self : this);
