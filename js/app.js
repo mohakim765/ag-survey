@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.51';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.52';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2063,11 +2063,11 @@
   // how far a reading may move from the last one before «متأكد؟»: per field a percent and a difference (both set: both passed)
   let DEVO = false;
   const DEV_LIST = [...new Set(L.TYPE_ORDER.flatMap(t => L.TYPES[t].f))].filter(k => L.FIELDS[k].k !== 'csg' && k !== 'SPM');
-  const limTxt = m => [m.p > 0 ? m.p + '%' : '', m.a > 0 ? 'فرق ' + m.a : ''].filter(Boolean).join(' و') || 'من غير';
+  const limTxt = m => [m.p > 0 ? m.p + '%' : '', m.a > 0 ? 'فرق ' + m.a : ''].filter(Boolean).join(' أو ') || 'من غير';
   function farCard(bare) {
     const row = k => { const m = L.devLim(S.cfg, k), u = L.FIELDS[k].u; return `<div class="dvrow"><b dir="ltr">${esc(fname(k))}</b><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="p" value="${m.p > 0 ? m.p : ''}" placeholder="—"><span>%</span></label><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="a" value="${m.a > 0 ? m.a : ''}" placeholder="—"><span dir="ltr">${esc(u || 'فرق')}</span></label></div>`; };
     const top0 = bare ? '' : `<div class="card"><details id="devd"${DEVO ? ' open' : ''}><summary><h3 style="margin:0;display:inline">القراية البعيدة عن آخر قراية</h3></summary>`;
-    return `${top0}<p class="mute" style="margin:8px 0">لما الفني يقفل البير والرقم بعيد عن آخر قراية بالنسبة دي <b>وبالفرق ده مع بعض</b>، البرنامج يسأله «متأكد؟». سيب المربع فاضي لو مش عاوزه. الرقم اللي فيه صفر زيادة أو ناقص بيتسأل عنه دايمًا.</p><div class="dvhead"><span></span><span>نسبة</span><span>فرق مش أقل من</span></div>${DEV_LIST.map(row).join('')}${S.cfg.dev && Object.keys(S.cfg.dev).length ? '<button class="btn sm" style="margin-top:8px" data-act="devdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</details></div>'}`;
+    return `${top0}<p class="mute" style="margin:8px 0">لما الفني يقفل البير والرقم بعيد عن آخر قراية بالنسبة دي <b>أو</b> بالفرق ده (أيهم يحصل)، البرنامج يسأله «متأكد؟». سيب المربع فاضي لو مش عاوزه. الرقم اللي فيه صفر زيادة أو ناقص بيتسأل عنه دايمًا.</p><div class="dvhead"><span></span><span>نسبة</span><span>أو فرق</span></div>${DEV_LIST.map(row).join('')}${S.cfg.dev && Object.keys(S.cfg.dev).length ? '<button class="btn sm" style="margin-top:8px" data-act="devdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</details></div>'}`;
   }
   // the required fields (★) of each well type: the engineer or the admin taps a field to make it required or not
   const reqOf = t => (S.cfg.req && Array.isArray(S.cfg.req[t]) ? S.cfg.req[t] : L.TYPES[t].req).filter(k => L.TYPES[t].f.includes(k));

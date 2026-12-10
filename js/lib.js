@@ -119,8 +119,8 @@
     if (!s && r.n) s = r.n.slice(0, 40); return s;
   }
   // > 30% change against the previous reading of the same field
-  /* a reading far from the well's last one: the app asks «متأكد؟». Per field: a percent (p) and a difference (a); with both
-     set the reading must pass both. The engineer changes them (cfg.dev; a field set with both empty is not checked). A value
+  /* a reading far from the well's last one: the app asks «متأكد؟». Per field: a percent (p) and a difference (a); either one
+     passed is enough (v0.6.52; before, both together). The engineer changes them (cfg.dev; a field set with both empty is not checked). A value
      10 times (or a tenth of) the last one is always asked: a zero too many or too few. */
   const P30 = { p: 50, a: 30 };
   const DEV_DEF = { WHP: P30, WHIP: P30, FLP: P30, CSGP: P30, SSSV: P30, SSV: P30, PI: P30, PD: P30, DP: P30, DS: P30, US: P30,
@@ -137,8 +137,9 @@
     if (a !== 0 && b !== 0) { const q = Math.abs(a / b); if ((q >= 9.5 && q <= 10.5) || (q >= 1 / 10.5 && q <= 1 / 9.5)) return { p, typo: 1 }; }
     const m = devLim(cfg, k), hp = m.p > 0, ha = m.a > 0;
     if (!hp && !ha) return null;
-    const okP = !hp || (p == null ? d !== 0 : Math.abs(p) >= m.p), okA = !ha || Math.abs(d) >= m.a;
-    return okP && okA ? { p } : null;
+    // v0.6.52: either one is enough (the percent or the difference), not both together
+    const hitP = hp && (p == null ? d !== 0 : Math.abs(p) >= m.p), hitA = ha && Math.abs(d) >= m.a;
+    return hitP || hitA ? { p } : null;
   }
   // the fields of a reading far from the last reading: { field: { p, typo } }
   function deviations(w, r, prev, cfg) {
