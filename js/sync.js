@@ -1,135 +1,26 @@
-/* Sync with the Google Sheet (Apps Script web app).
-   Local-first: every change is marked with the time it happened and queued; when there is a network the queue is sent,
-   and changes from the other phones are pulled from the sheet's log (newest edit of a record wins). */
+/* The sync ENGINE. Local-first: every change is marked with the time it happened and queued; when there is a network the queue is
+   sent, and the changes of the other phones are pulled (the newest edit of a record wins).
+   It owns the queue (dirty / mt / cursor in S.sync), the schedule and the loop. It knows nothing of the records' shape
+   (data/records.js) or of the backend's protocol (GATEWAY: data/gateway_sheet.js, or data/gateway_supabase.js when CONFIG.backend says so;
+   GATEWAY.exchange / call / opBody / bgBody). */
 (function (root) {
   'use strict';
   let C = null, timer = 0, running = false, lastRun = 0, current = null, manualAsk = false;
+  // Supabase builds only: the quiet poll slows down while nothing happens (the platform counts every call against a monthly quota, a refused one too).
+  // idle = how many quiet polls in a row (the 15 s tick below counts them; anything a person or a push does sets it back to 0), fails = failed rounds in a row
+  // that had something to send. The sheet keeps its old rhythm.
+  const POLL_BASE = 60000, POLL_CAP = 300000, RETRY_CAP = 300000;
+  const pollGap = (idle, base, cap) => Math.min(cap, base * Math.pow(2, Math.max(0, Math.floor(Number(idle)) || 0)));
+  const slow = () => !!(root.CONFIG && root.CONFIG.backend === 'supabase');
+  let idle = 0, fails = 0;
   const S = () => C.getS();
   const st = () => S().sync;
-  const clone = x => x == null ? null : JSON.parse(JSON.stringify(x));
-  const strip = d => { if (!d || typeof d !== 'object' || Array.isArray(d)) return d; const o = {}; for (const k in d) if (k[0] !== '_') o[k] = d[k]; return o; };
-  const DAY_KEYS = { r: 'r', d: 'd', p: 'p', c: 'c', cv: 'cv' };   // cv: a box of the admin's own tabs (cv|day|area~tab~box)
-  const PLAN = { pm: 'maint', pw: 'work', pt: 'tasks' };
-  const UMAP = { uc: 'ucode', ur: 'ureq', uq: 'uprof' };   // codes from the admin, password requests, requests to change a name / number
-
-  function planObj(day, aid) { const s = S(); s.plan = s.plan || {}; return s.plan[day + '|' + aid] || (s.plan[day + '|' + aid] = { staff: [], maint: [], work: [], tasks: [] }); }
-  function findFromEnd(arr, id) { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && arr[i].id === id) return i; return -1; }
-
-  function get(k) {
-    const s = S(), [p, a, b, c] = k.split('|');
-    if (DAY_KEYS[p]) { const D = s.days[a]; return D && D[p] && D[p][b] ? clone(D[p][b]) : null; }
-    if (p === 'e') { const i = findFromEnd(s.dt, a); return i < 0 ? null : clone(s.dt[i]); }
-    if (p === 's') { const i = findFromEnd(s.samples, a); return i < 0 ? null : clone(s.samples[i]); }
-    if (p === 'ps') { const pl = s.plan && s.plan[a + '|' + b]; return pl ? clone(pl.staff) : null; }
-    if (PLAN[p]) { const pl = s.plan && s.plan[a + '|' + b]; if (!pl) return null; const i = findFromEnd(pl[PLAN[p]], c); return i < 0 ? null : clone(pl[PLAN[p]][i]); }
-    if (p === 'cw') return s.cfg.edits[a] ? clone(s.cfg.edits[a]) : null;
-    if (p === 'nw') return s.cfg.newWells && s.cfg.newWells[a] ? clone(s.cfg.newWells[a]) : null;
-    if (p === 'ir') return s.cfg.irot ? clone(s.cfg.irot) : null;   // the intermittent rotation (the daily email)
-    if (p === 'wx') return s.cfg.wfx ? clone(s.cfg.wfx) : null;     // the engineer's water-flood network: design capacities, wells supported
-    if (p === 'tk') return s.cfg.mtk ? clone(s.cfg.mtk) : null;     // the EPF's oil truck every other day (the daily email)
-    if (p === 'cs') return { prodDayStart: s.cfg.prodDayStart, dieselMin: s.cfg.dieselMin, gasDiffPct: s.cfg.gasDiffPct, chemMin: clone(s.cfg.chemMin || {}), req: clone(s.cfg.req || {}), dev: clone(s.cfg.dev || {}) };
-    if (p === 'u') return s.users[a] ? clone(s.users[a]) : null;
-    if (UMAP[p]) { const m = s[UMAP[p]]; return m && m[a] ? clone(m[a]) : null; }
-    if (p === 'ux') return s.gone && s.gone[a] ? { del: 1 } : s.freed && s.freed[a] ? { free: 1 } : null;   // removed / the admin freed the name
-    if (p === 'sd') return C.seedPart ? C.seedPart(a, +b) : null;   // the wells' data, in parts, for the web version
-    if (p === 'pj') { const L = s.jobs && s.jobs[a]; if (!L) return null; const i = findFromEnd(L, b); return i < 0 ? null : clone(L[i]); }
-    if (p === 'a') { const i = findFromEnd(s.audit, a); return i < 0 ? null : clone(s.audit[i]); }
-    if (p === 'rp') return s.reps && s.reps[a] ? clone(s.reps[a]) : null;   // a comparison with the daily report
-    if (p === 'wt') return s.tests && s.tests[a] ? clone(s.tests[a]) : null;   // a well's newest test (from the reports)
-    if (p === 'en') return s.eng && s.eng[a] ? clone(s.eng[a]) : null;       // Rig & Rigless of an engineering report
-    if (p === 'as') return s.avs && s.avs[a] ? clone(s.avs[a]) : null;       // the last Avocet sheet of a day (what changed since)
-    if (p === 'hf') return s.hfix && s.hfix[a] && s.hfix[a][b] ? clone(s.hfix[a][b]) : null;   // a well's hours a report set for a day
-    if (p === 'lk') return s.locks && s.locks[a] ? clone(s.locks[a]) : null;   // an account locked after 7 wrong passwords (only the admin opens it)
-    if (p === 'dv') return s.devst && s.devst[a] ? clone(s.devst[a]) : null;   // the admin stopped / brought back a device
-    if (p === 'sec') return s.sec ? clone(s.sec) : null;                       // the admin closed / opened the old shared key
-    if (p === 'mv') return s.mfv && s.mfv[a] ? clone(s.mfv[a]) : null;         // a manifold's valves as they really are (the admin sets them)
-    if (p === 'mq') return s.mfq && s.mfq[a] ? clone(s.mfq[a]) : null;         // an engineer asks the admin to change a manifold's valves
-    if (p === 'up') return s.upd ? clone(s.upd) : null;                        // the admin sent a new version of the app
-    if (p === 'tb') return s.cfg.tabs ? clone(s.cfg.tabs) : null;              // the admin's tabs: the area tabs and follow-up sections, his own tabs
-    return null;
-  }
-  // a record written by a person who was removed (their old phone): keep the values, drop the name
-  function unname(d, s) {
-    if (!s.gone || !d || typeof d !== 'object') return d;
-    const g = v => typeof v === 'string' && v !== '' && s.gone[root.L.uhash(v)];
-    const w = v => { if (Array.isArray(v)) return v.map(w); if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = w(v[k]); if (g(o.by)) { o.by = ''; o.byn = ''; } if (g(o.refn)) o.refn = ''; return o; } return v; };
-    return w(d);
-  }
-  function set(k, d) {
-    const s = S(), [p, a, b, c] = k.split('|'); d = unname(strip(d), s);
-    if (p === 'r' && d && d.v) root.L.srpFix(d.v);   // an old SRP reading: SPM is the pump speed
-    if (DAY_KEYS[p]) { if (d) { const D = s.days[a] || (s.days[a] = { r: {}, d: {}, p: {}, c: {} }); (D[p] = D[p] || {})[b] = d; } else if (s.days[a] && s.days[a][p]) delete s.days[a][p][b]; return; }
-    const upsert = (arr, id) => { const i = findFromEnd(arr, id); if (d) { if (i < 0) arr.push(d); else arr[i] = d; } else if (i >= 0) arr.splice(i, 1); };
-    if (p === 'e') return upsert(s.dt, a);
-    if (p === 's') return upsert(s.samples, a);
-    if (p === 'ps') { planObj(a, b).staff = Array.isArray(d) ? d : []; return; }
-    if (PLAN[p]) return upsert(planObj(a, b)[PLAN[p]], c);
-    if (p === 'cw') { if (d && Object.keys(d).length) s.cfg.edits[a] = d; else delete s.cfg.edits[a]; return; }
-    if (p === 'nw') { s.cfg.newWells = s.cfg.newWells || {}; if (d) s.cfg.newWells[a] = d; else delete s.cfg.newWells[a]; return; }
-    if (p === 'ir') { if (d) s.cfg.irot = d; return; }
-    if (p === 'wx') { if (d) s.cfg.wfx = d; return; }
-    if (p === 'tk') { if (d) s.cfg.mtk = d; return; }
-    if (p === 'cs') { if (d) { for (const f of ['prodDayStart', 'dieselMin', 'gasDiffPct']) if (typeof d[f] === 'number') s.cfg[f] = d[f]; if (d.chemMin && typeof d.chemMin === 'object') s.cfg.chemMin = d.chemMin; if (d.req && typeof d.req === 'object' && !Array.isArray(d.req)) s.cfg.req = d.req; if (d.dev && typeof d.dev === 'object' && !Array.isArray(d.dev)) s.cfg.dev = d.dev; } return; }
-    if (p === 'u') {   // a removed person never comes back
-      if (!d || (s.gone && s.gone[root.L.uhash(a)])) return;
-      if (d.nph) { const o = s.users[a]; d = Object.assign({}, d); delete d.nph; if (o && o.ph && (o.pt || 0) === (d.pt || 0)) d.ph = o.ph; }   // the sheet keeps other people's password; a known one stays if it did not change
-      else if (!d.ph) { const o = s.users[a]; if (o && o.ph && (o.pt || 0) === (d.pt || 0)) d = Object.assign({}, d, { ph: o.ph }); }   // the admin activated him / changed his job (the admin's phone has no password hash)
-      s.users[a] = d; return;
-    }
-    if (p === 'lk') { s.locks = s.locks || {}; if (d && d.on) s.locks[a] = d; else delete s.locks[a]; return; }
-    if (p === 'dv') { s.devst = s.devst || {}; if (d) s.devst[a] = d; else delete s.devst[a]; return; }
-    if (p === 'sec') { if (d) s.sec = d; return; }
-    if (p === 'mv') { s.mfv = s.mfv || {}; if (d && d.v) s.mfv[a] = d; return; }
-    if (p === 'mq') { s.mfq = s.mfq || {}; if (d) s.mfq[a] = d; else delete s.mfq[a]; return; }
-    if (p === 'up') { if (d && /^\d+\.\d+\.\d+$/.test(String(d.v))) s.upd = d; return; }
-    if (p === 'tb') { if (d && typeof d === 'object' && !Array.isArray(d)) s.cfg.tabs = d; return; }
-    if (UMAP[p]) { const m = s[UMAP[p]] || (s[UMAP[p]] = {}); if (d && !(s.gone && s.gone[root.L.uhash(a)])) m[a] = d; else delete m[a]; return; }
-    if (p === 'sd') { if (C.onSeed) C.onSeed(a, +b, d); return; }
-    if (p === 'ux') { if (d && d.del) { s.gone = s.gone || {}; s.gone[a] = 1; if (s.freed) delete s.freed[a]; if (C.onGone) C.onGone(a); } else if (d && d.free) { if (s.gone) delete s.gone[a]; s.freed = s.freed || {}; s.freed[a] = Date.now(); } return; }
-    if (p === 'pj') { s.jobs = s.jobs || {}; return upsert(s.jobs[a] || (s.jobs[a] = []), b); }
-    if (p === 'a') return upsert(s.audit, a);
-    if (p === 'rp') { s.reps = s.reps || {}; if (d) s.reps[a] = d; else delete s.reps[a]; }
-    if (p === 'wt') { s.tests = s.tests || {}; if (d) s.tests[a] = d; else delete s.tests[a]; }
-    if (p === 'en') { s.eng = s.eng || {}; if (d) s.eng[a] = d; else delete s.eng[a]; }
-    if (p === 'as') { s.avs = s.avs || {}; if (d) s.avs[a] = d; else delete s.avs[a]; }
-    if (p === 'hf') { s.hfix = s.hfix || {}; if (d) (s.hfix[a] = s.hfix[a] || {})[b] = d; else if (s.hfix[a]) { delete s.hfix[a][b]; if (!Object.keys(s.hfix[a]).length) delete s.hfix[a]; } }
-  }
-
+  const { get, set, eachKey, DAY_KEYS, PLAN } = root.RECORDS;   // data/records.js (loaded before this file)
   // force: keep the time for an audit record too (a rewritten audit must not be undone by an older copy)
   function mark(k, t, force) {
-    if (!C) return; const y = st(); if (!y) return; t = t || Date.now();
+    if (!C) return; const y = st(); if (!y) return; t = t || Date.now(); idle = 0;
     y.dirty[k] = t; if (force || k[0] !== 'a' || k[1] !== '|') y.mt[k] = t;
     schedule(1500);   // a change goes out right away (a few changes in a row go together)
-  }
-  // every record on this phone: put(key, time written on it)
-  function eachKey(put) {
-    const s = S();
-    for (const day in s.days) for (const p in DAY_KEYS) for (const id in (s.days[day][p] || {})) { const x = s.days[day][p][id]; put(`${p}|${day}|${id}`, x && x.t); }
-    for (const e of s.dt) put('e|' + e.id, e.t);
-    for (const x of s.samples) put('s|' + x.id, x.t || x.ts);
-    for (const key in s.plan || {}) { const [day, aid] = key.split('|'), pl = s.plan[key]; if (pl.staff.length) put(`ps|${day}|${aid}`); for (const p in PLAN) for (const it of pl[PLAN[p]]) put(`${p}|${day}|${aid}|${it.id}`, it.t); }
-    for (const day in s.jobs || {}) for (const j of s.jobs[day]) put(`pj|${day}|${j.id}`, j.t);
-    for (const id in s.cfg.edits) put('cw|' + id, s.cfg.edits[id].at);
-    for (const id in (s.cfg.newWells || {})) put('nw|' + id, s.cfg.newWells[id].at);
-    if (s.cfg.irot) put('ir', s.cfg.irot.at);
-    if (s.cfg.wfx) put('wx', s.cfg.wfx.at);
-    if (s.cfg.mtk) put('tk', s.cfg.mtk.at);
-    if (s.cfg.tabs) put('tb', s.cfg.tabs.at);
-    // settings: only when this phone changed them, so a new phone doesn't push the defaults over the admin's values
-    const y = st(), D = root.SEED || {}; if (y.mt.cs || ['prodDayStart', 'dieselMin', 'gasDiffPct'].some(f => D[f] != null && s.cfg[f] !== D[f]) || Object.keys(s.cfg.chemMin || {}).length || Object.keys(s.cfg.req || {}).length || Object.keys(s.cfg.dev || {}).length) put('cs');
-    for (const u in s.users) if (!s.users[u]._seed) put('u|' + u, s.users[u].at);   // the admin account from the seed is on every phone already
-    for (const p in UMAP) for (const u in s[UMAP[p]] || {}) put(p + '|' + u, s[UMAP[p]][u].t);
-    for (const h in s.gone || {}) put('ux|' + h);
-    for (const h in s.freed || {}) put('ux|' + h, s.freed[h]);
-    for (const u in s.locks || {}) put('lk|' + u, s.locks[u].t);
-    for (const d in s.reps || {}) put('rp|' + d, s.reps[d].t);
-    for (const id in s.tests || {}) put('wt|' + id, s.tests[id].t);
-    for (const d in s.eng || {}) put('en|' + d, s.eng[d].t);
-    for (const d in s.avs || {}) put('as|' + d, s.avs[d].t);
-    for (const d in s.hfix || {}) for (const id in s.hfix[d]) put(`hf|${d}|${id}`, s.hfix[d][id].t);
-    for (const m in s.mfv || {}) put('mv|' + m, s.mfv[m].t);
-    for (const q in s.mfq || {}) put('mq|' + q, s.mfq[q].dt || s.mfq[q].t);
-    for (const x of s.audit) { if (!x.id) x.id = 'a' + x.ts.toString(36) + Math.random().toString(36).slice(2, 6); put('a|' + x.id, x.ts); }
   }
   // first link (or the sheet was emptied): send everything on this phone
   function seedAll() {
@@ -139,37 +30,48 @@
     y.seeded = true;
   }
 
+  // the backend's name in the "not linked" text: a Supabase app has no sheet (tests/backend_wording.test.js)
+  const unlinked = () => (root.CONFIG && root.CONFIG.backend === 'supabase') ? 'مش متربط بالسيرفر' : 'مش متربط بالشيت';
   const url = () => ((st() && st().url) || (root.CONFIG && root.CONFIG.syncUrl) || '').trim();
-  const key = () => (root.CONFIG && root.CONFIG.syncKey) || '';
-  // who the phone is: its own card (from the sheet, after the password), or the shared key of the old versions
-  const auth = y => y.tok ? { tok: y.tok } : key() ? { key: key() } : null;
-  const AUTH = { login: 1, locked: 1, stopped: 1 };
-  function schedule(ms) { if (!url()) return; clearTimeout(timer); timer = setTimeout(() => run(false), ms); }
-
-  async function post(body, raw) {
-    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), 30000);
-    try {
-      const r = await fetch(url(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined, redirect: 'follow' });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = JSON.parse(await r.text());
-      if (j && j.err === 'busy') throw Object.assign(new Error('الشيت مشغول، هيحاول تاني لوحده'), { net: true });
-      if (raw || (j && j.op)) return j;
-      if (j && !j.ok && (AUTH[j.err] || j.err === 'key')) throw Object.assign(new Error(j.err === 'locked' ? 'الحساب مقفول، كلّم الأدمن' : j.err === 'stopped' ? 'الجهاز ده متوقف من الأدمن' : 'محتاج تكتب الباسورد مرة'), { auth: j.err === 'key' ? 'login' : j.err });   // key: the admin closed the old shared key
-      if (!j || !j.ok) throw new Error(j && j.err === 'key' ? 'مفتاح الربط غلط' : (j && j.err) || 'رد غلط من الشيت'); return j;
-    } catch (e) {
-      if (e.net || e.auth) throw e;
-      const net = e.name === 'AbortError' || e instanceof TypeError; // no network / too slow: normal in the field, the queue waits
-      const m = e.name === 'AbortError' ? 'النت ضعيف والطلب اتأخر' : e instanceof TypeError ? 'مفيش نت' : e instanceof SyntaxError ? 'الشيت رد برد غلط. اتأكد من الرابط ومن الـ Deploy' : /^HTTP \d/.test(e.message) ? 'الشيت مش بيرد (' + e.message + ')' : e.message || String(e);
-      throw Object.assign(new Error(m), { net });
-    }
-    finally { clearTimeout(to); }
+  // which backend an address belongs to: 'sheet' (an Apps Script web app), 'supabase' (the `api` function of a project of THIS build:
+  // anybody can deploy a function at some ref, so the ref has to be in CONFIG.refs) or '' (neither). ci/web/boot.js keeps its own copy of this rule
+  // (it runs before any of these files); tests/urls.test.js fails when the two differ.
+  const SHEET_URL = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+  const SUPABASE_URL = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/functions\/v1\/api(\?forceFunctionRegion=[a-z0-9-]+)?$/;
+  function urlKind(u) {
+    u = typeof u === 'string' ? u : '';
+    if (SHEET_URL.test(u)) return 'sheet';
+    const m = SUPABASE_URL.exec(u), refs = root.CONFIG && root.CONFIG.refs;
+    return m && Array.isArray(refs) && refs.includes(m[1]) ? 'supabase' : '';
   }
+  // the most one request carries: about 2 MB. The Supabase platform documents no limit for a request body and reports failures above ~4 MiB (a stall,
+  // not an error), so the phone keeps well under it (the backend itself takes more). Bytes of UTF-8 as sent (an Arabic letter is 2 of them), counted
+  // by hand: the engine runs where there is no TextEncoder as well.
+  const REQ_BYTES = 1900000;
+  function bytes(s) { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xD800 && c < 0xDC00 ? (i++, 4) : 3; } return n; }
+  // the changes of one request: the oldest `max` of the queue, cut where `cap` bytes run out. Only ever a prefix (a big record never lets a newer one
+  // pass it), and always at least one (a record over the cap goes alone: the queue cannot stall). What is cut off stays dirty for the next round.
+  function batch(max, cap) {
+    const y = st(), keys = Object.keys(y.dirty).sort((a, b) => y.dirty[a] - y.dirty[b]).slice(0, max), changes = []; let n = 0;
+    for (const k of keys) {
+      const c = { k, t: y.dirty[k], u: S().me || '', d: C.meta(k, get(k)) }, b = bytes(JSON.stringify(c)) + 1;
+      if (changes.length && n + b > cap) break;
+      changes.push(c); n += b;
+    }
+    return changes;
+  }
+  // who the phone is: its own card (from the sheet, after the password). The shared key of the old versions is gone from the sheet, so it is not sent any more.
+  const auth = y => y.tok ? { tok: y.tok } : null;
+  function schedule(ms) { if (!url()) return; clearTimeout(timer); timer = setTimeout(() => go(false), ms); }   // (go, not run: a timer, a retry above all, is not the person; whatever really is activity sets idle back to 0 itself)
+  const post = (body, raw) => root.GATEWAY.call(url(), body, raw);   // any request to the backend (errors: .net = try again later, .auth = log in)
 
-  // a second call while sending just waits for the one in progress
-  function run(manual) {
+  // a second call while sending just waits for the one in progress. run is what the app calls (a person, a push, a round after a write): it ends the
+  // quiet spell. go is the same without that, for the timers (the quiet poll of init(), the retry after a failed round)
+  function go(manual) {
     if (running) { if (manual) manualAsk = true; return current; }
     current = doRun(manual); return current;
   }
+  function run(manual) { idle = 0; return go(manual); }
   // the sheet link changed. A copy of the old sheet (CONFIG.syncMove: the old links, the rows its log had and the time of the copy):
   // keep reading from where the copy starts, and send again what changed after the copy (it may have gone to the old sheet only).
   // Any other new sheet: read it from the start and send everything on this phone.
@@ -184,7 +86,7 @@
     y.at = u;
   }
   async function doRun(manual) {
-    const y = st(); if (y) moved(); if (!y || !url()) return { ok: false, err: 'مش متربط بالشيت' };
+    const y = st(); if (y) moved(); if (!y || !url()) return { ok: false, err: unlinked() };
     // the app is in the background on Android: the phone's own background job sends the changes (when there is a network)
     if (!manual && typeof document !== 'undefined' && document.hidden && C.bgOn && C.bgOn()) return { ok: false, err: '' };
     running = true; lastRun = Date.now(); clearTimeout(timer);
@@ -193,14 +95,13 @@
       if (C.before) await C.before();   // what the background job already sent is not sent again
       if (!y.seeded) seedAll();
       for (let loop = 0; loop < 40; loop++) {
-        const keys = Object.keys(y.dirty).sort((a, b) => y.dirty[a] - y.dirty[b]).slice(0, 300);
-        const changes = keys.map(k => ({ k, t: y.dirty[k], u: S().me || '', d: C.meta(k, get(k)) }));
-        const who = auth(y); if (!who) throw Object.assign(new Error('محتاج تكتب الباسورد مرة'), { auth: 'login' });
-        const res = await post(Object.assign({ dev: y.dev, cursor: y.cursor, changes, app: C.version, u: S().me || '' }, y.push ? { push: y.push } : {}, who));   // push: where Firebase sends this phone's notifications
+        const changes = batch(300, REQ_BYTES);
+        if (!auth(y)) throw Object.assign(new Error('محتاج تكتب الباسورد مرة'), { auth: 'login' });
+        const res = await root.GATEWAY.exchange(url(), { session: { tok: y.tok, dev: y.dev }, app: C.version, user: S().me || '', cursor: y.cursor, changes, push: y.push });   // push: where Firebase sends this phone's notifications
         y.auth = '';
         if (res.renew) y.tok = res.renew;   // the card renews itself every 30 days
-        if (res.devs) y.adm = { devs: res.devs, locked: res.locked || [], legacy: res.legacy !== false, t: Date.now() };
-        const regen = !!(res.gen && y.gen && res.gen !== y.gen); if (res.gen) y.gen = res.gen;
+        if (res.admin) y.adm = { devs: res.admin.devs, locked: res.admin.locked, t: Date.now() };
+        const regen = !!(res.epoch && y.gen && res.epoch !== y.gen); if (res.epoch) y.gen = res.epoch;
         for (const c of changes) if (y.dirty[c.k] === c.t) delete y.dirty[c.k];
         sent += changes.length;
         if (regen) { y.cursor = 0; continue; }   // the sheet cleaned its log: read it again from the start (nothing to send again)
@@ -213,7 +114,7 @@
             set(c.k, c.d); got++;
             if (!c.k.startsWith('a|')) y.mt[c.k] = c.t;
             if (pend && pend <= c.t) delete y.dirty[c.k];
-            if (c.k.startsWith('cw|') || c.k.startsWith('nw|') || c.k === 'cs') cfgChanged = true;
+            if (c.k.startsWith('cw|') || c.k.startsWith('nw|') || c.k === 'cs' || c.k === 'ir') cfgChanged = true;   // (ir: the intermittent wells are hidden)
             if (/^u[xcrq]?\|/.test(c.k)) usersChanged = true;
             if (c.k.startsWith('rp|')) repChanged = true;
           }
@@ -223,11 +124,14 @@
       }
       y.last = Date.now(); y.err = ''; y.net = false; prune();
       return { ok: true, got, sent };
-    } catch (e) { y.err = e.message || String(e); y.net = !!e.net; if (e.auth) { y.auth = e.auth; if (e.auth === 'login') y.tok = ''; } return { ok: false, err: y.err, auth: e.auth || '' }; }
+    } catch (e) { y.err = e.message || String(e); y.net = !!e.net; if (e.auth) { y.auth = e.auth; if (e.auth === 'login' && !e.keep) y.tok = ''; } return { ok: false, err: y.err, auth: e.auth || '' }; }   // keep: the sheet only asks for the password, the card is still good (it is shown with it)
     finally {
       running = false; const m = manual || manualAsk; manualAsk = false; C.save(); C.onDone({ got, sent, cfgChanged, usersChanged, repChanged, manual: m });
       // still something to send: try again soon (no network: every 10 seconds, so it goes as soon as the network is back)
-      if (Object.keys(y.dirty).length && !y.auth) schedule(!y.err ? 1500 : y.net ? 10000 : 30000);
+      // (Supabase: from the third failed round in a row the wait doubles, up to 5 minutes; the `online` event still tries at once when the network is back)
+      fails = y.err && Object.keys(y.dirty).length ? fails + 1 : 0;
+      const wait = y.net ? 10000 : 30000;
+      if (Object.keys(y.dirty).length && !y.auth) schedule(!y.err ? 1500 : slow() ? Math.min(RETRY_CAP, wait * Math.pow(2, Math.max(0, fails - 2))) : wait);
     }
   }
   // forget modification times of old days (only recent days can still be edited)
@@ -238,46 +142,85 @@
   function status() { const y = st() || {}; return { linked: !!url(), pending: Object.keys(y.dirty || {}).length, last: y.last || 0, err: y.err || '', net: !!y.net, running, auth: y.auth || (url() && !auth(y) ? 'login' : ''), card: !!y.tok }; }
   // log in, new account, activation, forgotten password: asked of the sheet (no card needed). Throws only when there is no network.
   async function authOp(op, o) {
-    const y = st(); if (!y || !url()) throw Object.assign(new Error('مش متربط بالشيت'), { net: true });
+    const y = st(); if (!y || !url()) throw Object.assign(new Error(unlinked()), { net: true });
     let j;
-    try { j = await post(Object.assign({}, o, { op, dev: y.dev, app: C.version }), true); }
+    try { j = await post(root.GATEWAY.opBody(op, o, { tok: y.tok, dev: y.dev }, C.version), true); }   // the card it holds now: only a phone that shows it may add a person to the ones on it
     catch (e) { if (e.net) throw e; j = { ok: false, err: String(e.message || e) }; }
     if (j.ok && j.tok) { y.tok = j.tok; y.auth = ''; y.err = ''; if (!y.seeded) seedAll(); C.save(); schedule(300); }
     return j;
   }
   const admInfo = () => (st() && st().adm) || null;
   // asked of the sheet with this phone's card, outside the queue (the app's update). cardReq: the request (the phone's own download)
-  function cardReq(op, o) { const y = st(); if (!y || !url() || !y.tok || y.auth) return null; return { url: url(), body: JSON.stringify(Object.assign({}, o, { op, dev: y.dev, app: C.version, tok: y.tok })) }; }
+  function cardReq(op, o) { const y = st(); if (!y || !url() || !y.tok || y.auth) return null; return { url: url(), body: JSON.stringify(root.GATEWAY.opBody(op, o, { tok: y.tok, dev: y.dev }, C.version)) }; }
   async function cardOp(op, o) {
     const q = cardReq(op, o); if (!q) return { ok: false, err: 'login' };
     try { return await post(JSON.parse(q.body), true); } catch (e) { if (e.net) throw e; return { ok: false, err: String(e.message || e) }; }
   }
 
   function init(ctx) {
-    C = ctx; const s = S();
+    C = ctx; root.RECORDS.init(ctx); const s = S();
     s.sync = Object.assign({ url: '', dev: '', cursor: 0, last: 0, dirty: {}, mt: {}, seeded: false, err: '', tok: '', gen: 0, auth: '' }, s.sync || {});
     if (!s.sync.dev) s.sync.dev = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const W = root.CONFIG || {}; if (W.syncTok && W.syncDev && !s.sync.tok) { s.sync.tok = W.syncTok; s.sync.dev = W.syncDev; }   // the web version logged in before the app started
     moved();
-    // the app open: what the other phones sent comes every minute (Google counts the sheet's reads a day, so not faster)
-    setInterval(() => { if (!document.hidden && Date.now() - lastRun > 60000) run(false); }, 15000);
-    window.addEventListener('online', () => schedule(300));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(1500); });
+    // the app open: what the other phones sent comes every minute at first (Google counts the sheet's reads a day, so not faster). On a Supabase build
+    // the poll then slows down while nothing is touched (about 1, 2, 4, then 5 minutes: every call counts against the project's monthly quota) and goes back
+    // to every minute at the next touch, write, push or return to the app. It is checked on a 15 s grid, so the real gaps are a little longer.
+    setInterval(() => {
+      if (document.hidden) return;
+      const ago = Date.now() - lastRun;   // (negative: the clock was set back since the last round. A Supabase build then polls at once instead of waiting for the clock to catch up)
+      if (slow() ? ago >= 0 && ago <= pollGap(idle, POLL_BASE, POLL_CAP) : ago <= 60000) return;
+      if (slow() && !(C.hold && C.hold())) idle++;   // (hold: an account waiting for the admin's activation does not slow down)
+      go(false);
+    }, 15000);
+    window.addEventListener('online', () => { idle = 0; schedule(300); });
+    // back in the app: sooner than the poll, but not once per switch. With nothing waiting to go out, a Supabase build waits until 30 s have passed since the last round
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { idle = 0; const ago = Date.now() - lastRun; schedule(slow() && ago >= 0 && !Object.keys((st() || {}).dirty || {}).length ? Math.max(1500, 30000 - ago) : 1500); } });
     schedule(2000);
   }
   function setUrl(u) { st().url = (u || '').trim(); st().seeded = false; st().cursor = 0; st().at = url(); st().tok = ''; st().gen = 0; C.save(); schedule(500); }
   function each(fn) { const ks = []; eachKey(k => ks.push(k)); for (const k of ks) fn(k); }
-  // for the phone's background job: the request the app would send now (the oldest changes first)
+  // for the phone's background job: the request the app would send now (the oldest changes first, at most `max` of them and REQ_BYTES; `keys` is
+  // exactly what the body holds, so sentBy() clears only that: the rest goes with the app's next round)
   function outbox(max) {
     const y = st(); if (!y || !url() || !y.seeded) return null;
-    const keys = Object.keys(y.dirty).sort((a, b) => y.dirty[a] - y.dirty[b]).slice(0, max || 1000); if (!keys.length) return null;
-    const changes = keys.map(k => ({ k, t: y.dirty[k], u: S().me || '', d: C.meta(k, get(k)) })), sent = {};
+    const changes = batch(max || 1000, REQ_BYTES), sent = {}; if (!changes.length) return null;
     for (const c of changes) sent[c.k] = c.t;
-    const who = auth(y); if (!who || y.auth) return null;
-    return { url: url(), body: JSON.stringify(Object.assign({ dev: y.dev, cursor: y.cursor, changes, app: C.version, bg: 1, u: S().me || '' }, who)), keys: sent };
+    if (!auth(y) || y.auth) return null;
+    return { url: url(), body: JSON.stringify(root.GATEWAY.bgBody({ session: { tok: y.tok, dev: y.dev }, app: C.version, user: S().me || '', cursor: y.cursor, changes })), keys: sent };
   }
   // the background job sent these: they are not waiting any more (unless they changed again since)
   function sentBy(keys) { const y = st(); let n = 0; if (!y) return 0; for (const k in keys || {}) if (y.dirty[k] === keys[k]) { delete y.dirty[k]; n++; } if (n) { y.last = Date.now(); y.err = ''; y.net = false; } return n; }
+  /* the network is cut: the records go from phone to phone in a file (domain/handfile.js says which, js/handover.js is the screen).
+     offer: the records the caller wants, as the queue knows them: { k, t: when it was edited, q: 1 while it waits to be sent, d (null: it was deleted) }. */
+  function offer(want) {
+    const y = st(), out = [], seen = new Set(), add = (k, rt) => { const d = get(k), c = { k, t: y.mt[k] || Number(rt) || 0, q: y.dirty[k] ? 1 : 0, d }; seen.add(k); if (want(c)) out.push(c); };
+    eachKey((k, rt) => { if (k[0] !== 'a' || k[1] !== '|') add(k, rt); });
+    for (const k in y.mt) if (!seen.has(k) && get(k) === null) add(k);   // (deleted here: a record of its own, or the other phone would keep it)
+    return out;
+  }
+  /* takeIn: records from such a file, by the rule of the sync itself: the newest edit of a record wins, an equal one is the same edit. What the other phone had not
+     sent yet waits here too, with its own time: whichever phone meets a network first delivers it, and the second time it is the same record again.
+     join(k, newer, older) -> one record of two edits that never met, or null (the caller's rule; { t, d, own: it is this phone's }). Such a record is new to everybody: its time
+     is a moment after the newer one, so it takes the place of both and an edit made after them still beats it.
+     dry: only say what would happen. -> { put: [k...], same, older: [k...], joined: [k...] } */
+  function takeIn(list, join, dry) {
+    const y = st(), r = { put: [], same: 0, older: [], joined: [] };
+    for (const c of list) {
+      const mine = get(c.k), lt = y.mt[c.k] || (mine && Number(mine.t || mine.ts)) || 0;
+      if (c.t === lt) { r.same++; continue; }
+      const newer = c.t > lt, a = { t: c.t, d: c.d, cl: c.cl }, b = { t: lt, d: mine, own: true };
+      const m = join && mine && c.d ? join(c.k, newer ? a : b, newer ? b : a) : null;
+      if (m) r.joined.push(c.k); else if (!newer) { r.older.push(c.k); continue; }
+      r.put.push(c.k); if (dry) continue;
+      const t = m ? Math.max(c.t, lt) + 1 : c.t;
+      set(c.k, m || c.d); y.mt[c.k] = t;
+      if (m || c.q) y.dirty[c.k] = t; else delete y.dirty[c.k];
+    }
+    if (!dry && r.put.length) { idle = 0; C.save(); schedule(1500); }
+    return r;
+  }
   function forget(k) { const y = st(); if (y) { delete y.dirty[k]; delete y.mt[k]; } }
-  root.SYNC = { init, mark, run, status, setUrl, url, each, forget, outbox, sentBy, schedule, authOp, admInfo, cardReq, cardOp, _get: get, _set: set };
+  // touch: the person is using the app (a tap, a key): the quiet spell ends, with no request of its own (the next poll comes at the base rate)
+  root.SYNC = { init, mark, run, status, setUrl, url, urlKind, urlOk: u => urlKind(u) !== '', reqBytes: REQ_BYTES, each, forget, outbox, sentBy, offer, takeIn, schedule, authOp, admInfo, cardReq, cardOp, touch: () => { idle = 0; }, _get: get, _set: set, _pollGap: pollGap };   // (_get/_set: one record, for app.js's scrub of a removed person; _pollGap: for tests)
 })(typeof self !== 'undefined' ? self : this);

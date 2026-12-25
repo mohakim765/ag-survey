@@ -59,7 +59,7 @@
   /* the engineering report's well tests ("Updated Well Test Data", "Gas Wells", "APOLLONIA"): the last test of each well,
      and today's hours, actual production, barrels lost and status (the tests tab has "running well status Today") */
   const TCOL = [['d', /^date$/], ['ts', /^status$/], ['bfpd', /^bfpd$/], ['wc', /^w\.?\s*c\.?\s*%?$/], ['bopd', /^(bopd|bcpd)$/], ['gas', /^t\.?\s*ass\.?\s*gas/],
-    ['ig', /^inj\.?\s*gas/], ['hrs', /^oper\.?\s*hrs\.?\s*(td)?$/], ['act', /^(bopd|bcpd)\s*a?c?t?u?al/], ['diff', /^(bbls|bcpd)\s*diff/], ['stT', /running\s*well\s*status\s*today/], ['dn', /^down\s*time\s*today/], ['rem', /^remarks?$/]];
+    ['ig', /^inj\.?\s*gas/], ['hrs', /^oper\.?\s*hrs\.?\s*(td)?$/], ['act', /^(bopd|bcpd)\s*a?c?t?u?al/], ['diff', /^(bbls|bcpd)\s*diff/], ['stT', /running\s*well\s*status\s*today/], ['sy', /^current\s*system/], ['dn', /^down\s*time\s*today/], ['rem', /^remarks?$/]];
   function engTests(sheets) {
     const out = [];
     for (const sh of sheets) {
@@ -167,10 +167,13 @@
      (an older report still closes: a well that ran again since then is set running by whoever sees it; stale only warns)
      running- running in the report (hours > 0), stopped in the app since before the report's day ended: the stop ends (at), at
               the start of the report's day (or when it stopped) plus the hours the report says it was down
-     hidRun - running in the report, hidden from the technicians
+     hidRun - running in the report, hidden from the technicians (the engineer is asked about each one: avl.js)
      hrs    - hours online in the report and in the app differ by an hour or more (that day; the app's downtime in whole
               hours, or the hours an earlier approval set: o.hfix)
-     tg     - target / factor changes (WIW: REQ INJ QTY; Gas Lift: Opt. INJ. GAS and Factor)
+     tg     - target changes. WIW: REQ INJ QTY of the production report, unless the engineer typed a target on that day or after it (tgd). Gas Lift: INJ. GAS of the newest engineering report's "Updated Well Test
+              Data", the well's newest test (tgs: { d: its day, miss: the app's gas lift wells with no target there, they keep theirs, or
+              old: the day of the newer report the app already has (o.engD), then no gas target changes }). The factor is the engineers' own
+              (typed on the well): no sheet changes it, and nothing is taken from the gas lift sheet's Opt. INJ. GAS
      miss   - in the report, not in the app;  absent - shown in the app, not in the report */
   const WATER = t => t === 'WIW' || t === 'WSW';
   const stOf = r => String(r.st == null ? '' : r.st).trim();
@@ -265,7 +268,7 @@
       if (stop && !open) closeOrKeep(w, c && !c.prodStop ? c.re : r);
       else if (!stop && hrs > 0) {
         if (open && open.s < e0 && !w.hid) { const at = Math.min(e0, o.now, Math.max(open.s, s0) + Math.max(0, 24 - Math.min(hrs, 24)) * 3600000); P.running.push({ w, r, e: open, at: Math.max(at, open.s) }); }
-        if (w.hid) P.hidRun.push({ w, r });
+        if (w.hid && !w.int) P.hidRun.push({ w, r });   // (the intermittent wells turn over by themselves: a report changes nothing in them)
       }
     }
     // stopped only in the engineering report (on a rig), not in the production report: closed when the engineer says so
@@ -294,7 +297,8 @@
     const ef = engs.filter(f => f.act).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
     if (ef) {
       const id = n => { const w = mt(n); return w ? w.id : ''; }, a = ef.act;
-      P.eng = { d: ef.date || o.day, file: ef.name, gw: [...gasNow],
+      const sy = {}; for (const t of ef.tst || []) { const w = t.sy != null && t.sy !== '' && mt(t.n); if (w && !sy[w.id]) sy[w.id] = String(t.sy).slice(0, 20); }   // the system each well flows to (for a well's row in Avocet)
+      P.eng = { d: ef.date || o.day, file: ef.name, gw: [...gasNow], sy,
         wo: a.wo.map(x => Object.assign({}, x, { i: id(x.n), next: x.next.map(y => Object.assign({}, y, { i: id(y.n) })) })),
         drill: a.drill.map(x => Object.assign({}, x)), dnext: a.dnext.slice(),
         rigless: a.rigless.map(x => Object.assign({}, x, { ws: x.n.split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean).map(n => ({ n, i: id(n) })) })) };
@@ -305,14 +309,19 @@
       const dt = o.dt.map(e => ends.has(e) ? Object.assign({}, e, { e: ends.get(e) }) : e).concat(P.close.map(x => ({ w: x.w.id, s: x.from || s0, e: null })));
       for (const { w, r } of st.values()) { if (w.hid) continue; const hrs = num(r.hrs); if (hrs == null) continue; const app = L.uptime(dt, w.id, o.day, o.h, o.now, (o.hfix || {})[w.id]).up; if (Math.abs(app - hrs) >= 1) P.hrs.push({ w, r, app, rep: hrs }); }
     }
-    // targets and factors, only from tables of the well's type; two different values for one well change nothing
+    // targets, only from tables of the well's type; two different values for one well change nothing
     const cand = new Map(), add = (w, f, a, b) => { const k = w.id + '|' + f, c = cand.get(k) || cand.set(k, { w, f, a, v: [] }).get(k); if (!c.v.includes(b)) c.v.push(b); };
     for (const f of o.files) for (const r of f.rows) {
       const w = mt(r.n); if (!w) continue;
-      if (r.cols.includes('req') && w.t === 'WIW' && tableOf(r) === 'water') { const v = num(r.req); if (v > 0) add(w, 'tg', w.tg, v); }
-      if (w.t === 'GL' && (r.cols.includes('opt') || r.cols.includes('k'))) {
-        const t = num(r.opt); if (t > 0) add(w, 'tg', w.tg, t);
-        if (r.cols.includes('k')) { const k = num(r.k); add(w, 'k', w.k || 0, k > 0 ? k : 0); }
+      if (r.cols.includes('req') && w.t === 'WIW' && tableOf(r) === 'water') { const v = num(r.req); if (v > 0 && !(w.tgd >= o.day)) add(w, 'tg', w.tg, v); }   // (a target typed on the report's day or after it is newer than the report)
+    }
+    const et = engs.filter(f => (f.tst || []).some(t => !t.gt)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+    if (et) {
+      const old = et.date && o.engD && et.date < o.engD, last = new Map(); P.tgs = old ? { d: et.date, old: o.engD } : { d: et.date || o.day, miss: [] };
+      if (!old) {
+        for (const t of et.tst) { const w = !t.gt && mt(t.n); if (!w || w.t !== 'GL') continue; const c = last.get(w.id), d = t.d || ''; if (!c || d > c.d) last.set(w.id, { w, d, v: [num(t.ig)] }); else if (d === c.d) c.v.push(num(t.ig)); }
+        for (const { w, v } of last.values()) for (const x of v) if (x > 0) add(w, 'tg', w.tg, Math.round(x * 1e4) / 1e4);
+        P.tgs.miss = wells.filter(w => w.t === 'GL' && !w.hid && !cand.has(w.id + '|tg')).map(w => w.n);
       }
     }
     for (const c of cand.values()) {

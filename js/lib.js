@@ -15,6 +15,8 @@
     // a water treatment unit (WTU): a water source like a WSW, its hours from its stops like a well
     WRATE: { l: 'Rate', u: 'BWPD', s: 'Rate' }, PRS: { l: 'Pressure', u: 'psi', s: 'P' }, TURB: { l: 'Turbidity', u: 'NTU', s: 'Turb' },
     OIW: { l: 'Oil in water', u: 'ppm', s: 'OIW' }, TSS: { l: 'TSS', u: 'mg/L', s: 'TSS' },
+    // the pressure of a stopped well, of any type: kept beside the running pressure of the same day, not over it
+    SIP: { l: 'Shut-in Pressure', u: 'psi', s: 'WHSIP' },
   };
   // an SRP reading written before v0.6.37 may have the pump speed in SPM only: it is the same value
   const srpFix = v => { if (v && v.SPM != null && v.SPM !== '' && (v.PSPD == null || v.PSPD === '')) v.PSPD = v.SPM; return v; };
@@ -22,7 +24,7 @@
     NF: { n: 'Natural Flow', f: ['WHP', 'FLP', 'CSGP', 'CHK', 'SSSV', 'SSV'], key: ['WHP', 'FLP'], req: ['WHP', 'FLP'] },
     PL: { n: 'Plunger Lift', f: ['WHP', 'FLP', 'CSGP'], key: ['WHP', 'FLP', 'CSGP'], req: ['WHP', 'CSGP'] },
     ESP: { n: 'ESP', f: ['WHP', 'FLP', 'CSGP', 'CSG', 'AMP', 'HZ', 'PI', 'PD', 'TI', 'TM'], key: ['WHP', 'AMP', 'HZ', 'PI'], req: ['WHP', 'AMP', 'HZ'] },
-    SRP: { n: 'SRP', f: ['WHP', 'FLP', 'CSGP', 'CSG', 'RUN', 'INFO', 'FILL', 'PSPD', 'PEAK', 'MINL', 'FLD'], key: ['WHP', 'RUN', 'FILL', 'PSPD'], req: ['WHP', 'RUN', 'INFO', 'FILL', 'PSPD'] },
+    SRP: { n: 'SRP', f: ['WHP', 'FLP', 'CSGP', 'CSG', 'RUN', 'INFO', 'FILL', 'PSPD', 'PEAK', 'MINL', 'FLD'], key: ['WHP', 'RUN', 'FILL', 'PSPD'], req: ['WHP', 'RUN', 'INFO', 'FILL', 'PSPD'], opt: ['PEAK', 'MINL', 'FLD'] },   // opt: the boxes the engineer shows or takes away (fieldsOf)
     WSW: { n: 'WSW', f: ['WHP', 'FLP', 'CSGP', 'CSG', 'AMP', 'HZ', 'PI', 'PD', 'TI', 'TM'], key: ['WHP', 'AMP', 'HZ'], req: ['WHP', 'AMP', 'HZ'] },
     WIW: { n: 'WIW', f: ['WHIP', 'FLP', 'CSGP', 'CSG', 'INJ'], key: ['WHIP', 'INJ'], req: ['WHIP', 'INJ'] },
     GL: { n: 'Gas Lift', f: ['WHIP', 'FLP', 'DS', 'US', 'DIFF', 'TEMP', 'GINJ'], key: ['WHIP', 'DS', 'DIFF', 'GINJ'], req: ['WHIP', 'DS', 'DIFF', 'GINJ'] },
@@ -31,6 +33,25 @@
   const CSG = { F: 'Open to flare', P: 'Open to production', C: 'Closed' };
   // a WIW without a scanner: the injection is read with an ultrasonic meter or estimated
   const NOSCAN = 'No scanner', INJM = { U: 'Ultrasonic', E: 'Estimated' };
+  /* how the injection gas of a gas lift well is measured: the engineer picks one of these on the well, and the rest follows from the pick.
+     read: the scanner shows the gas itself, so the well has no factor. calc: worked out from DS, Diff and the well's factor.
+     off: the meter gives no reading, so no gas field is asked (a well that still has a factor can be worked out).
+     [the word that is saved, its name in the list, how]. The words are the ones the wells always had, so what was saved before stays right. */
+  const METERS = [['Scanner', 'Scanner', 'read'], ['Rosemount', 'Scanner Rosemount', 'read'], ['Barton', 'Barton', 'calc'], ['Disconnected', 'Scanner Disconnected', 'off']];
+  // the meter a saved text means (it was a free text box: "scanner", "Rosemount scanner", "disconnect"...); a text that is none of them stays as it is
+  function meterOf(m) {
+    const s = String(m == null ? '' : m).trim(), t = s.toLowerCase(); if (!s || s === NOSCAN) return '';
+    return /dis\s*-?\s*con/.test(t) ? 'Disconnected' : /rose/.test(t) ? 'Rosemount' : /barton/.test(t) ? 'Barton' : /scan/.test(t) ? 'Scanner' : s;
+  }
+  const meterRow = m => METERS.find(x => x[0] === meterOf(m)), meterHow = m => (meterRow(m) || [])[2] || '', meterName = m => (meterRow(m) || [, meterOf(m)])[1];
+  // a well as its meter makes it: the saved text cleaned, no factor when the scanner reads the gas, disc only while the meter is disconnected
+  function metered(w) {
+    if (w.t !== 'GL') { if (w.disc) delete w.disc; return w; }
+    const how = meterHow(w.m), m = meterOf(w.m); if (m) w.m = m; else delete w.m;
+    if (how === 'read' && w.k) w.k = 0;
+    if (how === 'off') w.disc = 1; else delete w.disc;
+    return w;
+  }
   const TYPE_ORDER = ['ESP', 'SRP', 'GL', 'NF', 'PL', 'WSW', 'WIW', 'WTU'];
   const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
   function dist(a, b) { const R = 6371000, p1 = a[1] * Math.PI / 180, p2 = b[1] * Math.PI / 180, dl = (b[0] - a[0]) * Math.PI / 180, dp = p2 - p1; const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
@@ -59,6 +80,15 @@
   function gasCalc(k, ds, diff) { ds = toNum(ds); diff = toNum(diff); if (!(k > 0) || ds == null || diff == null || diff < 0 || ds + 14.7 < 0) return null; return Math.sqrt(diff * (ds + 14.7)) * k / 1e6; }
   function gasValue(w, v) { if (!v) return null; if (w.k > 0) return gasCalc(w.k, v.DS, v.DIFF); return toNum(v.GINJ); }
   function gasDiff(w, q, pct) { if (q == null || !(w.tg > 0)) return null; const d = (q - w.tg) / w.tg * 100; return { d: Math.round(d) || 0, bad: Math.abs(d) > pct }; }
+
+  /* the intermittent wells (the daily email's): two groups, one opened (about 12 hours of production) and the other shut in, turned over every day.
+     rot: { a: [ids], b: [ids], ref: day, open: 'a'|'b' (the group opened that day), on, oil: { a, b } (each group's oil while opened: the engineers' theoretical figure) } */
+  function rotOn(rot, day) {
+    if (!rot || !rot.on || !rot.ref || !(rot.a || []).length || !(rot.b || []).length) return null;
+    const k = Math.round((Date.parse(day + 'T12:00:00Z') - Date.parse(rot.ref + 'T12:00:00Z')) / 864e5);
+    const open = ((k % 2) + 2) % 2 === 0 ? rot.open : rot.open === 'a' ? 'b' : 'a';
+    return { open: rot[open], shut: rot[open === 'a' ? 'b' : 'a'], ko: open, ks: open === 'a' ? 'b' : 'a' };
+  }
 
   // downtime events: {id, w, s, e|null, r, o, by, src}
   function openEvent(dt, wid) { let x = null; for (const e of dt) if (e.w === wid && !e.e && (!x || e.s > x.s)) x = e; return x; }
@@ -93,11 +123,14 @@
   const hfixOf = (S, day, wid) => { const x = S.hfix && S.hfix[day] && S.hfix[day][wid]; return x && typeof x.h === 'number' ? x.h : undefined; };
   function reasonsFor() { return [...SIMPLE_REASONS.map(x => x[0]), OTHER]; }
 
+  /* the boxes a type of well asks for: all of its fields without the ones the engineer took away (cfg.fo = { SRP: ['PEAK', ...] }; only those in the type's `opt` can be). The
+     readings that have such a box keep it */
+  const fieldsOf = (t, cfg) => { const T = TYPES[t], off = (T && T.opt && cfg && cfg.fo && Array.isArray(cfg.fo[t])) ? T.opt.filter(k => cfg.fo[t].includes(k)) : []; return T ? T.f.filter(k => !off.includes(k)) : []; };
   /* the fields a reading must have for the well to be done (★ in the form). Gas Lift: DS and Diff when the well has a factor,
      the gas reading itself when it is read directly; a disconnected meter needs no gas fields. */
   function reqFields(w, cfg) {
-    const T = TYPES[w.t]; if (!T) return [];
-    let r = [...new Set((cfg && cfg.req && Array.isArray(cfg.req[w.t]) ? cfg.req[w.t] : T.req).map(k => k === 'SPM' ? 'PSPD' : k))].filter(k => T.f.includes(k));   // SPM starred before v0.6.37 is the pump speed
+    const T = TYPES[w.t]; if (!T) return []; const fs = fieldsOf(w.t, cfg);
+    let r = [...new Set((cfg && cfg.req && Array.isArray(cfg.req[w.t]) ? cfg.req[w.t] : T.req).map(k => k === 'SPM' ? 'PSPD' : k))].filter(k => fs.includes(k));   // SPM starred before v0.6.37 is the pump speed
     if (w.t === 'GL') r = r.filter(k => w.k > 0 ? k !== 'GINJ' : k !== 'DS' && k !== 'DIFF');
     if (w.disc) r = r.filter(k => !['DS', 'DIFF', 'GINJ', 'US'].includes(k));
     return r;
@@ -113,8 +146,8 @@
   }
   function isDone(r) { return !!r && (Object.values(r.v || {}).some(x => x !== '' && x != null) || !!(r.n && r.n.trim())); }
   function summary(w, r) {
-    if (!r) return ''; const T = TYPES[w.t]; const ks = T.key.filter(k => r.v && r.v[k] != null && r.v[k] !== '');
-    let s = ks.map(k => `${FIELDS[k].s || FIELDS[k].l} ${r.v[k]}`).join(' · ');
+    if (!r) return ''; w = wAt(w, r); const T = TYPES[w.t]; const ks = T.key.filter(k => r.v && r.v[k] != null && r.v[k] !== '');
+    let s = (r.v && r.v.SIP != null && r.v.SIP !== '' ? ['SIP'] : []).concat(ks).map(k => `${FIELDS[k].s || FIELDS[k].l} ${r.v[k]}`).join(' · ');
     if (w.t === 'GL' && w.k > 0) { const q = gasValue(w, r.v); if (q != null) s += (s ? ' · ' : '') + `Gas ${q.toFixed(3)}`; }
     if (!s && r.n) s = r.n.slice(0, 40); return s;
   }
@@ -150,8 +183,13 @@
   // the writer said «متأكد» on that field's value (r.cf: the values confirmed; a changed value is asked again)
   const devOk = (r, k) => !!(r && r.cf && r.v && r.cf[k] != null && String(r.cf[k]) === String(r.v[k]));
   const devTxt = (k, x) => `${FIELDS[k].s || FIELDS[k].l} ${x.p == null ? 'اتغيرت كتير' : (x.p > 0 ? '+' : '') + x.p + '%'} عن آخر قراية${x.typo ? ' (صفر زيادة أو ناقص؟)' : ''}`;
-  // the target and factor a reading was written with (they can change later; old days keep theirs)
-  function wAt(w, r) { return r && 'wk' in r ? Object.assign({}, w, { k: r.wk || 0, tg: r.wt }) : w; }
+  // the target and factor a reading was written with (they can change later; old days keep theirs). A reading taken the other way than today's
+  // meter (worked out with a factor, now read directly, or the opposite) does not carry the name of today's meter
+  function wAt(w, r) {
+    if (!r || !('wk' in r)) return w; const x = Object.assign({}, w, { k: r.wk || 0, tg: r.wt }), how = meterHow(w.m);
+    if (w.t === 'GL' && (how === 'read' ? x.k > 0 : how === 'calc' && !(x.k > 0))) x.m = '';
+    return x;
+  }
   function checks(w, r, prev, cfg) {
     const out = []; if (!r) return out; w = wAt(w, r);
     for (const [k, x] of Object.entries(deviations(w, r, prev, cfg))) out.push(devTxt(k, x) + (devOk(r, k) ? ' · اتأكد منها' : ''));
@@ -179,7 +217,8 @@
     const sheets = [];
     const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL', 'WTU'];
     for (const t of order) {
-      const fs = TYPES[t].f, extra = t === 'GL' ? ['Metering', 'Factor', 'Gas Inj (MMSCFD)', 'Target (MMSCFD)', 'Diff %'] : t === 'WIW' ? ['Target (BWPD)', '% of target', 'Inj. reading'] : [];
+      const has = k => days.some(d => wells.some(w => w.t === t && sel.has(w.a) && S.days[d].r[w.id] && ((S.days[d].r[w.id].v || {})[k] ?? '') !== ''));   // a column only when one of these days has it: a box the engineer took away, the shut-in pressure
+      const now = fieldsOf(t, S.cfg), fs = TYPES[t].f.filter(k => now.includes(k) || has(k)).concat(['SIP'].filter(has)), extra = t === 'GL' ? ['Metering', 'Factor', 'Gas Inj (MMSCFD)', 'Target (MMSCFD)', 'Diff %'] : t === 'WIW' ? ['Target (BWPD)', '% of target', 'Inj. reading'] : [];
       const rows = [['Prod. Day', 'Area', 'Table', 'Well', 'Status', 'Hours online', ...fs.map(k => (FIELDS[k].sub ? `${FIELDS[k].l} (${FIELDS[k].sub})` : FIELDS[k].l) + (FIELDS[k].u ? ` (${FIELDS[k].u})` : '')), ...extra, 'Comment', 'Technician', 'Time']];
       for (const day of days) {
         const D = S.days[day];
@@ -242,7 +281,7 @@
     }
     for (const e of evs) {
       const w = byId[e.w];
-      dr.push([w.n, AREA_N(seed, w.a), w.t, e.r, avocet(e.r), e.o || '', stamp(e.s), e.e ? stamp(e.e) : 'لسه واقف', share.get(e), e.byn || '', e.src === 'int' ? 'تشغيل متقطع' : e.src === 'maint' ? 'صيانة' : e.src === 'job' ? 'شغل على البير' : e.src === 'rep' ? 'التقرير' : 'الفني']);
+      dr.push([w.n, AREA_N(seed, w.a), w.t, e.r, avocet(e.r), e.o || '', stamp(e.s), e.e ? stamp(e.e) : 'لسه واقف', share.get(e), e.byn || '', e.src === 'int' ? 'تشغيل متقطع' : e.src === 'maint' ? 'صيانة' : e.src === 'job' ? 'شغل على البير' : e.src === 'rep' ? 'التقرير' : e.src === 'hid' ? 'بير مخفي' : 'الفني']);
     }
     if (dr.length > 1) sheets.push({ name: 'Downtime', rows: dr, widths: [18, 14, 7, 24, 30, 26, 16, 16, 10, 16, 12] });
     // hours online per well per day
@@ -269,6 +308,6 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   }
-  const api = { DEV_DEF, DEV_FIELDS, devLim, devOf, devOk, devTxt, srpFix, NOSCAN, INJM, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
+  const api = { DEV_DEF, DEV_FIELDS, devLim, devOf, devOk, devTxt, srpFix, NOSCAN, INJM, METERS, meterOf, meterHow, meterName, metered, fieldsOf, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, rotOn, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.L = api;
 })(typeof self !== 'undefined' ? self : this);

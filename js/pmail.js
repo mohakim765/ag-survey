@@ -2,7 +2,12 @@
    wells, the intermittent wells opened and shut in, the deferred production (the day's downtime against yesterday's), the
    water-flood network (the engineer's WF dashboard), the samples. What the app does not know stays "**" in yellow, as the
    engineers mark what is left to fill; the engineer finishes it in Outlook.
-   build(o) -> { subject, html, body (the html inside <body>, to paste), to, cc, notes }; eml(m) -> the text of an .eml that Outlook opens as a new email. */
+   Two looks, the engineer picks one (o.fmt): the new one (the colours of the WF dashboard, one water-flood table) and 'old', the look of the
+   emails typed in Outlook (Times New Roman, blue text, red titles, a table of the source wells and a table of the injectors). The same numbers.
+   In both, a source or an injector added to the app is in the water-flood tables by itself, on the network or not yet.
+   The email carries the date of its production day (o.day).
+   build(o) -> { subject, html, body (the html inside <body>, to paste), to, cc, notes }; eml(m) -> the text of an .eml that Outlook opens as a new email;
+   plain(m) -> its words without the look (for a paste that takes no tables). */
 (function (root) {
   'use strict';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -31,15 +36,8 @@
     return out.join(', ');
   }
 
-  /* the intermittent rotation: two groups of wells, one opened (about 12 hours of production) and the other shut in, turned
-     over every day. rot: { a: [ids], b: [ids], ref: day, open: 'a'|'b' (the group opened that day), on, oil: { a, b } (each
-     group's oil while opened: the engineers' theoretical figure) } */
-  function rotOn(rot, day, L) {
-    if (!rot || !rot.on || !rot.ref || !(rot.a || []).length || !(rot.b || []).length) return null;
-    const k = Math.round((Date.parse(day + 'T12:00:00Z') - Date.parse(rot.ref + 'T12:00:00Z')) / 864e5);
-    const open = ((k % 2) + 2) % 2 === 0 ? rot.open : rot.open === 'a' ? 'b' : 'a';
-    return { open: rot[open], shut: rot[open === 'a' ? 'b' : 'a'], ko: open, ks: open === 'a' ? 'b' : 'a' };
-  }
+  // the intermittent wells' two groups, turned over every day (lib.js)
+  const rotOn = (rot, day, L) => L.rotOn(rot, day);
 
   // the oil truck of a well's EPF every other day: mtk { on, ref: day, yes (a truck that day), bbl }
   function truckOn(mtk, day) {
@@ -110,6 +108,18 @@
     return out;
   }
 
+  /* the sources and the injectors of the app that are not on the network yet (a well just added): they go in the tables all the same, and the engineer
+     is told. The hidden ones are out (shut in for long), and a second copy of a unit that is on the network already (the same name). */
+  function loose(o) {
+    const net = o.net || { src: [], inj: [] }, byId = new Map(o.wells.map(w => [w.id, w]));
+    const src = new Set(net.srcIds || net.src.flatMap(r => [r[0]].concat(r[2] || []))), inj = new Set(net.inj.map(r => r[0]));
+    const names = new Set([...src, ...inj].map(id => (byId.get(id) || {}).n));
+    const free = (ts, on) => o.wells.filter(w => ts.includes(w.t) && !w.hid && !on.has(w.id) && !names.has(w.n)).sort((a, b) => o.L.natural(a.n, b.n));
+    return { src: free(['WSW', 'WTU'], src), inj: free(['WIW'], inj) };
+  }
+  // the wells an injector supports: the network's, else what the engineer wrote for it
+  const supOf = (o, id) => { const r = ((o.net || {}).inj || []).find(x => x[0] === id), s = (((o.S.cfg || {}).wfx || {}).s || {})[id]; return (r ? r[2] : s) || ''; };
+
   // a standing comment's values: {p:POINT:LINE} the day's reading of a pressure point, {d:POINT:LINE} its change against
   // yesterday's (" (+7)"), {t:POINT} the time it was read, {truck} one / no (the EPF's oil truck that day)
   function fill(t, o) {
@@ -149,7 +159,7 @@
     good: ['#BFDCC8', '#21553A'], part: ['#FFE1A3', '#77510B'], zero: ['#EDC2BF', '#863F3A'], na: ['#DCE2E6', '#5F6C75'], hrs: [null, '#9C6500'], miss: [null, '#9C6500'], old: ['#FFF2CC', '#77510B'] };
   function wfHtml(rows, day) {
     const th = (s, bg) => `<th style="${F}font-size:10pt;font-weight:bold;color:#FFFFFF;background:${bg};border:1px solid ${C.group};padding:4px 6px;text-align:center">${s}</th>`;
-    const cell = (s, o) => `<td${o.rs ? ` rowspan="${o.rs}"` : ''} style="${F}font-size:10pt;color:${o.fg || C.ink};background:${o.bg || o.row || '#FFFFFF'};${o.b ? 'font-weight:bold;' : ''}border:1px solid ${C.rule};${o.top ? `border-top:2px solid ${C.group};` : ''}padding:3px 6px;text-align:${o.al || 'center'};vertical-align:middle">${s}</td>`;
+    const cell = (s, o) => `<td${o.rs ? ` rowspan="${o.rs}"` : ''}${o.cs ? ` colspan="${o.cs}"` : ''} style="${F}font-size:10pt;color:${o.fg || C.ink};background:${o.bg || o.row || '#FFFFFF'};${o.b ? 'font-weight:bold;' : ''}border:1px solid ${C.rule};${o.top ? `border-top:2px solid ${C.group};` : ''}padding:3px 6px;text-align:${o.al || 'center'};vertical-align:middle">${s}</td>`;
     // a reading: the day's; the newest before it in yellow; none: Missing
     const rd = (x, o) => x.miss ? cell('Missing', Object.assign({}, o, { bg: C.miss[0] || o.bg, fg: C.miss[1] })) : cell(n0(x.v), x.o ? Object.assign({}, o, { bg: C.old[0], fg: C.old[1] }) : o);
     const pc = (p, o) => p == null ? cell('Missing', Object.assign({}, o, { bg: C.miss[0] || o.bg, fg: C.miss[1] })) : p === 'N/A' ? cell('N/A', Object.assign({}, o, { bg: C.na[0], fg: C.na[1] }))
@@ -168,10 +178,11 @@
       for (let i = 0; i < n; i++) {
         const x = s.inj[i], top = i === 0, o = { bg, top };
         h += '<tr>';
-        if (i < k) {
+        if (!s.w) { if (top) h += cell('—', { bg, top, rs: n, cs: 8 }); }   // (injectors that are on no source yet)
+        else if (i < k) {
           const q = srcs[i], so = { bg, top, rs: i === k - 1 ? n - i : 1 }, src = c => cell(esc(q.w.n), c) + rd(q.whp, so) + rd(q.flp, so) + rd(q.amp, so) + rd(q.hz, so);
           h += src(Object.assign({}, so, { fg: C.name, b: 1 }));
-          if (top) { const to = { bg, top, rs: n }; h += s.tot == null ? cell('Missing', Object.assign({}, to, { bg: C.miss[0] || to.bg, fg: C.miss[1] })) : cell(n0(s.tot), Object.assign({}, to, { bg: C.soft, fg: s.part ? C.hrs[1] : C.ink, b: 1 })); }
+          if (top) { const to = { bg, top, rs: n }; h += s.tot === undefined ? cell('—', to) : s.tot == null ? cell('Missing', Object.assign({}, to, { bg: C.miss[0] || to.bg, fg: C.miss[1] })) : cell(n0(s.tot), Object.assign({}, to, { bg: C.soft, fg: s.part ? C.hrs[1] : C.ink, b: 1 })); }
           h += hr(q.h, so) + cz(q.c, Object.assign({}, so, { bg: C.soft }));
         }
         if (x) h += cell(esc(x.w.n), Object.assign({}, o, { fg: C.name, b: 1 })) + rd(x.whip, o) + rd(x.csg, o) + (x.act.miss ? cell('Missing', Object.assign({}, o, { bg: C.miss[0] || o.bg, fg: C.miss[1] })) : cell(n0(x.act.v), Object.assign({}, o, x.act.o ? { bg: C.old[0], fg: C.old[1], b: 1 } : { bg: C.soft, b: 1 })))
@@ -185,38 +196,112 @@
     const old = [];
     for (const s of rows) {
       const one = (w, xs) => { const d = xs.filter(x => x && x.o).map(x => x.d).sort().pop(); if (d) old.push(`${w.n} (${dmy(d).slice(0, 6)})`); };
-      one(s.w, [s.whp, s.flp, s.amp, s.hz]); for (const x of s.inj) one(x.w, [x.whip, x.csg, x.act]);
+      if (s.w) one(s.w, [s.whp, s.flp, s.amp, s.hz]); for (const x of s.inj) one(x.w, [x.whip, x.csg, x.act]);
     }
     if (old.length) h += `<p style="margin:6px 0 0;${F}font-size:9pt;color:#607887"><span style="${HL}">Yellow</span>: not read today, the last reading is shown: ${esc(old.join(', '))}.</p>`;
     return { html: h, old: old.length };
   }
 
+  // ---------------- the old look: what the engineers typed in Outlook ----------------
+  const OF = "font-family:'Times New Roman',serif;", OB = 'color:blue;', OY = 'background:yellow;';
+  const O = { head: '#5B9BD5', def: '#D9E2F3', name: '#E7E6E6', tg: '#BFBFBF' };
+  const ohl = s => `<span style="${OY}">${esc(s)}</span>`;
+  const otxt = s => String(s).split(/(\*\*+(?: psi at night\.)?)/).map(p => /^\*\*/.test(p) ? ohl(p) : esc(p)).join('');
+  const ohead = s => `<p style="margin:14pt 0 2pt;${OF}font-size:18pt"><b><u>${otxt(s)}</u></b></p>`;
+  const obul = list => `<ul type="disc" style="margin-top:0;margin-bottom:0">${list.map(b => `<li style="${OF}font-size:14pt;${OB}">${otxt(b)}</li>`).join('')}</ul>`;
+  const otitle = s => `<p style="margin:20pt 0 6pt;${OF}font-size:22pt;color:#C00000"><b><u>${esc(s)}</u></b></p>`;
+  const oline = s => `<p style="margin:0;${OF}font-size:14pt;${OB}">${s}</p>`;
+  // cols: [[title, width px]], rows: [[{ s: html, bg, cs, al }]]
+  function otable(cols, rows, bold) {
+    const st = (bg, al) => `${bg ? `background:${bg};` : ''}border:1px solid black;padding:2px 7px;text-align:${al || 'center'};${OF}font-size:14pt;`;
+    return `<table border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr style="height:36px">${cols.map(([t, w]) => `<td width="${w}" style="width:${w}px;${st(O.head)}color:white">${bold ? '<b>' : ''}${t}${bold ? '</b>' : ''}</td>`).join('')}</tr>`
+      + rows.map(r => `<tr style="height:25px">${r.map(c => `<td${c.cs ? ` colspan="${c.cs}"` : ''} style="${st(c.bg, c.al)}${OB}">${c.s}</td>`).join('')}</tr>`).join('') + '</table>';
+  }
+  function deferredOld(D) {
+    const c = (s, x) => Object.assign({ s, bg: O.def }, x), oil = v => v == null ? ohl('**') : String(Math.round(v) || 0);
+    return otable([['Well', 463], ['DT<br>Hrs.', 73], ['Remarks', 819], ['Oil<br>Diff.', 60]],
+      D.rows.map(r => [c(otxt(r.n)), c(String(r.dt)), c(otxt(r.r)), c(oil(r.diff))]).concat([[c('Total Oil Diff.', { cs: 3 }), c(oil(D.total))]]), true);
+  }
+  /* the wells of an old table: the engineers' own list in its order (the reference email's: o.ref; its long shut-in wells too), then every other well of
+     the type the technicians see, each after the wells of its field: a well added to the app takes its place by itself. */
+  function oldWells(o, t) {
+    const byId = new Map(o.wells.map(w => [w.id, w])), nat = o.L.natural, fld = w => w.n.split(/[-\s]/)[0].toUpperCase();
+    const out = Object.keys((o.ref && o.ref.r) || {}).map(id => byId.get(id)).filter(w => w && w.t === t);
+    for (const w of o.wells.filter(x => x.t === t && !x.hid && !out.includes(x)).sort((a, b) => nat(a.n, b.n))) {
+      const near = out.filter(x => fld(x) === fld(w)), before = near.filter(x => nat(x.n, w.n) < 0);
+      out.splice(before.length ? out.indexOf(before[before.length - 1]) + 1 : near.length ? out.indexOf(near[0]) : out.length, 0, w);
+    }
+    return out;
+  }
+  function wfOld(o) {
+    const R = o.AV.wfRows(o), old = [], num = v => String(Math.round(v * 10) / 10), today = ((o.S.days || {})[o.day] || {}).r || {};
+    // a hidden well nobody read that day is shut in for long: zeros, as the engineers write it
+    const Z = { v: 0 }, off = w => w.hid && !today[w.id];
+    // a reading: the day's; the newest before it in yellow (a well down all day whose last reading is 0 stays 0: nothing to read there); none: ** to fill
+    const row = (w, h, xs) => {
+      const late = x => x.o && !(h.v === 0 && x.v === 0), d = xs.filter(x => !x.miss && late(x)).map(x => x.d).sort().pop();
+      if (d) old.push(`${w.n} (${dmy(d).slice(0, 6)})`);
+      return xs.map(x => x.miss ? ohl('**') : late(x) ? ohl(num(x.v)) : num(x.v));
+    };
+    const hrs = h => h.miss ? ohl('**') : num(h.v), why = c => !c || c === '—' ? '' : c === 'Not recorded' ? ohl('**') : esc(c);
+    const src = oldWells(o, 'WSW').map(w => {
+      const s = off(w) ? { whp: Z, flp: Z, amp: Z, hz: Z, h: Z } : R.src(w), [p, f, a, z] = row(w, s.h, [s.whp, s.flp, s.amp, s.hz]);
+      return [{ s: esc(w.n), bg: O.name }, { s: p }, { s: f }, { s: a }, { s: z }, { s: hrs(s.h), bg: O.name }, { s: why(s.c), bg: O.name }];
+    });
+    const inj = oldWells(o, 'WIW').map(w => {
+      const x = off(w) ? { rate: Z, whip: Z, csg: Z, h: Z, tg: w.tg || 0 } : R.inj(w), [r, p, c] = row(w, x.h, [x.rate, x.whip, x.csg]);
+      return [{ s: esc(w.n), bg: O.name }, { s: hrs(x.h) }, { s: r }, { s: num(x.tg), bg: O.tg }, { s: p }, { s: c }, { s: esc(supOf(o, w.id)) }, { s: why(x.c) }];
+    });
+    let h = otable([['Water Source Well', 199], ['WHFP', 150], ['FLP', 113], ['Amps', 113], ['HZ', 94], ['Online hrs.', 119], ['Comments', 468]], src)
+      + `<p style="margin:0;${OF}font-size:14pt">&nbsp;</p>`
+      + otable([['Injector Well', 162], ['Online HRS.', 114], ['BWI/d', 136], ['Target rate', 102], ['WHIP', 92], ['CSG', 72], ['Support for wells', 252], ['Comments', 324]], inj);
+    if (old.length) h += `<p style="margin:4pt 0 0;${OF}font-size:11pt">${ohl('Yellow')}: not read today, the last reading is shown: ${esc(old.join(', '))}.</p>`;
+    return { html: h, old: old.length, n: src.length + inj.length };
+  }
+  // the water treatment units have their own comment in the old emails, not a row
+  function wtuOld(o) {
+    const R = o.AV.wfRows(o), on = new Set((o.net || {}).srcIds || []), by = new Map();
+    for (const w of o.wells) if (w.t === 'WTU' && !w.hid && (!by.has(w.n) || on.has(w.id))) by.set(w.n, w);
+    return [...by.values()].map(w => { const s = R.src(w), c = !s.c || s.c === '—' ? '' : s.c === 'Not recorded' ? ': **' : ': ' + s.c; return { h: w.n, b: [s.h.miss ? '**' : s.h.v === 0 ? `The unit is down${c}.` : `Online ${s.h.v} hrs${c}.`] }; });
+  }
+
   function build(o) {
-    const { S, L, day } = o, D = deferred(o), J = jobs(o), W = o.AV.wfDash(Object.assign({}, o, { net: o.net }));
+    const { S, L, day } = o, old = o.fmt === 'old', D = deferred(o), J = jobs(o), X = loose(o);
     const samples = (S.samples || []).filter(s => s.day === day), byId = new Map(o.wells.map(w => [w.id, w]));
     const sn = k => { const l = samples.filter(s => s.kind === k).map(s => { const w = byId.get(s.w); return w ? nameOf(w) : s.pt; }).filter(Boolean); return [...new Set(l)].join(', '); };
-    let h = `<div style="${F}font-size:11pt;color:#000">`;
-    for (const j of J) h += head(j.h) + bullets(j.b);
-    if (!J.length) h += head('**') + bullets(['**']);
+    const hd = old ? ohead : head, bl = old ? obul : bullets, tt = old ? otitle : title, ln = old ? oline : line, mark = old ? ohl : hl;
+    let h = `<div style="${old ? OF + 'font-size:14pt' : F + 'font-size:11pt'};color:#000">`;
+    for (const j of J) h += hd(j.h) + bl(j.b);
+    if (!J.length) h += hd('**') + bl(['**']);
     // the standing comments of every email: Generator PM (the day's generator maintenance), then the engineer's fixed ones
-    h += head('Generator PM') + bullets([J.gpm.length ? names(J.gpm) : '**']);
-    for (const f of (o.pmail && o.pmail.fixed) || []) h += head(f.h) + bullets((f.b || []).map(b => fill(b, o)));
-    if (D.rot) h += head('Intermittent Flow Wells') + bullets([`Open the following wells ${D.rot.open}.`, `SI the following wells ${D.rot.shut}.`]);
-    h += title('Deferred Production:') + deferredHtml(D);
-    const wf = wfHtml(W, day);
-    h += title('Water Flood System:') + wf.html;
-    h += title('Samples:');
+    h += hd('Generator PM') + bl([J.gpm.length ? names(J.gpm) : '**']);
+    if (old) for (const f of wtuOld(o)) h += hd(f.h) + bl(f.b);
+    for (const f of (o.pmail && o.pmail.fixed) || []) h += hd(f.h) + bl((f.b || []).map(b => fill(b, o)));
+    if (D.rot) h += hd('Intermittent Flow Wells') + bl([`Open the following wells ${D.rot.open}.`, `SI the following wells ${D.rot.shut}.`]);
+    h += tt('Deferred Production:') + (old ? deferredOld(D) : deferredHtml(D));
+    let wf;
+    if (old) wf = wfOld(o);
+    else {
+      const R = o.AV.wfRows(o), W = o.AV.wfDash(o).concat(X.src.map(w => Object.assign(R.src(w), { inj: [] })), X.inj.length ? [{ w: null, inj: X.inj.map(w => R.inj(w, supOf(o, w.id))) }] : []);
+      wf = Object.assign(wfHtml(W, day), { n: W.length });
+    }
+    h += tt('Water Flood System:') + wf.html;
+    h += tt('Samples:');
     const oil = sn('O'), water = sn('W'), diesel = sn('D');
-    h += line(`Collected oil samples from wells: ( ${oil ? esc(oil) : hl('**')} )`);
-    if (water) h += line(`Collected water samples from wells: ( ${esc(water)} )`);
-    h += line(`Collected diesel samples from wells: ( ${diesel ? esc(diesel) : hl('**')} )`);
-    h += title('Daily Production Survey:') + line('See the daily production survey report.');
-    h += `<p style="margin:18px 0 0;${F}font-size:11.5pt;font-weight:bold;color:#294B5C">Production Eng. Dept.<br>Eastern Area - AG Field.</p></div>`;
+    h += ln(`Collected oil samples from wells: ( ${oil ? esc(oil) : mark('**')} )`);
+    if (water) h += ln(`Collected water samples from wells: ( ${esc(water)} )`);
+    h += ln(`Collected diesel samples from wells: ( ${diesel ? esc(diesel) : mark('**')} )`);
+    h += tt('Daily Production Survey:') + ln('See the daily production survey report.');
+    h += (old ? `<p style="margin:18pt 0 0;${OF}font-size:16pt"><b><u>Production Eng. Dept.</u></b><br><b><u>Eastern Area - AG Field.</u></b></p>` : `<p style="margin:18px 0 0;${F}font-size:11.5pt;font-weight:bold;color:#294B5C">Production Eng. Dept.<br>Eastern Area - AG Field.</p>`) + '</div>';
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>AG Production Activity ${dmy(day)}</title></head><body style="margin:8px">${h}</body></html>`;
     const pm = o.pmail || { to: [], cc: [] };
     return { subject: `AG Production Activity ${dmy(day)}`, html, body: h, to: pm.to || [], cc: pm.cc || [],
-      notes: { jobs: J.length, rows: D.rows.length, rot: !!D.rot, wf: W.length, old: wf.old, total: D.total } };
+      notes: { fmt: old ? 'old' : 'new', jobs: J.length, rows: D.rows.length, rot: !!D.rot, wf: wf.n, old: wf.old, total: D.total, loose: X.src.concat(X.inj).map(w => w.n) } };
   }
+
+  // the words of the email without its look: a line a paragraph or a table's row, a tab between the cells
+  const plain = m => m.body.replace(/<br\s*\/?>(?=[^<]*<\/t[dh]>)/g, ' ').replace(/<li[^>]*>/g, '- ').replace(/<\/t[dh]>/g, '\t').replace(/<\/(p|li|tr|table)>|<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
   // an .eml Outlook opens as a new email ready to send (X-Unsent): the subject, the recipients, the HTML in base64
   function eml(m) {
@@ -230,6 +315,6 @@
     return hd.join('\r\n') + '\r\n\r\n' + b64(m.html) + '\r\n';
   }
 
-  const api = { build, eml, deferred, jobs, names, rotOn, truckOn, dmy };
+  const api = { build, eml, plain, loose, deferred, jobs, names, rotOn, truckOn, dmy };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.PMAIL = api;
 })(typeof self !== 'undefined' ? self : this);

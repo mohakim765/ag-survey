@@ -9,17 +9,20 @@
      g:  { group: { m: [sources], r: [the running ones], a: the first running one } }
          sources on the same injectors: one or several of them run (together), the others are standby. (v0.6.50 had only a:
          one running; a stays the first of r for the phones still on it)
-   An injector's own source is its "home"; the running sources of the home's group feed it. */
+   An injector's own source is its "home"; the running sources of the home's group feed it.
+   known(id): is it a well of the app. A deleted well can stay in what was saved (or come back from a phone that was offline): it is passed over,
+   as a source, as an injector and in a group, and an injector left on a source that is gone is off the network. Nothing is erased here: the well
+   may only be on its way to this phone. */
 (function (root) {
   'use strict';
   const DAY = 864e5, SWD = 'Source Well Down', INT = 'INTERMITTENT PRODUCTION';
   const groupOf = (x, sid) => { const g = (x && x.g) || {}; for (const k in g) if ((g[k].m || []).includes(sid)) return k; return null; };
 
-  function net(seed, x) {
-    seed = seed || { src: [], inj: [] }; x = x || {};
+  function net(seed, x, known) {
+    seed = seed || { src: [], inj: [] }; x = x || {}; const has = id => !known || known(id);
     const d = x.d || {}, s = x.s || {}, f = x.f || {}, ns = x.ns || {}, g = x.g || {};
     const seedSrc = new Map(seed.src.map(r => [r[0], r[1]])), seedInj = new Map(seed.inj.map(r => [r[0], r]));
-    const srcIds = seed.src.map(r => r[0]).concat(Object.keys(ns).filter(id => !seedSrc.has(id)));
+    const srcIds = seed.src.map(r => r[0]).concat(Object.keys(ns).filter(id => !seedSrc.has(id))).filter(has);
     const cap = id => d[id] != null ? d[id] : ns[id] != null ? ns[id] : seedSrc.get(id) || 0;
     const members = k => (g[k].m || []).filter(y => srcIds.includes(y));
     // the running sources of a source's group (a source alone runs itself)
@@ -31,6 +34,7 @@
     const active = id => runOf(id)[0];
     const standby = new Set(srcIds.filter(id => !runOf(id).includes(id)));
     const home = {}; for (const r of seed.inj) home[r[0]] = r[1]; for (const id in f) home[id] = f[id];
+    if (known) for (const id of Object.keys(home)) if (!has(id)) delete home[id]; else if (home[id] && !srcIds.includes(home[id])) home[id] = '';
     const sup = id => s[id] != null ? s[id] : (seedInj.get(id) || [])[2] || '';
     // [injector, the first running source (its row in the email), wells supported, home, all the running sources]
     const inj = []; for (const id of Object.keys(home)) if (home[id]) { const r = runOf(home[id]); inj.push([id, r[0], sup(id), home[id], r]); }
@@ -38,6 +42,20 @@
     const src = [], seen = new Set();
     for (const id of srcIds) { const r = runOf(id); if (seen.has(r[0])) continue; seen.add(r[0]); src.push([r[0], cap(r[0]), r.slice(1)]); }
     return { src, inj, srcIds, standby, home, active, runOf, cap, group: id => groupOf(x, id), groups: g };
+  }
+
+  /* the network without a well that is deleted: x with nothing of `id` in it, or null when it was not there. The injectors that took from it go to
+     another source of its group, or off the network ('') until the engineer puts them on one. */
+  function without(x, id) {
+    if (!x) return null; const o = JSON.parse(JSON.stringify(x)), k = groupOf(o, id); let hit = false;
+    for (const p of ['d', 's', 'f', 'ns']) if (o[p] && id in o[p]) { delete o[p][id]; hit = true; }
+    let next = '';
+    if (k) {
+      const G = o.g[k], r = (Array.isArray(G.r) ? G.r : [G.a]).filter(y => y !== id); hit = true;
+      G.m = G.m.filter(y => y !== id); G.r = r.length ? r : G.m.slice(0, 1); G.a = G.r[0]; next = G.a || ''; if (G.m.length < 2) delete o.g[k];
+    }
+    for (const i in o.f || {}) if (o.f[i] === id) { o.f[i] = next; hit = true; }
+    return hit ? o : null;
   }
 
   // the times all the stops' wells are down together: [{ s, e (null: still down), st: the stop that came last }]
@@ -115,6 +133,6 @@
     return out;
   }
 
-  const api = { net, linked, waiting, allDown, groupOf, DAY, SWD };
+  const api = { net, without, linked, waiting, allDown, groupOf, DAY, SWD };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.WF = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -178,3 +178,59 @@ body {font-family:Roboto,'Noto Sans Arabic','DejaVu Sans',Arial,sans-serif;}
 .btn.wa{background:#187a43;border-color:#187a43;}
 .btn.wa2{border-color:#187a43;color:#187a43;}
 @media (prefers-color-scheme:dark){.btn.wa2{border-color:#5fd08f;color:#7ddca6;}}
+/* the look (light / dark) in the settings */
+.seg.thm button {display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;font-size:15px;}
+.seg.thm svg {width:20px;height:20px;flex:none;}
+/* the methanol injection points */
+.mpt {padding:14px;border-top:1px solid var(--rule);display:grid;gap:11px;}
+.mps h3 + .mpt {border-top:0;}
+.mph {display:flex;align-items:center;gap:10px;}
+.mph b {font-size:18px;line-height:1.4;overflow-wrap:anywhere;}
+.mph .mpw {margin-inline-start:auto;color:var(--mute);font-size:12px;line-height:1.5;text-align:end;}
+.mpk {flex:none;display:flex;}
+.mpr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.mpr.pu {grid-template-columns:92px minmax(0,1fr);align-items:center;}
+.mpf {display:grid;gap:5px;align-content:end;}
+.mpf label,.mpl {font-size:13px;font-weight:600;color:var(--mute);}
+.mpf em,.mpl em {font-style:normal;font-weight:400;}
+.mpl em {display:block;font-size:12px;}
+.mpf .in,.mpd .in {width:100%;height:50px;text-align:center;font-size:19px;font-weight:700;color:var(--pen);}
+.mpf .in.bad,.mpd .in.bad {background:var(--bad2);color:var(--bad);border-color:var(--bad);}
+.mpd {display:flex;gap:6px;}
+.mpd .in {flex:1;}
+.mpd .mna {flex:none;min-height:50px;padding-inline:11px;}
+.mpn {min-height:46px;}
+.mel {display:grid;gap:8px;max-height:48vh;overflow:auto;padding:2px;}
+.mer {display:flex;gap:6px;align-items:center;}
+.mer .in {flex:1;}
+.mer .mun {flex:1;font-size:15px;line-height:1.4;}
+.mer .seg {flex:none;width:150px;}
+/* a manifold's name with its own share button, over its headers */
+.mfh {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px 6px;border-top:1px solid var(--rule);}
+.sec h3 + .mfh {border-top:0;}
+.mfh + .irow {border-top:0;}
+.mfh .btn {flex:none;min-height:44px;}
+/* the casing's three buttons: the Arabic word, the English one under it */
+.seg.csgb button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:58px;padding:5px 3px;line-height:1.3;}
+.seg.csgb b {font-size:14.5px;}
+.seg.csgb small {font-size:11.5px;font-weight:600;color:inherit;opacity:.8;}
+/* the small tabs inside a manifold's card: its lines, and the pressures that belong to it */
+.seg.mtabs {margin:2px 12px 8px;padding:3px;border:1px solid var(--rule);border-radius:12px;background:var(--well-head);gap:3px;}
+.seg.mtabs button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:54px;padding:5px 3px;border:0;border-radius:9px;background:transparent;color:var(--ink);font-size:13px;line-height:1.35;}
+.seg.mtabs button b {font-size:14px;font-variant-numeric:tabular-nums;}
+.seg.mtabs button.on {background:var(--pen);color:var(--onpen);}
+.mtabs + .irow {border-top:0;}
+/* the engineer's questions about the wells, and Avocet's list */
+.avq p {margin:0 0 10px;font-size:15px;line-height:1.7;}
+.avk {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;}
+.avk .wide {grid-column:1 / -1;}
+.avk .lab {font-size:12px;font-weight:600;color:var(--mute);text-align:left;overflow-wrap:anywhere;}
+.avk .in,.chf > .in {width:100%;}
+.avk .in.bad {background:var(--bad2);color:var(--bad);border-color:var(--bad);}
+.avb {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:12px;background:var(--form-bg);font-size:14px;}
+.avb .lab {margin:0;}
+.avb .btn {margin-inline-start:auto;}
+.stabs.avt {flex-wrap:wrap;overflow:visible;}
+.stabs.avt .stab {flex:none;direction:ltr;}
+.btn.hasb {position:relative;white-space:nowrap;}
+.btn.hasb .nbdg {position:absolute;top:-8px;inset-inline:auto -4px;margin:0;}

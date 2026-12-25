@@ -1,40 +1,40 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.52';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.57';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const Cap = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins : null;
 
-  // ---------------- storage: IndexedDB, localStorage as fallback ----------------
-  const DBN = 'well-survey', STORE = 'kv';
-  let idb = null, saveT = 0;
-  function openIdb() { return new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error('no idb')); const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-  async function loadState() {
-    try { idb = await openIdb(); const v = await new Promise((res, rej) => { const q = idb.transaction(STORE).objectStore(STORE).get('state'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); if (v) return v; } catch (e) { idb = null; }
-    try { const raw = localStorage.getItem(DBN); if (raw) return JSON.parse(raw); } catch (e) { }
-    return null;
-  }
-  function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 120); }
-  async function saveNow() {
-    clearTimeout(saveT);
-    if (idb) { try { await new Promise((res, rej) => { const t = idb.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(JSON.parse(JSON.stringify(S)), 'state'); t.oncomplete = res; t.onerror = () => rej(t.error); }); return; } catch (e) { } }
-    try { localStorage.setItem(DBN, JSON.stringify(S)); } catch (e) { toast('مساحة التخزين خلصت. صدّر الداتا.'); }
-  }
+  // ---------------- storage: the phone's own copy of the state (the DATA layer, data/store.js) ----------------
+  // (the DATA layer, data/store.js: it keeps the state object, it does not know what is in it)
+  const loadState = STORE.load, save = STORE.save, saveNow = STORE.saveNow;
   const fresh = () => ({ v: 1, ui: { mode: 'type' }, plan: {}, errs: [], users: {}, me: null, ucode: {}, ureq: {}, uprof: {}, reps: {}, tests: {}, eng: {}, cfg: { prodDayStart: SEED.prodDayStart, dieselMin: SEED.dieselMin, gasDiffPct: SEED.gasDiffPct, edits: {}, newWells: {}, chemMin: {} }, days: {}, dt: [], samples: [], audit: [], jobs: {}, gone: {} });
   let S = fresh();
+  STORE.init({ get: () => S, onQuota: () => toast('مساحة التخزين خلصت. صدّر الداتا.') });
+  // onStop: a stop a person writes, changes or deletes (any e|id the repository marks): the injectors of a running water source stop with it (admx.js, before it goes out)
+  REPO.init({ state: () => S, me: () => me(), uid: () => uid(), onStop: id => { if (window.ADMX) try { ADMX.evMarked(id); } catch (e) { logErr('injectors: ' + e.message); } } });
 
   // ---------------- config ----------------
-  let WELLS = [], WBY = {}, TANKS = SEED.tanks;
-  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'm', 'ci', 'cr', 'g', 'll'];   // what the engineer / admin can change on a well (ll: its place, from a KML)
+  let WELLS = [], WBY = {}, TANKS = SEED.tanks, AVLIST = null;
+  const rotNow = () => S.cfg.irot || SEED.irot || null;   // the intermittent wells' groups
+  const avList = () => AVLIST || (AVLIST = SEED.avocet ? AVL.list(SEED.avocet, S.cfg.avx, WELLS) : null);   // Avocet's list with the engineer's changes (avl.js)
+  // what the engineer has to answer about the wells: Avocet's list, and the hidden ones (avl.js); his answers on the hidden wells come over the seed's
+  const hqNow = () => Object.assign({}, SEED.hq || {}, S.cfg.hq || {}), hqFrom = SEED.shut ? SEED.shut.t - 2 * 864e5 : 0;   // (nothing before that is asked about a hidden well)
+  const wellAsks = () => SEED.avocet && window.AVL ? AVL.asks({ A: avList(), avx: S.cfg.avx, hq: hqNow(), t0: hqFrom, S, L, wells: WELLS, day: curDay(), now: Date.now(), rot: rotNow(), eng: u => { const x = u && S.users[u]; return !!u && (u === ADM() || !!x && x.role === 'eng'); } }) : [];
+  const EDITK = ['t', 'hid', 'int', 'r', 'ch', 'k', 'tg', 'tgd', 'm', 'ci', 'cr', 'g', 'll'];   // what the engineer / admin can change on a well (ll: its place, from a KML; tgd: the day he typed an injector's target)
   function rebuildWells() {
     const pick = e => { const o = {}; if (e) for (const k of EDITK) if (k in e) o[k] = e[k]; return o; };
     const added = Object.values(S.cfg.newWells || {});
     // route order (r) from the coordinates and the KML roads; paper order (o) is kept for the PDF
-    WELLS = SEED.wells.concat(added).map(w => Object.assign({}, w, pick(S.cfg.edits[w.id]))).sort((a, b) => (a.r ?? a.o) - (b.r ?? b.o) || a.o - b.o);
+    WELLS = SEED.wells.concat(added).map(w => L.metered(Object.assign({}, w, pick(S.cfg.edits[w.id])))).sort((a, b) => (a.r ?? a.o) - (b.r ?? b.o) || a.o - b.o);
     WBY = Object.fromEntries(WELLS.map(w => [w.id, w]));
+    // the intermittent wells are the two groups of the daily email and nothing else: the app turns them over by itself (Avocet, the email, the report's readings), so
+    // the technicians do not follow them: hidden while the groups turn
+    { const r = rotNow(), on = new Set(r && r.on ? (r.a || []).concat(r.b || []) : []); for (const w of WELLS) if (on.has(w.id)) { w.int = 1; w.hid = 1; } else delete w.int; }
+    AVLIST = null; if (SEED.avocet && window.AVL) for (const w of WELLS) if (w.hid && !w.int) { const x = AVL.steady((AVL.rowOf(avList(), w.id) || {}).r); if (x && x.h > 0) w.run = 1; }   // run: hidden, and running in Avocet
     // every ESP / SRP well gets a diesel tank, also wells the admin added or changed to ESP / SRP.
     // the engineer's generator choice wins: Mantrac or Khalda = diesel (a tank even on another type), Power House or none = no diesel, no tank
     const has = new Set(); for (const t of SEED.tanks) for (const id of t.w) has.add(id);
@@ -49,63 +49,46 @@
   // four roles: فني، رئيس ورشة، مهندس، أدمن. The admin is one account only (AG admin, from the private seed)
   const ADM = () => (SEED.admin && SEED.admin.u) || '';
   const isAdmin = () => !!(S.me && S.me === ADM() && me());
-  const ROLES = [['tech', 'فني'], ['lead', 'رئيس ورشة'], ['eng', 'مهندس']];
-  const roleOf = u => !u ? '' : u.u === ADM() ? 'admin' : u.role || 'tech';
-  const roleName = u => roleOf(u) === 'admin' ? 'أدمن' : (ROLES.find(r => r[0] === roleOf(u)) || ROLES[0])[1];
+  // (the DOMAIN rules of who is who and who may do what: domain/perm.js, pure functions; here they are bound to this phone's state)
+  const ROLES = PERM.ROLES;
+  const roleOf = u => PERM.roleOf(u, ADM());
+  const roleName = u => PERM.roleName(u, ADM());
   // a new account waits for the admin (WhatsApp code or his OK). Accounts made before this version stay as they are.
-  const T_ACT = 1795435200000; // 2026-11-23 12:00 UTC
-  const isPending = u => !!u && u.u !== ADM() && (u.st === 'wait' || (!u.st && (u.at || 0) > T_ACT));
+  const isPending = u => PERM.isPending(u, ADM());
   const areaOf = id => SEED.areas.find(a => a.id === id);
-  const canStaff = () => isAdmin() || !!(me() && (me().role === 'lead' || me().role === 'eng'));   // رئيس الورشة أو المهندس: توزيعة الأفراد
-  const canPlan = () => isAdmin() || !!(me() && me().role === 'eng');     // المهندس: الصيانات والشغل والمهام
+  const canStaff = () => PERM.canStaff(me(), isAdmin());   // رئيس الورشة أو المهندس: توزيعة الأفراد
+  const canPlan = () => PERM.canPlan(me(), isAdmin());     // المهندس: الصيانات والشغل والمهام
   const canWells = canPlan;   // المهندس: كل حاجة في الآبار (بير جديد، النوع، الخانات الإجبارية، الإعدادات، التقارير، تعديل الأيام اللي فاتت). الأدمن زيادة: الناس والمستخدمين والربط بالشيت
   const planFor = (day, aid) => (S.plan && S.plan[day + '|' + aid]) || { staff: [], maint: [], work: [], tasks: [] };
-  function planObj(day, aid) { S.plan = S.plan || {}; return S.plan[day + '|' + aid] || (S.plan[day + '|' + aid] = { staff: [], maint: [], work: [], tasks: [] }); }
   const SKN = { O: 'زيت', W: 'مية', D: 'ديزل' };   // the kinds of sample
   const MAINT = { stop: 'صيانة مولد (البير هيقف)', sync: 'صيانة مولد Sync (البير مش هيقف)', other: 'صيانة تانية' };
   const WORK = ['بلوف', 'Slickline', 'Wireline', 'Coil Tubing', 'حفار', 'شغل تاني'];
   // a person in the staff list is kept as "name" or "name · phone" (the sheet shows it as it is)
-  const staffP = s => { s = String(s); const i = s.lastIndexOf(' · '), ph = i > 0 ? s.slice(i + 3).trim() : ''; return /^\+?[\d ]{7,}$/.test(ph) ? { n: s.slice(0, i).trim(), ph } : { n: s.trim(), ph: '' }; };
-  const staffS = (n, ph) => n + (ph ? ' · ' + ph : '');
-  const digits = s => String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d+]/g, '');
-  const isMe = e => { const u = me(); return !!u && ((e.ph && u.phone && digits(e.ph) === digits(u.phone)) || e.n === u.name); };
+  // (the rules below are in domain/rules.js: pure functions; here they get this phone's state)
+  const staffP = RULES.staffP, staffS = RULES.staffS, digits = RULES.digits;
+  const isMe = e => RULES.isMe(e, me());
   const JOBS = ['توزيع سيارة الديزل', 'Treatment'];
   const jobsFor = d => (S.jobs && S.jobs[d]) || [];
   const jobObj = (d, id) => jobsFor(d).find(j => j.id === id);
   const AREA_ORDER = ['east', 'sag', 'hawk', 'wd33']; // two boxes a row: آبار الزيت and ساج, then أبورواش and 33
   const areasOrdered = () => AREA_ORDER.map(areaOf).filter(Boolean).concat(SEED.areas.filter(a => !AREA_ORDER.includes(a.id)));
   const seesFollow = () => canStaff();   // the technician works from the areas: no المتابعة tab
-  const myAreas = d => SEED.areas.filter(a => planFor(d, a.id).staff.some(s => isMe(staffP(s)))).map(a => a.id);
+  const myAreas = d => RULES.myAreas(SEED.areas, aid => planFor(d, aid), me());
   const alertAreas = d => { const m = myAreas(d); return m.length ? m : S.ui.lastArea ? [S.ui.lastArea] : []; };
-  const PLK = [['maint', 'صيانة'], ['work', 'شغل على بير'], ['tasks', 'مهمة']];
-  const planItems = (d, aid) => { const pl = planFor(d, aid), out = []; for (const [k, lab] of PLK) for (const it of pl[k]) out.push({ k, lab, it, aid }); return out; };
+  const PLK = RULES.PLK;
+  const planItems = (d, aid) => RULES.planItems(planFor(d, aid), aid);
   // new items from someone else that this phone hasn't opened yet
-  const unseen = (d, aids) => { const seen = S.ui.seen || {}, out = []; for (const aid of aids) for (const x of planItems(d, aid)) if (!seen[x.it.id] && x.it.by !== S.me && !(x.k === 'tasks' && x.it.done)) out.push(x); return out; };
+  const unseen = (d, aids) => { const seen = S.ui.seen || {}; return aids.flatMap(aid => RULES.unseenItems(planItems(d, aid), seen, S.me)); };
   function markSeen(d, aids) { S.ui.seen = S.ui.seen || {}; let ch = false; for (const aid of aids) for (const x of planItems(d, aid)) if (!S.ui.seen[x.it.id]) { S.ui.seen[x.it.id] = 1; ch = true; } if (ch) save(); }
   const sampleArea = s => s.a || (WBY[s.w] ? WBY[s.w].a : '');
   const visibleWells = aid => WELLS.filter(w => w.a === aid && !w.hid);
   const tanksOf = wid => TANKS.filter(t => t.w.includes(wid));
-  function dayObj(day) { const D = S.days[day] || (S.days[day] = { r: {}, d: {}, p: {}, c: {} }); if (!D.c) D.c = {}; return D; }
-  const dayGet = day => S.days[day] || { r: {}, d: {}, p: {}, c: {} };
+  const dayGet = REPO.dayGet;   // (the DATA layer: data/repo.js; the screens only read a day, the repository writes it)
   const chemOf = (day, wid) => { const x = (dayGet(day).c || {})[wid]; return x && x.v ? x.v : {}; };
   const dataCh = w => (w.ch || []).filter(L.isDataChem), injCh = w => (w.ch || []).filter(c => !L.isDataChem(c));   // the technician's chemicals / the engineers' injection only
   function prevReading(wid, day) { const ds = Object.keys(S.days).filter(d => d < day).sort().reverse(); for (const d of ds) { const r = S.days[d].r[wid]; if (r && L.isDone(r)) return { d, r }; } return null; }
-  function audit(ref, refn, f, a, b, day, why) { const u = me(), aid = 'a' + uid(); S.audit.push({ id: aid, ts: Date.now(), by: S.me, byn: u ? u.name : '', day, ref, refn, f, a, b, why: why || '' }); mark('a|' + aid); if (S.audit.length > 20000) S.audit.splice(0, S.audit.length - 20000); return aid; }
-  // the well screen saves each box when you leave it: one line in the change log per box per visit, from the value it had before the visit
-  function sessAudit(fm, key, ref, refn, f, old, nw, day, why) {
-    if (!fm) { if (old != null && old !== '' && String(old) !== String(nw ?? '')) audit(ref, refn, f, old, nw ?? '', day, why); return; }
-    fm.a0 = fm.a0 || {}; fm.aud = fm.aud || {};
-    if (!(key in fm.a0)) fm.a0[key] = old == null ? '' : String(old);
-    const a0 = fm.a0[key], b = nw == null ? '' : String(nw), id = fm.aud[key];
-    if (a0 === '' || a0 === b) { if (id) { const i = S.audit.findIndex(x => x.id === id); if (i >= 0) S.audit.splice(i, 1); if (window.SYNC) SYNC.mark('a|' + id, 0, true); delete fm.aud[key]; } return; }
-    const x = id && S.audit.find(q => q.id === id);
-    if (x) { x.b = b; x.ts = Date.now(); x.why = why || ''; if (window.SYNC) SYNC.mark('a|' + id, 0, true); return; }
-    fm.aud[key] = audit(ref, refn, f, a0, b, day, why);
-  }
-  // a stop written, changed or deleted: the injectors of a running water source stop with it (admx.js, before it goes out)
-  const mark = k => { if (k[0] === 'e' && k[1] === '|' && window.ADMX) try { ADMX.evMarked(k.slice(2)); } catch (e) { logErr('injectors: ' + e.message); } if (window.SYNC) SYNC.mark(k); };
-  const pushEv = ev => { S.dt.push(ev); mark('e|' + ev.id); return ev; };
-  const stampBy = () => { const u = me(); return { by: S.me, byn: u ? u.name : '', t: Date.now() }; };
+  // the change log and the sync marks are written by the repository (data/repo.js); the screens only call them
+  const audit = REPO.audit, sessAudit = REPO.sessAudit;
 
   async function sha(s) {
     if (window.crypto && crypto.subtle) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
@@ -118,7 +101,8 @@
   const editable = () => viewDay() === curDay() || canWells();   // a day gone: the engineer and the admin (the morning's fixes)
 
   // ---------------- icons ----------------
-  const P = { chev: '<path d="M6 9l6 6 6-6"/>', drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>', pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', tabs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', 
+  const P = { sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M4.2 4.2L6 6M18 18l1.8 1.8M2.5 12H5M19 12h2.5M4.2 19.8L6 18M18 6l1.8-1.8"/>', moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+    chev: '<path d="M6 9l6 6 6-6"/>', drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>', pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', tabs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', 
     back: '<path d="M9 5l7 7-7 7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>', flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/>',
     dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -144,6 +128,15 @@
     const after = open ? 0 : restartAt(w.id, day), p = L.progress(w, r, S.cfg, after);
     return { r, open, done: !!open || p.done, p, after, ck };
   }
+  /* is the well shut at the end of that day (now, for today)? What is written on a shut well is its shut-in pressure (SIP). A stop is on it; or it is an intermittent
+     well of the group that is shut that day; or it is hidden and shut in Avocet, and nobody wrote that it was opened since the engineer last looked. */
+  const openedAt = w => AVL.opened(S.dt, w.id, (hqNow()[w.id] || {}).seen || hqFrom);
+  const hidOff = w => { if (!w.hid || w.int || !SEED.avocet || !window.AVL || openedAt(w)) return false; const x = AVL.steady((AVL.rowOf(avList(), w.id) || {}).r); return !x || x.h === 0; };
+  function isShut(w, d) {
+    if (w.int) { const r = L.rotOn(rotNow(), d); return !!r && r.shut.includes(w.id); }
+    const e0 = Math.min(L.dayWindow(d, H())[1], Date.now()); return S.dt.some(e => e.w === w.id && e.s < e0 && (e.e == null || e.e >= e0)) || hidOff(w);
+  }
+  const shutAllDay = (w, d) => { if (w.int || !isShut(w, d)) return isShut(w, d); const [a, b] = L.dayWindow(d, H()), z = Math.min(b, Date.now()); return hidOff(w) || L.downMs(S.dt, w.id, a, z) >= z - a; };
   // the time the well ran again on that day (a stop of that day ended), when it is running now
   function restartAt(wid, day) {
     if (L.openEvent(S.dt, wid)) return 0; const [s0, e0] = L.dayWindow(day, H()), now = Math.min(Date.now(), e0); let t = 0;
@@ -168,7 +161,7 @@
 
   // ---------------- login / register / activation ----------------
   // phone numbers are compared as 01xxxxxxxxx (also when written +20…)
-  const phoneKey = p => { let d = digits(L.normNum(String(p || ''))).replace(/^\+/, ''); if (/^20\d{10}$/.test(d)) d = '0' + d.slice(2); else if (/^1\d{9}$/.test(d)) d = '0' + d; return d; };
+  const phoneKey = RULES.phoneKey;
   const waNum = p => { const d = phoneKey(p); return /^0\d{10}$/.test(d) ? '20' + d.slice(1) : d; };
   const waHref = (p, text) => `https://wa.me/${waNum(p)}?text=${encodeURIComponent(text)}`;
   const waA = (p, text, label, cls) => `<a class="btn wa ${cls || ''}" href="${esc(waHref(p, text))}"${window.CONFIG && CONFIG.web ? ' target="_blank" rel="noopener"' : ''}>${ic('share')} ${label}</a>`;
@@ -183,14 +176,19 @@
   const pinHash = (u, k) => sha('ws:' + u + ':' + k);
   // the sheet checks the password and gives this phone its own card (also a new phone). Without network: the accounts already on the phone.
   const online = () => !!(window.SYNC && SYNC.url());
-  function putUsers(list) { for (const x of list || []) { if (!x || !x.u) continue; const o = S.users[x.u], n = Object.assign({}, x); if (o && o.ph && !n.ph) n.ph = o.ph; S.users[x.u] = n; if (S.locks) delete S.locks[x.u]; if (S.ui.tries) delete S.ui.tries[x.u]; } }
-  const lockOf = u => !!(S.locks && S.locks[u] && S.locks[u].on);
-  const TRIES = 7;
+  // a Supabase app (the build says so, config.js): its backend has no GitHub key and no sheet; every other build is a sheet app, as before
+  const SB = () => !!(window.CONFIG && CONFIG.backend === 'supabase');
+  // backend wording: these texts were written for the sheet app and say "الشيت" (the sheet); a Supabase app has no sheet and says "السيرفر" (the server) there.
+  // Only the backend: the report sheets (Avocet, the report import, the Excel tabs) keep their words. tests/backend_wording.test.js fails on any other "الشيت" that is not wrapped in BKW.
+  const BKW = s => SB() ? s.replace(/للشيت/g, 'للسيرفر').replace(/الشيت/g, 'السيرفر') : s;
+  function putUsers(list) { return REPO.accounts.putUsers(list); }   // (the DATA layer: data/repo_accounts.js)
+  // a lock with an end time (the sheet's pause on the admin account after wrong passwords) ends by itself; the others wait for the admin
+  const lockOf = u => RULES.lockActive(S.locks && S.locks[u], Date.now());
+  const TRIES = RULES.TRIES;
   // a wrong password without network: 7 lock the account on this phone too, until the admin opens it
   function offWrong(us) {
-    S.ui.tries = S.ui.tries || {}; let locked = false, n = 0;
-    for (const u of us) { const k = (S.ui.tries[u] || 0) + 1; S.ui.tries[u] = k; n = Math.max(n, k); if (k >= TRIES) { S.locks = S.locks || {}; S.locks[u] = { on: 1, n: k, t: Date.now(), why: 'offline' }; delete S.ui.tries[u]; mark('lk|' + u); locked = true; } }
-    save(); return locked ? 0 : TRIES - n;
+    const w = REPO.accounts.offWrong(us);
+    save(); return w.locked ? 0 : TRIES - w.n;
   }
   const leftTxt = n => n > 0 ? `. فاضل ${n === 1 ? 'محاولة واحدة' : n === 2 ? 'محاولتين' : n + ' محاولات'} وبعدها الحساب يتقفل` : '';
   function lockedBox(u) {
@@ -201,7 +199,7 @@
   const codeHash = (u, t, k) => sha('wscode:' + u + ':' + t + ':' + k);
   function busyBtn(b, txt) { if (!b) return; if (txt) { if (!b.dataset.t0) b.dataset.t0 = b.innerHTML; b.disabled = true; b.textContent = txt; } else { b.disabled = false; if (b.dataset.t0) { b.innerHTML = b.dataset.t0; delete b.dataset.t0; } } }
   // a new phone has no accounts yet, and a password may have changed on another phone: get the latest from the sheet
-  async function pull(b, txt) { if (!SYNC.url()) return; busyBtn(b, txt || 'بيتأكد من الشيت…'); try { await SYNC.run(false); } catch (e) { } busyBtn(b, ''); }
+  async function pull(b, txt) { if (!SYNC.url()) return; busyBtn(b, txt || BKW('بيتأكد من الشيت…')); try { await SYNC.run(false); } catch (e) { } busyBtn(b, ''); }
   // 5 wrong passwords or codes on this phone: wait a minute
   function lockedOut() { const x = S.ui.lock; if (x && x.until > Date.now()) { toast(`استنى ${Math.ceil((x.until - Date.now()) / 1000)} ثانية وجرّب تاني`); return true; } return false; }
   function wrongTry() { const x = S.ui.lock = Object.assign({ n: 0 }, S.ui.lock); x.n++; if (x.n >= 5) { x.n = 0; x.until = Date.now() + 60000; } save(); }
@@ -238,7 +236,7 @@
     if (!/^\d{4}$/.test(k)) return toast('الباسورد لازم 4 أرقام');
     if (k !== k2) return toast('الباسوردين مش زي بعض');
     if (online()) {   // the sheet makes the account (it checks the name and the number against every account)
-      const b = $('[data-act=register]'); busyBtn(b, 'بيسجّل في الشيت…'); let r;
+      const b = $('[data-act=register]'); busyBtn(b, BKW('بيسجّل في الشيت…')); let r;
       try { r = await SYNC.authOp('register', { u, name, emp, phone, ph: await pinHash(u, k) }); } catch (e) { busyBtn(b, ''); return toast('التسجيل محتاج نت. جرّب تاني لما يبقى فيه نت'); }
       busyBtn(b, '');
       if (!r.ok) return toast(r.err === 'taken' ? 'اسم المستخدم ده مش متاح، اختار غيره' : r.err === 'phone' ? 'الرقم ده عليه حساب. ادخل بيه، ولو ناسي الباسورد دوس "نسيت الباسورد"' : r.err === 'busy' ? 'فيه حسابات كتير مستنية الأدمن. كلّمه الأول' : 'راجع البيانات وجرّب تاني');
@@ -247,7 +245,7 @@
     await pull($('[data-act=register]'));   // the name and the number are checked against every account, also on a new phone
     if (S.users[u] || u === ADM() || (S.gone && S.gone[L.uhash(u)])) return toast('اسم المستخدم ده مش متاح، اختار غيره');
     if (phoneKey(adminPhone()) === phone || findAccounts(phone).length) return toast('الرقم ده عليه حساب. ادخل بيه، ولو ناسي الباسورد دوس "نسيت الباسورد"');
-    S.users[u] = { u, name, emp, phone, ph: await pinHash(u, k), at: Date.now(), role: 'tech', st: 'wait' }; mark('u|' + u);
+    REPO.accounts.register({ u, name, emp, phone, ph: await pinHash(u, k) });
     S.me = u; S.ui.here = [...new Set([...(S.ui.here || []), u])]; audit('user', u, 'تسجيل', '', name, curDay()); await saveNow(); V = { v: 'home' }; render(); SYNC.run(false);
   }
   let PICK = null; // accounts that matched the phone number and the password (the user chooses one)
@@ -259,7 +257,7 @@
     if (online()) {
       const b = $('[data-act=login]'), la = findAccounts(idf);
       if (la.length && la.every(x => lockOf(x.u))) { await pull(b); if (la.every(x => lockOf(x.u))) return lockedBox(la[0].u); }   // locked on this phone: maybe the admin opened it already
-      busyBtn(b, 'بيتأكد من الشيت…'); let r = null;
+      busyBtn(b, BKW('بيتأكد من الشيت…')); let r = null;
       try { r = await SYNC.authOp('login', { idf, pin: k }); } catch (e) { r = null; }   // no network: the accounts on this phone
       busyBtn(b, '');
       if (r && (r.ok || r.err === 'wait')) { putUsers(r.users); save(); }
@@ -268,6 +266,7 @@
       if (r && r.err === 'locked') { clr(); const a = findAccounts(idf); return lockedBox(a.length === 1 ? a[0].u : ''); }
       if (r && r.err === 'pin') { clr(); return toast('الباسورد غلط' + leftTxt(r.left)); }
       if (r && r.err === 'stopped') return toast('الموبايل ده متوقف من الأدمن. كلّمه.');
+      if (r && r.err === 'admdev') return toast('الموبايل ده بتاع الأدمن. استخدم موبايلك');
       if (r && r.err !== 'nouser') return toast('مقدرش يدخل: ' + r.err);
       if (r && !findAccounts(idf).length) return toast('مفيش حساب بالاسم أو الرقم ده');
     }
@@ -278,7 +277,7 @@
     const known = open.filter(x => x.ph); if (!known.length) return toast('مفيش نت. أول دخول لحسابك على الموبايل ده محتاج نت');
     const ok = []; for (const x of known) if (x.ph === await pinHash(x.u, k)) ok.push(x);
     if (!ok.length) { clr(); const left = offWrong(known.map(x => x.u)); return left ? toast('الباسورد غلط' + leftTxt(left)) : lockedBox(known[0].u); }
-    if (S.ui.tries) for (const x of ok) delete S.ui.tries[x.u];
+    REPO.accounts.clearTries(ok.map(x => x.u));
     okTry(); save();
     return ok.length > 1 ? pickBox(ok) : loginAs(ok[0].u);
   }
@@ -288,13 +287,19 @@
   }
   // forgot the password: a request goes to the admin, he sends a code on WhatsApp, the code + a new password open the account
   function vForgot() {
-    const u = V.fu && (V.finfo || S.users[V.fu]);
+    // sent: the request went to the server. Its answer says nothing about the account (the same for every text typed), so the screen shows what was typed and asks for the user name
+    const sent = V.finfo, u = sent || (V.fu && S.users[V.fu]);
     let h = `<main class="wrap auth"><img class="logoimg" src="img/icon.webp" alt=""><h1 class="center" style="margin:0">نسيت الباسورد</h1>`;
     if (!u) return h + `<p class="center mute">اكتب اسم المستخدم أو رقم الموبايل اللي سجلت بيه. هيوصل طلب للأدمن، وهو هيبعتلك كود على الواتساب.</p>
       <div class="card"><label class="lab">اسم المستخدم أو رقم الموبايل</label><input class="in" id="fu" dir="ltr" autocapitalize="off" value="${esc(V.lu || '')}"><button class="btn pen wide" data-act="forgot1">كمّل</button></div><button class="btn wide" data-act="tolog">رجوع للدخول</button></main>`;
-    const msg = `السلام عليكم، أنا ${u.name} على AG Survey (${u.u}).\nنسيت الباسورد، محتاج كود.`, mask = String(u.phone || '').replace(/^(\d{3})\d+(\d{3})$/, '$1•••••$2');   // the sheet sends it masked already
-    return h + `<p class="center mute">حساب ${esc(firstName(u.name))} · اتبعت طلب للأدمن. هيبعتلك كود 4 أرقام على الواتساب على رقمك <bdi dir="ltr">${esc(mask)}</bdi>.</p>
-      <div class="card">${adminPhone() ? waA(adminPhone(), msg, 'كلّم الأدمن على الواتساب', 'wide') : ''}
+    const msg = sent ? `السلام عليكم، أنا ${sent.id || 'صاحب حساب'} على AG Survey.\nنسيت الباسورد، محتاج كود.` : `السلام عليكم، أنا ${u.name} على AG Survey (${u.u}).\nنسيت الباسورد، محتاج كود.`;
+    const lead = sent
+      ? `الطلب اتبعت للأدمن${sent.id ? ` (<bdi dir="ltr">${esc(sent.id)}</bdi>)` : ''}. لو الاسم أو الرقم مظبوط هيبعتلك كود 4 أرقام على الواتساب. لو مفيش حاجة وصلتك، قول للأدمن اسم المستخدم بتاعك.`
+      : `حساب ${esc(firstName(u.name))} · اتبعت طلب للأدمن. هيبعتلك كود 4 أرقام على الواتساب على رقمك <bdi dir="ltr">${esc(String(u.phone || '').replace(/^(\d{3})\d+(\d{3})$/, '$1•••••$2'))}</bdi>.`;   // (this phone's own account: its own data)
+    // the user name goes in the box next to the code: a person who typed the phone number does not have it (the admin sends it with the code)
+    const who = sent ? `<label class="lab" style="margin-top:12px">اسم المستخدم</label><input class="in" id="fn" dir="ltr" autocapitalize="off" autocomplete="username" value="${esc(sent.u)}">${sent.u ? '' : '<p class="mute" style="margin:4px 0 0">لو كتبت رقم الموبايل، اكتب هنا اسم المستخدم. الأدمن بيبعته مع الكود.</p>'}` : '';
+    return h + `<p class="center mute">${lead}</p>
+      <div class="card">${adminPhone() ? waA(adminPhone(), msg, 'كلّم الأدمن على الواتساب', 'wide') : ''}${who}
       <label class="lab" style="margin-top:12px">الكود اللي وصلك</label><div class="pinrow"><input id="fc" inputmode="numeric" maxlength="4" autocomplete="one-time-code"></div>
       <label class="lab">الباسورد الجديد (4 أرقام)</label>${pinIn('fk')}${pinIn('fk2', 'تأكيد')}
       <button class="btn pen wide" data-act="forgot2">غيّر الباسورد وادخل</button><p class="mute" style="margin:10px 0 0" data-sync>${syncLine()}</p></div><button class="btn wide" data-act="tolog">رجوع للدخول</button></main>`;
@@ -305,20 +310,25 @@
       const b = $('[data-act=forgot1]'); busyBtn(b, 'بيدوّر على حسابك…'); let r;
       try { r = await SYNC.authOp('forgot', { idf }); } catch (e) { busyBtn(b, ''); return toast('محتاج نت عشان الطلب يوصل للأدمن'); }
       busyBtn(b, '');
-      if (!r.ok) return toast(r.err === 'many' ? 'الرقم ده عليه أكتر من حساب. اكتب اسم المستخدم' : 'مفيش حساب بالاسم أو الرقم ده');
-      V.fu = r.users[0].u; V.finfo = r.users[0]; return render();
+      if (!r.ok) return toast(r.err === 'many' ? 'الرقم ده عليه أكتر من حساب. اكتب اسم المستخدم' : r.err === 'nouser' ? 'مفيش حساب بالاسم أو الرقم ده' : 'مقدرش: ' + (r.err || ''));   // (only a script that is not updated still says `nouser` or `many`; the new one never does)
+      // (a script that is not updated yet still answers with the account's real name and phone, and `nouser` / `many`: the two shapes both work here, because nothing of `r.users` is read or shown)
+      // id: the typed text as the script gives it back (trimmed, lower case; nothing when it is long or has a control character); u: the user name when what was typed looks like one
+      const id = idf.length <= 40 && !/[\u0000-\u001f]/.test(idf) ? idf.toLowerCase() : '';
+      V.fu = ''; V.finfo = { id, u: /^[a-z][a-z0-9._-]{2,19}$/.test(id) ? id : '' }; return render();
     }
     let c = findAccounts(idf); if (!c.length) { await pull($('[data-act=forgot1]'), 'بيدوّر على حسابك…'); c = findAccounts(idf); }
     if (!c.length) return toast('مفيش حساب بالاسم أو الرقم ده');
     if (c.length > 1) return toast('الرقم ده عليه أكتر من حساب. اكتب اسم المستخدم');
-    const u = c[0].u, r = S.ureq[u], cd = S.ucode[u];
-    if (!(r && r.st === 'sent' && cd && cd.p === 'reset')) { S.ureq[u] = { t: Date.now(), st: 'wait' }; mark('ur|' + u); save(); SYNC.run(false); }   // a code already sent stays good
+    const u = c[0].u;
+    if (REPO.accounts.askReset(u)) { save(); SYNC.run(false); }   // a code already sent stays good
     V.fu = u; render();
   }
   async function forgot2() {
     if (lockedOut()) return;
-    const u = V.fu, v = id => L.normNum((($('#' + id) || {}).value || '').trim()), c = v('fc'), k = v('fk'), k2 = v('fk2');
-    if (online() && V.finfo) {   // the sheet checks the admin's code
+    const sent = V.finfo, v = id => L.normNum((($('#' + id) || {}).value || '').trim()), c = v('fc'), k = v('fk'), k2 = v('fk2');
+    const u = sent ? (($('#fn') || {}).value || '').trim().toLowerCase() : V.fu;   // a request sent to the server: the user name is the one typed in its box (the answer never gave it; the password is hashed with it)
+    if (online() && sent) {   // the sheet checks the admin's code
+      if (!u) return toast('اكتب اسم المستخدم. الأدمن بيبعته مع الكود');
       if (!/^\d{4}$/.test(c)) return toast('اكتب الكود اللي وصلك (4 أرقام)');
       if (!/^\d{4}$/.test(k)) return toast('الباسورد الجديد 4 أرقام'); if (k !== k2) return toast('الباسوردين مش زي بعض');
       const b = $('[data-act=forgot2]'); busyBtn(b, 'بيتأكد من الكود…'); let r;
@@ -328,26 +338,25 @@
       putUsers(r.users); V.finfo = null; save(); await pull(b);
       audit('user', u, 'الباسورد', '', 'اتغير بكود من الأدمن', curDay()); loginAs(u); SYNC.run(false); return toast('اتغير الباسورد');
     }
-    if (!S.users[u]) return;
+    if (!S.users[u]) return sent ? toast('محتاج نت عشان يتأكد من الكود') : undefined;   // (the account is not on this phone: only the server can check the code)
     if (!/^\d{4}$/.test(c)) return toast('اكتب الكود اللي وصلك (4 أرقام)');
     if (!/^\d{4}$/.test(k)) return toast('الباسورد الجديد 4 أرقام'); if (k !== k2) return toast('الباسوردين مش زي بعض');
     await pull($('[data-act=forgot2]'));
     const r = await useCode(u, 'reset', c); if (r !== true) { if (r === CODE_BAD) wrongTry(); return toast(r); }
-    okTry(); const x = S.users[u]; x.ph = await pinHash(u, k); x.pt = Date.now(); delete x._seed; mark('u|' + u);
-    if (S.ureq[u]) { delete S.ureq[u]; mark('ur|' + u); }
-    audit('user', u, 'الباسورد', '', 'اتغير بكود من الأدمن', curDay()); loginAs(u); SYNC.run(false); toast('اتغير الباسورد');
+    okTry(); const x = S.users[u]; REPO.accounts.resetPassword(u, x, await pinHash(u, k), curDay()); loginAs(u); SYNC.run(false); toast('اتغير الباسورد');
   }
   // a code the admin sent: true, or why it can't be used. It works once, for 3 days, 5 wrong tries at most.
   const CODE_BAD = 'الكود غلط';
-  const codeErr = r => r.err === 'code' ? CODE_BAD + (r.left ? ` (فاضل ${r.left})` : '') : r.err === 'old' ? 'الكود ده قديم. اطلب كود جديد من الأدمن' : r.err === 'used' ? 'الكود ده اتقفل بعد 5 محاولات غلط. اطلب كود جديد' : r.err === 'nocode' ? 'الكود لسه موصلش للشيت. اتأكد إن الأدمن بعته وجرّب تاني' : r.err === 'stopped' ? 'الموبايل ده متوقف من الأدمن' : r.err === 'nouser' ? 'الحساب ده مش موجود' : 'مقدرش: ' + r.err;
+  const codeErr = r => r.err === 'code' ? CODE_BAD + (r.left ? ` (فاضل ${r.left})` : '') : r.err === 'old' ? 'الكود ده قديم. اطلب كود جديد من الأدمن' : r.err === 'used' ? 'الكود ده اتقفل بعد 5 محاولات غلط. اطلب كود جديد' : r.err === 'nocode' ? BKW('الكود لسه موصلش للشيت. اتأكد إن الأدمن بعته وجرّب تاني') : r.err === 'stopped' ? 'الموبايل ده متوقف من الأدمن' : r.err === 'admdev' ? 'الموبايل ده بتاع الأدمن. استخدم موبايلك' : r.err === 'nouser' ? 'الحساب ده مش موجود' : 'مقدرش: ' + r.err;
   async function useCode(u, p, k) {
     const c = S.ucode[u];
     if (!c || c.p !== p) return 'الكود لسه موصلش للموبايل. اتأكد إن الأدمن بعته وإن فيه نت، وجرّب تاني';
     if (Date.now() - c.t > 3 * 864e5) return 'الكود ده قديم. اطلب كود جديد من الأدمن';
     const T = S.ui.ctry = S.ui.ctry || {}, n = T[u + c.t] || 0;
     if (n >= 5) return 'الكود ده اتقفل بعد 5 محاولات غلط. اطلب كود جديد';
+    if (!c.h) return BKW('الكود ده بيتفحص على الشيت بس. اتأكد إن فيه نت وجرّب تاني، أو اطلب كود جديد');   // a code sent to a second admin phone without its hash (nh): only the backend can compare it, so no wrong try is counted
     if (c.h !== await codeHash(u, c.t, k)) { T[u + c.t] = n + 1; save(); return CODE_BAD; }
-    delete S.ucode[u]; mark('uc|' + u); return true;
+    REPO.accounts.codeUsed(u); return true;
   }
   // a new account waits for the admin
   function vWait() {
@@ -364,7 +373,7 @@
   // activated by the admin without a code: the sheet checks the password and gives this phone its card
   async function waitLogin() {
     const k = L.normNum((($('#awp') || {}).value || '').trim()); if (!/^\d{4}$/.test(k)) return toast('الباسورد 4 أرقام');
-    const b = $('[data-act=waitlogin]'); busyBtn(b, 'بيتأكد من الشيت…'); let r;
+    const b = $('[data-act=waitlogin]'); busyBtn(b, BKW('بيتأكد من الشيت…')); let r;
     try { r = await SYNC.authOp('login', { idf: S.me, pin: k }); } catch (e) { busyBtn(b, ''); return toast('مفيش نت. جرّب تاني لما يبقى فيه نت'); }
     busyBtn(b, ''); const p = $('#awp'); if (p) p.value = '';
     if (r.ok) { putUsers(r.users); save(); WAITING = false; V = { v: 'home' }; render(); SYNC.run(false); setTimeout(pushInit, 1500); return toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
@@ -388,8 +397,7 @@
     await pull($('[data-act=activate]'));
     const u = me(); if (!u) return render(); if (!isPending(u)) { render(); return toast('حسابك اتفعّل'); }
     const r = await useCode(u.u, 'act', k); if (r !== true) { if (r === CODE_BAD) wrongTry(); return toast(r); }
-    okTry(); u.st = 'ok'; u.act = { t: Date.now(), by: 'code' }; mark('u|' + u.u);
-    audit('user', u.u, 'تفعيل الحساب', '', 'بكود الواتساب', curDay()); save(); render(); SYNC.run(false); toast('اتفعّل حسابك. أهلاً ' + firstName(u.name));
+    okTry(); REPO.accounts.activate(u, curDay()); save(); render(); SYNC.run(false); toast('اتفعّل حسابك. أهلاً ' + firstName(u.name));
   }
   // the account card in the settings: password, a request to change the name / number
   function pinBox() { modal(`<h3>تغيير الباسورد</h3><label class="lab">الباسورد الحالي</label>${pinIn('po')}<label class="lab">الباسورد الجديد</label>${pinIn('pn')}${pinIn('pn2', 'تأكيد')}<div class="btns"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="pinok">غيّر</button></div>`); }
@@ -399,8 +407,17 @@
     if (!u || u.ph !== await pinHash(u.u, o)) { wrongTry(); return toast('الباسورد الحالي غلط'); }
     if (!/^\d{4}$/.test(n)) return toast('الباسورد الجديد 4 أرقام'); if (n !== n2) return toast('الباسوردين مش زي بعض'); if (n === o) return toast('ده نفس الباسورد');
     okTry(); await pull($('[data-act=pinok]'));
-    const x = me(); if (!x) return closeModal(); x.ph = await pinHash(x.u, n); x.pt = Date.now(); delete x._seed; mark('u|' + x.u);
-    audit('user', x.u, 'الباسورد', '', 'اتغير', curDay()); save(); closeModal(); toast('اتغير الباسورد'); SYNC.run(false);
+    const x = me(); if (!x) return closeModal(); const nh = await pinHash(x.u, n);
+    if (online()) {   // the sheet checks the old password itself (the phone's word that it was right is not enough) and logs the person out of his other phones
+      const b = $('[data-act=pinok]'); busyBtn(b, BKW('بيتأكد من الشيت…')); let r = null;
+      try { r = await SYNC.authOp('chpw', { u: x.u, pin: o, ph: nh }); } catch (e) { r = null; }
+      busyBtn(b, '');
+      if (!r) return toast('محتاج نت عشان تغيّر الباسورد');
+      if (!r.ok) return toast(r.err === 'pin' ? 'الباسورد الحالي غلط' + leftTxt(r.left) : r.err === 'locked' ? 'الحساب مقفول، كلّم الأدمن' : r.err === 'stopped' ? 'الموبايل ده متوقف من الأدمن. كلّمه.' : 'مقدرش يغيّر الباسورد: ' + r.err);
+      putUsers(r.users); audit('user', x.u, 'الباسورد', '', 'اتغير', curDay()); save(); closeModal(); toast('اتغير الباسورد. باقي موبايلاتك هتطلب الباسورد الجديد'); SYNC.run(false); return;
+    }
+    REPO.accounts.setPassword(x, nh, curDay());   // not linked to a sheet: only this phone knows the password
+    save(); closeModal(); toast('اتغير الباسورد'); SYNC.run(false);
   }
   const PROF = [['name', 'الاسم'], ['emp', 'الرقم الوظيفي'], ['phone', 'الموبايل']];
   function profBox() {
@@ -415,7 +432,7 @@
     if (name.length < 3) return toast('اكتب الاسم بالكامل'); if (!emp) return toast('اكتب الرقم الوظيفي'); if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
     if (name === u.name && emp === String(u.emp || '') && phone === phoneKey(u.phone)) return toast('مفيش حاجة اتغيرت');
     if (phone !== phoneKey(u.phone) && (findAccounts(phone).some(x => x.u !== u.u) || phone === phoneKey(adminPhone()))) return toast('الرقم ده عليه حساب تاني');
-    S.uprof[u.u] = { name, emp, phone, t: Date.now(), st: 'wait' }; mark('uq|' + u.u); save(); closeModal(); render(); SYNC.run(false); toast('اتبعت للأدمن');
+    REPO.accounts.requestProfile(u.u, { name, emp, phone }); save(); closeModal(); render(); SYNC.run(false); toast('اتبعت للأدمن');
   }
   // ---------------- the admin: accounts and requests ----------------
   function pendingReqs() {
@@ -445,7 +462,7 @@
     h += `<div class="search"><input id="uq" placeholder="ابحث بالاسم أو الرقم" value="${esc(V.q || '')}" autocomplete="off"></div><section class="sec"><h3>كل الحسابات <small>${us.length}</small></h3>`;
     h += us.map(u => `<div class="urow"><div class="nm"><b>${esc(u.name)}</b>${isPending(u) ? ' <span class="tag new">مستني التفعيل</span>' : ''}<small><bdi dir="ltr">${esc(u.u)}</bdi> · <bdi dir="ltr">${esc(u.phone || '')}</bdi>${u.emp ? ' · ' + esc(u.emp) : ''}</small></div>
       <div class="uact">${u.u === ADM() ? '<span class="urole">أدمن · كل الصلاحيات</span>' : `<select class="in" data-role="${ua(u)}" aria-label="الوظيفة">${ROLES.map(([r, l]) => `<option value="${r}" ${roleOf(u) === r ? 'selected' : ''}>${l}</option>`).join('')}</select>`}<button class="btn sm" data-act="uedit" data-u="${ua(u)}">تعديل</button></div></div>`).join('') || '<p class="empty">مفيش حد بالاسم ده</p>';
-    h += `</section><p class="mute">فني: القرايات والعينات. رئيس ورشة: وكمان توزيعة الأفراد. مهندس: وكمان كل حاجة في الآبار (بير جديد، النوع، الخانات الإجبارية، الإعدادات، التقارير، Avocet، تعديل الأيام اللي فاتت)، والصيانات والشغل والمهام. الأدمن: كل ده، وزيادة عليه المستخدمين والربط بالشيت.</p>`;
+    h += `</section><p class="mute">فني: القرايات والعينات. رئيس ورشة: وكمان توزيعة الأفراد. مهندس: وكمان كل حاجة في الآبار (بير جديد، النوع، الخانات الإجبارية، الإعدادات، التقارير، Avocet، تعديل الأيام اللي فاتت)، والصيانات والشغل والمهام. الأدمن: كل ده، وزيادة عليه المستخدمين ${BKW('والربط بالشيت')}.</p>`;
     if (isAdmin() && Object.keys(S.gone || {}).length) h += `<section class="sec"><h3>اسم مستخدم اتمسح <small>يتسجل بيه تاني</small></h3><p class="mute" style="margin:0 2px 8px">الأسماء اللي اتمسحت محفوظة متشفّرة، فاكتب الاسم زي ما كان مكتوب. لما تحرّره، أي حد يقدر يعمل حساب جديد بيه.</p><div class="two"><input class="in" id="ufree" dir="ltr" autocapitalize="off" autocomplete="off" placeholder="user name"><button class="btn" data-act="ufree">حرّر الاسم</button></div></section>`;
     return h + '</main>' + tabs('settings');
   }
@@ -463,25 +480,21 @@
     const name = (($('#en').value || '').trim()).replace(/\s+/g, ' '), emp = L.normNum(($('#ee').value || '').trim()), phone = phoneKey($('#ep').value), role = $('#er') ? $('#er').value : u.role;
     if (name.length < 2) return toast('اكتب الاسم'); if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
     if (findAccounts(phone).some(x => x.u !== id)) return toast('الرقم ده عليه حساب تاني');
-    let ch = false;
-    for (const [f, l] of PROF) { const nv = f === 'name' ? name : f === 'emp' ? emp : phone; if (String(u[f] ?? '') !== String(nv)) { audit('user', u.u, l, u[f] ?? '', nv, curDay()); u[f] = nv; ch = true; } }
-    if (u.u !== ADM() && role && roleOf(u) !== role) { audit('user', u.u, 'الوظيفة', roleName(u), (ROLES.find(r => r[0] === role) || ROLES[0])[1], curDay()); u.role = role; ch = true; }
+    const rc = u.u !== ADM() && role && roleOf(u) !== role ? { role, from: roleName(u), to: (ROLES.find(r => r[0] === role) || ROLES[0])[1] } : null;
+    const ch = REPO.accounts.editUser(u, { name, emp, phone }, PROF, rc, curDay());
     closeModal(); if (!ch) return;
-    delete u._seed; mark('u|' + u.u); save(); render(); toast('اتحفظ'); SYNC.run(false);
+    save(); render(); toast('اتحفظ'); SYNC.run(false);
   }
   async function sendCode(id, p) {
     const u = S.users[id]; if (!u || !isAdmin()) return;
     const a = new Uint32Array(1); if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a); else a[0] = Math.floor(Math.random() * 1e9);
     const code = String(1000 + a[0] % 9000), t = Date.now();
-    S.ucode[id] = { p, t, h: await codeHash(id, t, code), by: S.me }; mark('uc|' + id);
-    if (p === 'reset' && S.ureq[id]) { S.ureq[id] = Object.assign({}, S.ureq[id], { st: 'sent', at: t }); mark('ur|' + id); }
-    audit('user', id, p === 'act' ? 'كود التفعيل' : 'كود باسورد جديد', '', 'اتعمل', curDay()); save(); render(); SYNC.run(false);
+    REPO.accounts.issueCode(id, p, t, await codeHash(id, t, code), curDay()); save(); render(); SYNC.run(false);
     const msg = p === 'act' ? `كود تفعيل حسابك على AG Survey: ${code}` : `كود تغيير الباسورد على AG Survey: ${code}\nاكتبه في شاشة "نسيت الباسورد".`;
     modal(`<h3>${p === 'act' ? 'كود التفعيل' : 'كود الباسورد الجديد'}</h3><p class="mute" style="margin-top:0">لـ ${esc(u.name)} · <bdi dir="ltr">${esc(u.phone)}</bdi></p><p class="bigcode" dir="ltr">${code}</p><p class="mute">ابعته له على الواتساب. الكود بيشتغل مرة واحدة، ولمدة 3 أيام.</p>${waA(u.phone, msg, 'ابعته على الواتساب', 'wide')}<div class="btns" style="margin-top:10px"><button class="btn" data-act="mclose">تمام</button></div>`);
   }
   function seedAdmin() { // the AG admin account is in the private seed, so it is there on every phone, also before the first sync
-    const A = SEED.admin; if (!A || !A.u) return; const x = S.users[A.u];   // v0.6.35: no password hash in the seed (the sheet checks it); a known one stays
-    if (!x || (x._seed && ((A.ph && x.ph !== A.ph) || x.phone !== A.phone))) S.users[A.u] = { u: A.u, name: A.name || 'AG admin', emp: '', phone: A.phone || '', ph: A.ph || (x && x.ph) || '', at: A.at || 0, role: 'admin', st: 'ok', _seed: 1 };
+    REPO.accounts.seedAdmin(SEED.admin);   // v0.6.35: no password hash in the seed (the sheet checks it); a known one stays
   }
 
   // ---------------- home ----------------
@@ -496,6 +509,7 @@
     if (isAdmin()) { const ev = secEvents(); if (ev.length) h += `<button class="banner bad wide" data-act="go" data-v="users">تنبيه أمان: ${esc(ev.map(e => e.short).join(' · '))} ← راجع</button>`; }
     if (isAdmin()) for (const m of SEED.mfd || []) { const n = mfPending(m.id).length; if (n) h += `<button class="banner info wide" data-act="mfopen" data-m="${m.id}">${n === 1 ? 'طلب' : n + ' طلبات'} تغيير بلوف في <bdi dir="ltr">${esc(m.n)}</bdi> ${n === 1 ? 'مستني' : 'مستنيين'} موافقتك ←</button>`; }
     if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${n === 1 ? 'طلب' : n + ' طلبات'} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
+    if (canWells() && window.AVP) h += AVP.banner();   // what the app asks about the wells (avpage.js)
     if (canWells()) h += `<div class="card"><label class="lab">اليوم اللي بتشوفه <em>(المهندس والأدمن بس يقدروا يفتحوا أيام فاتت ويعدّلوها)</em></label><input class="in" type="date" id="vday" value="${d}" max="${curDay()}"></div>`;
     else if (d !== curDay()) VDAY = null;
     if (me() && !seesFollow()) { const mine = SEED.areas.filter(a => planFor(d, a.id).staff.some(x => isMe(staffP(x)))).map(a => a.n).concat(jobsFor(d).filter(j => j.staff.some(x => isMe(staffP(x)))).map(j => j.k));
@@ -520,7 +534,7 @@
     const match = wellMatch(V.hq), ws = WELLS.filter(w => match(w)).sort((x, y) => L.natural(x.n, y.n));
     const vis = ws.filter(w => !w.hid), hid = ws.filter(w => w.hid);
     let h = vis.length ? `<section class="sec"><h3>${vis.length === 1 ? 'بير واحد' : vis.length + ' بير'}${vis.length > 40 ? ' <small>اكتب أكتر عشان تقلّل</small>' : ''}</h3>${vis.slice(0, 40).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>` : '';
-    if (hid.length) h += `<section class="sec"><h3>آبار مخفية <small>لو لقيت واحد شغال سجّله</small></h3>${hid.slice(0, 20).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>`;
+    if (hid.length) h += `<section class="sec"><h3>آبار مش في القايمة <small>لو لقيت واحد مفتوح سجّله</small></h3>${hid.slice(0, 20).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>`;
     if (!ws.length) h += `<p class="empty">مفيش بير بالاسم ده</p>`;
     return h;
   }
@@ -528,16 +542,16 @@
   function vArea() {
     const a = areaOf(V.a); if (!a) { V = { v: 'home' }; return vHome(); }
     const d = viewDay(), st = areaStats(a.id, d), tab = window.ADMX ? ADMX.tabOk(a.id, V.tab || 'wells') : V.tab || 'wells';
-    const D = dayGet(d), tks = areaTanks(a.id), pts = SEED.points.filter(p => p.a === a.id);
+    const D = dayGet(d), tks = areaTanks(a.id), pn = pressN(a.id, d);
     const nT = tks.length, tDone = tks.filter(t => D.d[t.id] && D.d[t.id].v !== '').length;
     const chW = visibleWells(a.id).filter(w => dataCh(w).length), nC = chW.reduce((n, w) => n + dataCh(w).length, 0), cDone = chW.reduce((n, w) => { const cv = chemOf(d, w.id); return n + dataCh(w).filter(c => (cv[c] ?? '') !== '').length; }, 0);
-    const nP = pts.reduce((n, p) => n + p.h.length, 0), pDone = pts.reduce((n, p) => n + p.h.filter(hd => D.p[p.id] && (D.p[p.id].h[hd || '-'] ?? '') !== '').length, 0);
     const pl = planFor(d, a.id), todo = pl.tasks.filter(t => !t.done).length + pl.maint.length + pl.work.length;
     const nu = unseen(d, [a.id]).length, smp = S.samples.filter(s => s.day === d && sampleArea(s) === a.id), sW = smp.filter(s => s.kind === 'W').length;
     let h = `<header class="top slim"><div class="wrap"><button class="ib" data-act="go" data-v="home" aria-label="رجوع">${ic('back')}</button><div class="tt"><h1>${esc(a.n)}</h1></div>
       <button class="fbtn ${tab === 'dt' ? 'on' : ''}" data-act="stab" data-v="dt">${ic('list')}المتابعة${nu ? `<b class="nbdg">${nu}</b>` : todo ? `<span class="fcnt">${todo}</span>` : ''}</button>${isAdmin() ? '<span class="tag" style="color:#f2f3f5;border-color:#f2f3f5">أدمن</span>' : ''}</div></header><main class="wrap">`;
     const tile = (k, label, big, sub) => `<button class="atab ${tab === k ? 'on' : ''}" data-act="stab" data-v="${k}"><span class="al">${label}</span><span class="ab">${big}</span>${sub ? `<span class="as">${sub}</span>` : ''}</button>`;
-    const T = { wells: tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : ''), samples: tile('samples', 'العينات', String(smp.length), smp.length ? Object.entries(SKN).map(([k, n]) => [n, smp.filter(s => (s.kind || 'O') === k).length]).filter(([n, c], i) => c || i < 2).map(([n, c]) => `${n} ${c}`).join(' · ') : 'مفيش لسه'), press: tile('press', 'المانيفولد', nP ? `${pDone}/${nP}` : '—', ''), diesel: tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · ')) };
+    const T = { wells: tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : ''), samples: tile('samples', 'العينات', String(smp.length), smp.length ? Object.entries(SKN).map(([k, n]) => [n, smp.filter(s => (s.kind || 'O') === k).length]).filter(([n, c], i) => c || i < 2).map(([n, c]) => `${n} ${c}`).join(' · ') : 'مفيش لسه'), press: tile('press', 'المانيفولد', pn.n ? `${pn.f}/${pn.n}` : '—', ''), diesel: tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · ')) };
+    if (window.MEOH && MEOH.on(a.id)) { const m = MEOH.count(d); T.meoh = tile('meoh', 'الميثانول', m.n ? `${m.f}/${m.n}` : '—', ''); }
     h += `<div class="atabs">${window.ADMX ? ADMX.areaTabs(a, d, T, tile) : Object.values(T).join('')}</div>`;   // the admin's order, hidden tabs, his own tabs
     if (!editable()) h += `<div class="banner">ده يوم قديم. التعديل للمهندس والأدمن بس.</div>`;
     if (window.ADMX) h += ADMX.srcBanner(a, d);   // injectors still stopped after their source ran again: is the injection back?
@@ -546,6 +560,7 @@
     else if (tab === 'press') h += areaPress(a, d);
     else if (tab === 'diesel') h += areaDiesel(a, d);
     else if (tab === 'samples') h += areaSamples(a, d);
+    else if (tab === 'meoh') h += MEOH.view(a, d);
     else { h += areaDown(a, d); markSeen(d, [a.id]); }
     return h + '</main>' + tabs('home');
   }
@@ -554,11 +569,11 @@
   function wellRow(w, d, opt) {
     opt = opt || {}; const s = wellState(w, d); const sum = s.r ? L.summary(w, s.r) : '';
     const pl = planFor(d, w.a), job = pl.maint.some(m => m.w.includes(w.id)) || pl.work.some(x => x.w === w.id);
-    const tags = [opt.area ? `<span class="tag ar">${esc((areaOf(w.a) || {}).n || '')}</span>` : '', opt.chip ? tchip(w.t) : '', s.open ? `<span class="tag dn">واقف</span>` : '', w.int ? `<span class="tag int">متقطع</span>` : '', w.hid ? `<span class="tag hid">مخفي</span>` : '', job ? `<span class="tag job">شغل النهارده</span>` : '', opt.dist != null ? `<span class="tag">${opt.dist}</span>` : ''].join('');
-    const part = !s.open && !s.done && s.p.have > 0;
-    let sub = s.open ? `${s.open.r && s.open.r !== 'SI' ? esc(s.open.r) + ' · ' : ''}من ${sinceTxt(s.open.s)}` : sum ? esc(sum) : 'مستني قراية';
+    const tags = [opt.area ? `<span class="tag ar">${esc((areaOf(w.a) || {}).n || '')}</span>` : '', opt.chip ? tchip(w.t) : '', s.open ? `<span class="tag dn">واقف</span>` : '', w.int ? `<span class="tag int">متقطع</span>` : '', w.hid && !w.int && canWells() ? `<span class="tag hid">مخفي</span>` : '', job ? `<span class="tag job">شغل النهارده</span>` : '', opt.dist != null ? `<span class="tag">${opt.dist}</span>` : ''].join('');
+    const part = !s.open && !s.done && s.p.have > 0 && !w.hid;
+    let sub = !s.open && w.hid && isShut(w, d) ? (w.int ? 'دوره مقفول' : 'مقفول من زمان') + (sum ? ' · ' + esc(sum) : '') : s.open ? `${s.open.r && s.open.r !== 'SI' ? esc(s.open.r) + ' · ' : ''}من ${sinceTxt(s.open.s)}` : sum ? esc(sum) : 'مستني قراية';
     if (part) sub += ` · ناقص ${s.p.miss.map(fname).join('، ')}`;
-    else if (!s.open && !s.done && s.after) sub += ` · محتاج قراية بعد ما رجع ${hmA(s.after)}`;
+    else if (!s.open && !s.done && s.after && !w.hid) sub += ` · محتاج قراية بعد ما رجع ${hmA(s.after)}`;
     if (!s.open) { const [s0, e0] = L.dayWindow(d, H()), dm = L.downMs(S.dt, w.id, s0, Math.min(e0, Date.now())); if (dm > 0) sub += ` · وقف ${durTxt(dm)} النهارده`; }
     return `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)} ${tags}</span>
       <span class="ws ${s.open || sum ? '' : 'dim'}">${sub}</span>${s.ck.length ? `<span class="wa">${esc(s.ck.join(' · '))}</span>` : ''}
@@ -590,7 +605,7 @@
         h += `<section class="sec ts-${t}"><h3><span class="th">${tchip(t)}${TYPE_AR[t] !== t ? ' ' + esc(TYPE_AR[t]) : ''}</span> <small>${dn}/${ws.length}</small></h3>${ws.map(w => wellRow(w, d)).join('')}</section>`;
       }
     }
-    if (V.q) { const hid = WELLS.filter(w => w.hid && match(w)); if (hid.length) h += `<section class="sec"><h3>آبار مخفية <small>لو لقيت واحد شغال سجّله</small></h3>${hid.map(w => wellRow(w, d, { chip: 1 })).join('')}</section>`; }
+    if (V.q) { const hid = WELLS.filter(w => w.hid && match(w)); if (hid.length) h += `<section class="sec"><h3>آبار مش في القايمة <small>لو لقيت واحد مفتوح سجّله</small></h3>${hid.map(w => wellRow(w, d, { chip: 1 })).join('')}</section>`; }
     if (!list.length) h += `<p class="empty">مفيش بير بالاسم ده</p>`;
     return h;
   }
@@ -721,6 +736,15 @@
     svg.innerHTML = mapContent(a, viewDay()); const n = $('#ncomp'); if (n) n.style.transform = `rotate(${MAPV.rot || 0}deg)`;
     if (i && !noInfo) i.innerHTML = mapInfo(a, viewDay());
   }
+  const ptAr = hd => { const m = /^Point (\d+)$/.exec(hd || ''); return m ? 'النقطة ' + m[1] : ''; };   // «Point 11» is «النقطة 11» on the phone
+  // the readings of a manifold's lines, and of everything in the area's «المانيفولد» tab (with the pressures that live inside a manifold's card, pbox.js): n boxes, f written
+  const linesN = (p, d) => { const x = dayGet(d).p[p.id]; return { n: p.h.length, f: p.h.filter(hd => x && (x.h[hd || '-'] ?? '') !== '').length }; };
+  function pressN(aid, d) { const l = SEED.points.filter(p => p.a === aid).map(p => linesN(p, d)).concat(window.PBOX ? [PBOX.all(aid, d)] : []); return { n: l.reduce((s, x) => s + x.n, 0), f: l.reduce((s, x) => s + x.f, 0) }; }
+  // the numbers on the screen after a box is written (the page is not drawn again: the keyboard stays)
+  function pressCounts() {
+    if (V.v !== 'area') return; const d = viewDay(), put = (s, c) => { const el = $(s); if (el && c.n) el.textContent = `${c.f}/${c.n}`; }; put('.atab[data-v=press] .ab', pressN(V.a, d));
+    if (!window.PBOX || PBOX.area() !== V.a) return; const p = SEED.points.find(q => q.id === PBOX.host()); if (p) put('[data-mc=lines]', linesN(p, d)); for (const k in PBOX.NAME) put(`[data-mc=${k}]`, PBOX.count(k, d));
+  }
   function areaPress(a, d) {
     const D = dayGet(d), ro = editable() ? '' : 'disabled';
     const ps = SEED.points.filter(p => p.a === a.id).sort((x, y) => x.o - y.o);
@@ -729,9 +753,16 @@
     let h = mb + `<button class="btn wa2 wide" style="margin-top:12px" data-act="pimg">${ic('share')} ابعت المانيفولد صورة</button>`; const kinds = [...new Set(ps.map(p => p.kind))];
     for (const k of kinds) {
       h += `<section class="sec"><h3>${esc(k)}</h3>`;
-      for (const p of ps.filter(x => x.kind === k)) for (const hd of p.h) {
+      for (const p of ps.filter(x => x.kind === k)) {
+        const each = window.PBOX && PBOX.area() === a.id;   // this area's manifolds go out one by one too
+        const box = each && PBOX.host() === p.id, sel = box && PBOX.on(a.id, V.mt) ? V.mt : '', ln = linesN(p, d);   // the two pressures of pbox.js are tabs inside their manifold; what is sent is what is on the screen
+        if (each) h += `<div class="mfh"><b dir="ltr">${esc(p.n)}</b><button class="btn sm wa2" ${sel ? `data-act="pbshare" data-k="${sel}" aria-label="ابعت ${PBOX.NAME[sel]}"` : `data-act="pimg" data-p="${esc(p.id)}" aria-label="ابعت ${esc(p.n)}"`}>${ic('share')} ابعته</button></div>`;
+        if (box) h += PBOX.strip(sel, d, `${ln.f}/${ln.n}`);
+        if (sel) { h += PBOX.view(sel, d); continue; }
+        for (const hd of p.h) {
         const x = D.p[p.id], v = x && x.h[hd || '-'];
-        h += `<div class="irow"><span class="nm">${esc(p.n)}${hd ? ` <small>Header ${esc(hd)}</small>` : ''}</span><input inputmode="decimal" data-pt="${p.id}" data-h="${esc(hd || '-')}" value="${esc(v ?? '')}" ${ro}><span class="u">psi</span></div>`;
+        h += `<div class="irow"><span class="nm">${ptAr(hd) ? `${esc(ptAr(hd))} <small dir="ltr">${esc(p.n)}</small>` : each ? (hd ? `Header ${esc(hd)}` : 'الضغط') : `${esc(p.n)}${hd ? ` <small>Header ${esc(hd)}</small>` : ''}`}</span><input inputmode="decimal" data-pt="${p.id}" data-h="${esc(hd || '-')}" value="${esc(v ?? '')}" ${ro}><span class="u">psi</span></div>`;
+        }
       }
       h += '</section>';
     }
@@ -807,11 +838,8 @@
   }
   // the admin: the valves as they really are from now on (from a request, or his own try)
   function mfApply(m, v, q) {
-    if (!isAdmin()) return; const ap = mfApproved(m), ch = MF.diff(m, ap.v, v), u = me(), now = Date.now();
-    S.mfv = S.mfv || {}; S.mfv[m.id] = { v: MF.full(m, v), t: now, by: S.me, byn: u ? u.name : '', rq: q ? q.id : '' }; mark('mv|' + m.id);
-    if (q) { S.mfq[q.id] = Object.assign({}, q, { st: 'ok', dt: now, dby: S.me, dbyn: u ? u.name : '' }); mark('mq|' + q.id); }
-    audit('mfd|' + m.id, m.n, 'البلوف', Object.keys(ch).map(id => `${id} ${ap.v[id]}`).join('، '), Object.keys(ch).map(id => `${id} ${ch[id]}`).join('، '), curDay(), q ? 'طلب ' + (q.byn || '') : '');
-    if (S.ui.mft) delete S.ui.mft[m.id];
+    if (!isAdmin()) return; const ap = mfApproved(m), ch = MF.diff(m, ap.v, v);
+    REPO.config.approveManifold(m, MF.full(m, v), q, ap.v, ch, curDay());
     save(); render(); toast('اتعتمد. البلوف دي بقت الوضع عند الكل');
   }
   const areaTanks = aid => TANKS.filter(t => t.a === aid && (!t.w.length || t.w.some(id => WBY[id] && !WBY[id].hid)));
@@ -829,7 +857,7 @@
         h += `<div class="irow"><span class="nm">${esc(p.n)}${p.t.length > 1 ? ` · تانك ${i + 1}` : ''}<small>${esc(t.code || 'من غير كود')}${t.cap ? ' · ' + t.cap.toLocaleString('en') + ' لتر' : ''}${wl.length > 1 ? ' · مشترك: ' + wl.map(w => esc(w.n)).join(' + ') : ''}</small></span><input inputmode="decimal" data-tk="${t.id}" value="${esc(v)}" class="${low ? 'low' : ''}" ${ro}><span class="u">%</span></div>`;
       }
     }
-    return h + '</section>' + chemSection(chW, d, ro);
+    return h + `</section><button class="btn wa2 wide" style="margin-top:12px" data-act="dimg">${ic('share')} ابعت ورقة الديزل صورة</button>` + chemSection(chW, d, ro);
   }
   function chemSection(ws, d, ro) {
     if (!ws.length) return '';
@@ -903,10 +931,9 @@
     markSeen(d, ids);
     return h + '</main>' + tabs('follow');
   }
-  /* the stopped wells: under 24 hours are shown; over 24 hours and the intermittent ones are each behind a card with their
-     count, and open on their own page */
+  /* the stopped wells: under 24 hours are shown; over 24 hours are behind a card with their count, and open on their own page */
   const DAY_MS = 864e5;
-  function downSplit(list, now) { const r = { now: [], long: [], int: [] }; for (const x of list) (x.w.int ? r.int : now - x.e.s > DAY_MS ? r.long : r.now).push(x); return r; }
+  function downSplit(list, now) { const r = { now: [], long: [] }; for (const x of list) (now - x.e.s > DAY_MS ? r.long : r.now).push(x); return r; }
   function downLost(list, d, now) { if (!canPlan()) return ''; const s0 = L.dayWindow(d, H())[0], v = list.reduce((a, { w, e }) => { const l = loss(w, Math.max(e.s, s0), now); return l ? { b: a.b + l.b, g: a.g + l.g } : a; }, { b: 0, g: 0 });
     return v.b > 0 || v.g > 0 ? ' · ضاع النهارده ' + [v.b > 0 ? bblTxt(v.b) : '', v.g > 0 ? gasTxt(v.g) + ' غاز' : ''].filter(Boolean).join(' و ') : ''; }
   function downRows(list, d, withArea, now, empty) {
@@ -914,13 +941,13 @@
     if (!list.length) return `<p class="empty">${empty || 'مفيش آبار واقفة من أقل من 24 ساعة'}</p>`;
     return list.map(({ w, e }) => `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)} ${withArea ? `<span class="tag">${esc(areaOf(w.a).n)}</span>` : '<span class="tag dn">واقف</span>'}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">من ${hmA(e.s)} · بقاله ${durTxt(now - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), now)) + ' النهارده' : ''}</span><span class="wm"></span></button>`).join('');
   }
-  const DOWNS = { long: 'واقف من أكتر من 24 ساعة', int: 'الآبار المتقطعة المقفولة' };
+  const DOWNS = { long: 'واقف من أكتر من 24 ساعة' };
   function downCards(sp, aid) {
     const card = k => sp[k].length ? `<button class="sec scard dcard" data-act="downs" data-k="${k}"${aid ? ` data-a="${aid}"` : ''}><span class="sch"><b>${DOWNS[k]}</b><small>${sp[k].length}</small><span class="chev">${ic('back')}</span></span></button>` : '';
-    return card('long') + card('int');
+    return card('long');
   }
   function vDowns() {
-    const now = Date.now(), d = viewDay(), aid = V.da || '', k = V.dk === 'int' ? 'int' : 'long';
+    const now = Date.now(), d = viewDay(), aid = V.da || '', k = 'long';
     const open = WELLS.filter(w => !w.hid && (!aid || w.a === aid)).map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e);
     const list = downSplit(open, now)[k].sort((x, y) => x.e.s - y.e.s);
     let h = top(DOWNS[k], (aid ? esc(areaOf(aid).n) + ' · ' : '') + dayLine(), 'follow');
@@ -1008,8 +1035,8 @@
     let h = `<section class="sec"><h3>محتاج يتقفل النهارده <small>${need.length}</small></h3>`;
     h += need.length ? need.map(x => row(x.w, esc(jobName(x.k, x.it)) + (x.it.n ? ' · ' + esc(x.it.n) : ''), '', act ? `<button class="btn danger sm sbt" data-act="jdown" data-w="${x.w.id}" data-k="${x.k}" data-i="${x.it.id}">اتقفل</button>` : '')).join('')
       : '<p class="empty">مفيش آبار محتاجة تتقفل النهارده</p>';
-    // 2. stopped today or yesterday and still stopped (the intermittent wells shut in for build-up are in their own card)
-    const st = S.dt.filter(e => mine.has(e.w) && e.s >= y0 && e.s <= T && (e.e == null || e.e > T) && !(WBY[e.w].int && e.r === L.INTERMITTENT)).sort((x, y) => y.s - x.s);
+    // 2. stopped today or yesterday and still stopped
+    const st = S.dt.filter(e => mine.has(e.w) && e.s >= y0 && e.s <= T && (e.e == null || e.e > T)).sort((x, y) => y.s - x.s);
     h += `</section><section class="sec"><h3>الآبار الواقفة <small>${st.length}${downLost(st.map(e => ({ w: WBY[e.w], e })), d, now)}</small></h3>`;
     h += st.length ? st.map(e => row(WBY[e.w], why(e), `من ${at(e.s)} ← ${e.e ? at(e.e) : 'لسه واقف'}`, act && e.e == null ? `<button class="btn sm sbt sup" data-act="jup" data-w="${e.w}">هل اشتغل؟</button>` : '')).join('')
       : '<p class="empty">مفيش آبار واقفة من النهارده أو امبارح</p>';
@@ -1028,7 +1055,7 @@
     secs(planSections([a.id], d, cp, false), ['maint', 'work', 'tasks']); secs(stopLists(a, d, now), ['need', 'stopped', 'back']);
     const ws = WELLS.filter(w => w.a === a.id && !w.hid);
     const sp = downSplit(ws.map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e), now);
-    if (!canPlan()) { P.push(['downs', downCards({ long: [], int: sp.int }, a.id)]); return out(); }   // the technician: the older stops are in the wells list
+    if (!canPlan()) return out();   // the technician: the older stops are in the wells list
     // the engineer and the admin: the stopped for more than a day, every stop of the day with its hours, and the hours online
     P.push(['downs', downCards(sp, a.id)]);
     const today = S.dt.filter(e => WBY[e.w] && WBY[e.w].a === a.id && e.s < e0 && (e.e == null || e.e > s0)).sort((x, y) => y.s - x.s);
@@ -1076,11 +1103,10 @@
   function staffOk() {
     const ppl = ppPeople(); if (ppl === null) return; if (!ppl.length) return toast('اختار حد أو اكتب اسم');
     const d = viewDay(), t = PP.t, j = t.job ? jobObj(d, t.job) : null; if (t.job && !j) return closeModal();
-    const arr = j ? j.staff : planObj(d, t.aid).staff, add = ppl.filter(x => !arr.some(y => staffP(y).n === staffP(x).n));
+    const arr = j ? j.staff : planFor(d, t.aid).staff, add = ppl.filter(x => !arr.some(y => staffP(y).n === staffP(x).n));
     if (!add.length) return toast('موجودين بالفعل');
-    arr.push(...add);
-    if (j) { j.t = Date.now(); mark(`pj|${d}|${j.id}`); } else mark(`ps|${d}|${t.aid}`);
-    audit('plan', j ? j.k : areaOf(t.aid).n, 'توزيعة الأفراد', '', add.join('، '), d); save(); closeModal(); render(); toast(add.length > 1 ? `اتضاف ${add.length}` : 'اتضاف');
+    if (j) REPO.plan.addJobStaff(d, j.id, add); else REPO.plan.addStaff(d, t.aid, add, areaOf(t.aid).n);
+    save(); closeModal(); render(); toast(add.length > 1 ? `اتضاف ${add.length}` : 'اتضاف');
   }
   // an extra box: the job, then its people
   function jobBox() {
@@ -1092,9 +1118,8 @@
   function jobOk() {
     const sel = $('#jk').value, k = sel === '__o' ? ($('#jko').value || '').trim() : sel; if (!k) return toast('اكتب اسم الشغلانة');
     const ppl = ppPeople(); if (ppl === null) return;
-    const d = viewDay(); S.jobs = S.jobs || {}; const list = S.jobs[d] || (S.jobs[d] = []);
-    const j = Object.assign({ id: uid(), k, staff: ppl }, stampBy()); list.push(j); mark(`pj|${d}|${j.id}`);
-    audit('plan', k, 'خانة في التوزيعة', '', ppl.join('، '), d); save(); closeModal(); render(); toast('اتضافت الخانة');
+    REPO.plan.addJob(viewDay(), uid(), k, ppl);
+    save(); closeModal(); render(); toast('اتضافت الخانة');
   }
   // the distribution as one picture on WhatsApp: every box under the other, so it reads clearly
   async function doStaffImage() {
@@ -1106,35 +1131,10 @@
   }
   // remove a registered person completely: from every phone and from the sheet. The user name is kept only as a hash,
   // and the name and phone are wiped from everything they wrote or were written in (readings keep their values).
-  function scrubUser(x) {
-    const u = S.users[x] || null, h = L.uhash(x), name = u ? String(u.name || '').trim() : '', ph = u ? digits(u.phone).replace('+', '') : '';
-    delete S.users[x]; S.ui.here = (S.ui.here || []).filter(v => v !== x); S.gone = S.gone || {}; S.gone[h] = 1;
-    SYNC.forget('u|' + x); mark('ux|' + h);
-    const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const nameRe = name ? new RegExp('(^|[\\s·،,(:-])' + reEsc(name) + '(?=$|[\\s·،,):-])', 'gi') : null;
-    const phHit = v => ph.length >= 7 && digits(v).includes(ph);
-    const hit = v => typeof v === 'string' && (v === x || (name && v.trim().toLowerCase() === name.toLowerCase()) || phHit(v) || (nameRe && (nameRe.lastIndex = 0, nameRe.test(v))));
-    const clean = v => { let t = v; if (nameRe) t = t.replace(nameRe, '$1'); if (ph.length >= 7) t = t.replace(/\+?\d[\d ]{6,}\d/g, m => digits(m).includes(ph) ? '' : m); t = t.replace(/\s*·\s*$/, '').replace(/^\s*·\s*/, '').replace(/،\s*،/g, '،').replace(/^\s*،\s*|\s*،\s*$/g, '').trim(); return t === x ? '' : t; };
-    const person = v => { const p = staffP(v); return (name && p.n.toLowerCase() === name.toLowerCase()) || (p.ph && phHit(p.ph)); };
-    const walk = v => {
-      if (Array.isArray(v)) return v.filter(e => !(typeof e === 'string' && person(e))).map(walk);
-      if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = (k === 'by' || k === 'u' || k === 'refn') && v[k] === x ? '' : walk(v[k]); return o; }
-      return hit(v) ? clean(v) : v;
-    };
-    let n = 0;
-    SYNC.each(k => {
-      if (k.startsWith('u|') || k.startsWith('ux|')) return;
-      const d = SYNC._get(k); if (d == null) return; const s0 = JSON.stringify(d);
-      const d2 = walk(d); if (JSON.stringify(d2) === s0) return;
-      SYNC._set(k, d2); SYNC.mark(k, 0, true); n++;
-    });
-    for (const [m, p] of [['ucode', 'uc'], ['ureq', 'ur'], ['uprof', 'uq']]) if (S[m] && S[m][x]) { delete S[m][x]; mark(p + '|' + x); }
-    if (S.me === x) S.me = null;
-    return n;
-  }
+  function scrubUser(x) { return REPO.accounts.scrubUser(x, L.uhash(x)); }   // (the DATA layer: data/repo_accounts.js)
   // a person removed on another phone
   function onGone(h) {
-    for (const u of Object.keys(S.users)) if (L.uhash(u) === h) { delete S.users[u]; for (const m of ['ucode', 'ureq', 'uprof']) if (S[m]) delete S[m][u]; S.ui.here = (S.ui.here || []).filter(v => v !== u); if (S.me === u) S.me = null; }
+    REPO.accounts.dropUsers(Object.keys(S.users).filter(u => L.uhash(u) === h));
   }
   // the web version (iPhone, computer) has no field data inside it: the Android app puts the wells' data
   // in the sheet in parts, and the web version takes it from there after the admin's private link
@@ -1146,19 +1146,19 @@
     if (!d || typeof d.s !== 'string' || !(d.n > 0)) return;
     if (!(window.CONFIG && CONFIG.web)) { if (ver === SEED.version) S.seedPub = ver; return; }
     if (!(ver > (SEED.version || ''))) return;
-    let P = null; try { P = JSON.parse(localStorage.getItem('ags_seed_parts') || 'null'); } catch (e) { }
+    let P = STORE.seedCache.parts();
     if (!P || P.v !== ver) P = { v: ver, n: d.n, p: {} };
     P.p[i] = d.s;
     if (Object.keys(P.p).length >= P.n) {
       const t = Array.from({ length: P.n }, (_, j) => P.p[j] || '').join('');
-      try { if (JSON.parse(t).version === ver) { localStorage.setItem('ags_seed', t); SEED_NEW = true; } } catch (e) { }
-      localStorage.removeItem('ags_seed_parts');
-    } else try { localStorage.setItem('ags_seed_parts', JSON.stringify(P)); } catch (e) { }
+      if (STORE.seedCache.put(t, ver)) SEED_NEW = true;
+      STORE.seedCache.clearParts();
+    } else STORE.seedCache.setParts(P);
   }
   function publishSeed() {
     if ((window.CONFIG && CONFIG.web) || !SYNC.url() || S.seedPub === SEED.version) return;
-    const n = Math.ceil(seedText().length / SEED_PART); for (let i = 0; i < n; i++) SYNC.mark(`sd|${SEED.version}|${i}`);
-    S.seedPub = SEED.version; save();
+    const n = Math.ceil(seedText().length / SEED_PART); REPO.config.seedPublished(SEED.version, n);
+    save();
   }
   // the private link: opens the web version already tied to the sheet
   const webLink = () => WEB_URL + '#link=' + btoa(unescape(encodeURIComponent(JSON.stringify(Object.assign({ u: SYNC.url() }, window.CONFIG && CONFIG.syncMove && SYNC.url() === CONFIG.syncUrl ? { m: CONFIG.syncMove } : {}))))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1247,27 +1247,26 @@
     el.innerHTML = '';
   }
   function planOk(k) {
-    const d = viewDay(), base = () => Object.assign({ id: uid() }, stampBy()), aOf = id => WBY[id] ? WBY[id].a : null, done = [];
+    const d = viewDay(), aOf = id => WBY[id] ? WBY[id].a : null, done = [];
     if (k === 'maint') {
       const w = WP.sel.filter(id => WBY[id]); if (!w.length) return toast('اختار بير على الأقل');
       const mk = $('#mk').value, n = ($('#mn').value || '').trim();
       if (mk !== 'other' && w.some(id => !hasGen(WBY[id]))) return toast('صيانة المولد للآبار اللي عليها مولد بس');
       const by = {}; for (const id of w) (by[aOf(id)] = by[aOf(id)] || []).push(id);
       for (const [aid, ws] of Object.entries(by)) {
-        const it = Object.assign(base(), { k: mk, w: ws, n }, mk === 'other' && $('#pst') && $('#pst').checked ? { st: 1 } : {}); planObj(d, aid).maint.push(it); mark(`pm|${d}|${aid}|${it.id}`);
-        audit('plan', areaOf(aid).n, 'صيانة', '', MAINT[mk] + ': ' + ws.map(id => WBY[id].n).join('، '), d); done.push(aid);
+        REPO.plan.addMaint(d, aid, uid(), { k: mk, w: ws, n }, !!(mk === 'other' && $('#pst') && $('#pst').checked), areaOf(aid).n, MAINT[mk] + ': ' + ws.map(id => WBY[id].n).join('، ')); done.push(aid);
       }
     }
     if (k === 'work') {
       const w = WP.sel[0]; if (!w || !WBY[w]) return toast('اختار البير'); const aid = aOf(w);
-      const it = Object.assign(base(), { w, k: $('#pwk').value, n: ($('#pwn').value || '').trim() }, $('#pst') && $('#pst').checked ? { st: 1 } : {}); planObj(d, aid).work.push(it); mark(`pw|${d}|${aid}|${it.id}`);
-      audit('plan', areaOf(aid).n, 'شغل على بير', '', WBY[w].n + ' ' + it.k, d); done.push(aid);
+      const wk = $('#pwk').value;
+      REPO.plan.addWork(d, aid, uid(), { w, k: wk, n: ($('#pwn').value || '').trim() }, !!($('#pst') && $('#pst').checked), areaOf(aid).n, WBY[w].n + ' ' + wk); done.push(aid);
     }
     if (k === 'tasks') {
       const x = ($('#ptx').value || '').trim(); if (!x) return toast('اكتب المطلوب');
       const w = WP.sel[0] && WBY[WP.sel[0]] ? WP.sel[0] : null, aid = w ? aOf(w) : (MPA || ($('#plsa') ? $('#plsa').value : ''));
       if (!aid) return toast('اختار المنطقة');
-      const it = Object.assign(base(), { x, w, done: null }); planObj(d, aid).tasks.push(it); mark(`pt|${d}|${aid}|${it.id}`); audit('plan', areaOf(aid).n, 'مهمة', '', x, d); done.push(aid);
+      REPO.plan.addTask(d, aid, uid(), x, w, areaOf(aid).n); done.push(aid);
     }
     save(); closeModal(); render(); toast(`اتحفظ ووصل لمتابعة ${done.map(a => areaOf(a).n).join(' و')}`);
   }
@@ -1310,22 +1309,22 @@
     modal(`<h3 style="margin:0 0 8px">اتأكد من القراية</h3><p style="margin:0 0 8px">${odd.length > 1 ? 'الأرقام دي بعيدة' : 'الرقم ده بعيد'} أوي عن آخر قراية للبير. بص على العداد تاني.</p><ul class="oddl">${li}</ul><div class="btns"><button class="btn" data-act="oddfix" data-k="${esc(odd[0].k)}">صحّح</button><button class="btn pen" data-act="mok">أيوه متأكد</button></div>`);
   }
   function oddConfirm(odd) {
-    if (!FM) return; const w = FM.w, d = viewDay(), r = dayObj(d).r[w.id];
-    if (r && r.v) { r.cf = Object.assign({}, r.cf || {}); for (const x of odd) if (r.v[x.k] != null) r.cf[x.k] = String(r.v[x.k]); mark(`r|${d}|${w.id}`); save(); }
+    if (!FM) return; const w = FM.w, d = viewDay();
+    if (REPO.field.confirmOdd(d, w.id, odd)) save();
     closeForm(true);
   }
   function savedTick() { const el = $('#fsv'); if (!el) return; el.innerHTML = ic('check') + 'اتحفظ'; el.classList.add('on'); clearTimeout(savedTick.t); savedTick.t = setTimeout(() => el.classList.remove('on'), 1800); }
   function fieldHtml(w, k, prev, ro, rq) {
     const F = L.FIELDS[k], v = FM.v[k] ?? '', star = rq && rq.includes(k) ? '<b class="rq" title="إجباري">★</b>' : '';
-    if (F.k === 'csg') return `<div class="fwide"><span class="lab">CSG Status</span><div class="seg" data-csg>${[['F', 'Open to flare'], ['P', 'Open to production'], ['C', 'Closed']].map(([c, l]) => `<button type="button" class="${v === c ? 'on' : ''}" data-act="csg" data-v="${c}" ${ro}>${l}</button>`).join('')}</div></div>`;
+    if (F.k === 'csg') return `<div class="fwide"><span class="lab">CSG Status</span><div class="seg csgb" data-csg>${[['F', 'Open to flare', 'مفتوح فلير'], ['P', 'Open to production', 'مفتوح برودكشن'], ['C', 'Closed', 'مقفول']].map(([c, l, ar]) => `<button type="button" class="${v === c ? 'on' : ''}" data-act="csg" data-v="${c}" ${ro}><b>${ar}</b><small dir="ltr">${l}</small></button>`).join('')}</div></div>`;
     const eng = canWells(), pv = eng && prev ? prev.r.v[k] : null, dx = eng && prev ? L.deviations(w, { v: { [k]: v } }, prev.r, S.cfg)[k] : null;   // the last value: not for the technician (it is not copied)
     const dv = dx ? (dx.p == null ? 'اتغيرت' : (dx.p > 0 ? '+' : '') + dx.p + '%') : '';
     return `<label class="fld${star ? ' must' : ''}"><span class="lab"><span>${star}<bdi dir="ltr">${esc(F.l)}</bdi></span> ${F.u ? `<em dir="ltr">${esc(F.u)}</em>` : ''}${F.sub ? `<small class="lsub" dir="ltr">${esc(F.sub)}</small>` : ''}</span><input inputmode="decimal" data-f="${k}" value="${esc(v)}" ${ro} autocomplete="off"><span class="prev" data-pv="${k}">${pv != null && pv !== '' ? `آخر مرة ${esc(pv)}` : ''}${dv ? ` <span class="w">${dv}</span>` : ''}</span></label>`;
   }
   // what the reading still needs (★ fields), and when the well ran again today: a reading after that time
   function needHtml(w) {
-    if (L.openEvent(S.dt, w.id)) return '';
-    const d = viewDay(), st = wellState(w, d), p = st.p;
+    const d = viewDay(); if (w.int || L.openEvent(S.dt, w.id) || isShut(w, d)) return '';   // a shut well has nothing it must have, nor one that turns over by itself (nobody follows it)
+    const st = wellState(w, d), p = st.p;
     let h = '';
     if (st.after && !p.done) h += `<div class="banner info">البير رجع اشتغل الساعة ${hmA(st.after)}. القراية لازم تبقى بعد كده: اكتب الأرقام الجديدة${p.any || (st.r && Object.keys(st.r.v || {}).length) ? ` أو دوس <button class="linkbtn inl" data-act="rdfresh">الأرقام دي بعد ما رجع</button>` : ''}</div>`;
     if (p.need) h += `<p class="needl">${p.done ? `${ic('check')} الخانات الإجبارية كاملة` : `<b class="rq">★</b> إجباري · ناقص ${p.miss.length}: <bdi dir="ltr">${p.miss.map(fname).join(', ')}</bdi>`}</p>`;
@@ -1340,11 +1339,11 @@
   // a reading of an old day is shown with the target / factor it was written with
   const w0 = w => w;
   function calcHtml(w) {
-    w = L.wAt(w, dayGet(viewDay()).r[w.id]);
+    if (viewDay() !== curDay()) w = L.wAt(w, dayGet(viewDay()).r[w.id]);   // (today: the well as it is now, what the next number is saved with)
     if (w.t === 'GL') {
       const q = L.gasValue(w, FM.v), g = L.gasDiff(w, q, S.cfg.gasDiffPct);
       if (w.k > 0) return `<div class="calc"><p class="mute">Gas = √(Diff × (DS + 14.7)) × ${w.k} ÷ 1,000,000</p><div class="qv ${g && g.bad ? 'w' : ''}">${q == null ? '—' : q.toFixed(3)} <small>MMSCFD</small></div><p class="mute">التارجت ${w.tg ?? '—'}${g ? ` · الفرق ${g.d > 0 ? '+' : ''}${g.d}%` : ''}</p></div>`;
-      return `<div class="calc"><p class="mute">قراية مباشرة من العداد${w.m ? ' (' + esc(w.m) + ')' : ''}</p><p>التارجت <b>${w.tg ?? '—'}</b> MMSCFD${g ? ` · الفرق <b class="${g.bad ? 'w' : ''}">${g.d > 0 ? '+' : ''}${g.d}%</b>` : ''}</p></div>`;
+      return `<div class="calc"><p class="mute">قراية مباشرة من العداد${w.m ? ` (<bdi dir="ltr">${esc(L.meterName(w.m))}</bdi>)` : ''}</p><p>التارجت <b>${w.tg ?? '—'}</b> MMSCFD${g ? ` · الفرق <b class="${g.bad ? 'w' : ''}">${g.d > 0 ? '+' : ''}${g.d}%</b>` : ''}</p></div>`;
     }
     if (w.t === 'WIW') { const inj = L.toNum(FM.v.INJ); return `<div class="calc"><p>التارجت <b>${w.tg ?? '—'}</b> BWPD${w.tg > 0 && inj != null ? ` · <b>${Math.round(inj / w.tg * 100)}%</b> من التارجت` : ''}</p></div>`; }
     return '';
@@ -1382,16 +1381,18 @@
   function statusHtml(w, ro) {
     const e = L.openEvent(S.dt, w.id), d = viewDay(), evs = dayEvents(w.id, d), [s0, e0] = L.dayWindow(d, H()), now = Date.now();
     let h = jobsHtml(w, d, e, evs, ro);
+    if (w.int) { const op = !isShut(w, d); return h + `<div class="stbox${op ? '' : ' dn'}"><div class="stq"><span class="stl">${op ? 'بير متقطع: دوره يتفتح (12 ساعة)' : '<span class="dot dn"></span>بير متقطع: دوره مقفول'}</span></div><p class="mute" style="margin:4px 0 0">البرنامج بيعكسه لوحده كل يوم في الميل والأفوسيت، ومش محتاج تفتحه أو تقفله هنا.</p></div>` + prodHtml(w, d); }
     const ran = evs.some(x => x.e);   // the well ran part of today: today's stops are listed
     if (e) h += `<div class="stbox dn"><div class="stq"><span class="stl"><span class="dot dn"></span>واقف من ${L.stamp(e.s)}</span>${!ran && canEditEv(e) ? `<button class="ib3" data-act="evedit" data-e="${e.id}" aria-label="تعديل">✎</button>` : ''}</div><p class="mute" style="margin:4px 0 8px">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''} · بقاله ${durTxt(now - e.s)}</p>
-      ${ro ? '' : `<div class="stq"><span class="stl">${w.int ? 'البير اتفتح؟' : 'البير رجع اشتغل؟'}</span><button class="btn pen sm" data-act="${w.int ? 'intopen' : 'up'}">${w.int ? 'أيوه، اتفتح' : 'أيوه، رجع'}</button></div>`}`;
-    else h += `<div class="stbox"><div class="stq"><span class="stl">البير شغال؟</span>${ro ? '<span class="mute">أيوه</span>' : `<div class="seg qseg"><button class="on" type="button" disabled>أيوه</button>${w.int ? '<button type="button" data-act="intclose">اتقفل PBU</button>' : ''}<button type="button" class="no" data-act="down">لأ، واقف</button></div>`}</div>`;
+      ${ro ? '' : '<div class="stq"><span class="stl">البير رجع اشتغل؟</span><button class="btn pen sm" data-act="up">أيوه، رجع</button></div>'}`;
+    else if (hidOff(w)) h += `<div class="stbox dn"><div class="stq"><span class="stl"><span class="dot dn"></span>مقفول من زمان</span></div>${ro ? '' : '<div class="stq"><span class="stl">لقيته مفتوح؟</span><button class="btn pen sm" data-act="hidopen">أيوه، مفتوح</button></div>'}`;
+    else h += `<div class="stbox"><div class="stq"><span class="stl">البير شغال؟</span>${ro ? '<span class="mute">أيوه</span>' : `<div class="seg qseg"><button class="on" type="button" disabled>أيوه</button><button type="button" class="no" data-act="down">لأ، واقف</button></div>`}</div>`;
     if (ran) {
       const dm = L.downMs(S.dt, w.id, s0, Math.min(e0, now)), span = Math.min(e0, now) - s0, up = span - dm;
       h += `<div class="evs"><p class="evh">النهارده وقف <b>${durTxt(dm)}</b>${up >= 60000 ? ` · اشتغل ${durTxt(up)}` : ''}</p>${evs.map(x => `<div class="ev"><span class="evt">${esc(x.r)}${evNote(x) ? ' · ' + esc(evNote(x)) : ''}<small>${hmA(x.s)} ← ${x.e ? hmA(x.e) : 'لسه واقف'} · ${durTxt((x.e || now) - x.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(x.s, s0), Math.min(x.e || now, e0, now))) : ''}${x.byn ? ' · ' + esc(x.byn) : ''}</small></span>${canEditEv(x) ? `<button class="ib3" data-act="evedit" data-e="${x.id}" aria-label="تعديل">✎</button>` : ''}</div>`).join('')}</div>`;
     }
     { const fx = S.hfix && S.hfix[d] && S.hfix[d][w.id]; if (fx) h += `<p class="hfx">الساعات اتعدلت من التقرير: <b>${esc(String(fx.h))}</b> ساعة تشغيل${fx.byn ? ` <span class="mute">· ${esc(fx.byn)}</span>` : ''}</p>`; }
-    if (!ro && !e) h += `<button class="linkbtn" data-act="evadd">+ سجّل وقفة حصلت وخلصت</button>`;
+    if (!ro && !e && !hidOff(w)) h += `<button class="linkbtn" data-act="evadd">+ سجّل وقفة حصلت وخلصت</button>`;
     return h + '</div>' + prodHtml(w, d);
   }
   // chemicals: tank level %, when it was filled, drums on the well, consumption a day (litres)
@@ -1413,15 +1414,18 @@
   function renderForm() {
     const w = FM.w, T = L.TYPES[w.t], d = viewDay(), ro = formRo() ? 'disabled' : '';
     const prev = prevReading(w.id, d);
-    let fs = T.f.slice(); if (w.t === 'GL' && w.k > 0) fs = fs.filter(k => k !== 'GINJ');
+    let fs = L.fieldsOf(w.t, S.cfg); if (w.t === 'GL' && w.k > 0) fs = fs.filter(k => k !== 'GINJ');
     const sub = [T.n, w.sec !== T.n ? w.sec : '', w.p ? 'في الورقة: ' + w.p : ''].filter(Boolean).join(' · ');
     let h = `<header class="fhead"><div class="wrap"><button class="ib" data-act="fclose" aria-label="رجوع">${ic('back')}</button><div class="tt"><h2 class="fname">${esc(w.n)}</h2><p class="sub">${esc(sub)}</p></div><span class="fsv" id="fsv" aria-live="polite"></span></div></header><div class="fbody"><div class="wrap">`;
     h += statusHtml(w, ro);
     if (canWells()) h += `<button class="linkbtn" data-act="wedit" data-w="${w.id}">✎ بيانات البير: النوع، التارجت، الفاكتور، يظهر ولا لأ، المولد، الكيميكال</button>`;
-    if (w.hid) h += `<div class="banner">البير ده مخفي عن الفنيين. لو سجلت قراية، المهندس والأدمن هيعرفوا.</div>`;
-    if (w.t === 'GL') h += `<div class="banner info">العداد: <b>${esc(w.m || (w.k > 0 ? 'Orifice' : '—'))}</b>${w.k > 0 ? ` · Factor ${w.k}` : ' · قراية مباشرة'}${w.tg ? ` · التارجت ${w.tg}` : ''}</div>`;
-    if (w.disc) h += `<div class="banner">العداد Disconnected. القرايات مش إجبارية، اكتب اللي حصل في الكومنت.</div>`;
-    const rq = L.reqFields(w, S.cfg);
+    if (w.hid && !w.int && !canWells()) h += '<div class="banner">البير ده مش في قايمة المنطقة. اللي هتكتبه بيتحفظ عادي، والمهندس هيتسأل يظهره ولا لأ.</div>';
+    else if (w.hid && !w.int) h += '<div class="banner">البير ده مخفي عن الفنيين: بيلاقوه بالبحث بس. تقدر تظهره من «بيانات البير».</div>';
+    if (w.t === 'GL') h += `<div class="banner info">العداد: <b><bdi dir="ltr">${esc(L.meterName(w.m) || (w.k > 0 ? 'Orifice' : '—'))}</bdi></b>${w.k > 0 ? ` · Factor ${w.k}` : w.disc ? '' : ' · قراية مباشرة'}${w.tg ? ` · التارجت ${w.tg}` : ''}</div>`;
+    if (w.disc) h += `<div class="banner">السكانر مفصول (Disconnected). قراية الجاز مش إجبارية، اكتب اللي حصل في الكومنت.</div>`;
+    const rq = w.int || isShut(w, d) ? [] : L.reqFields(w, S.cfg);
+    // a shut well: the pressure is its shut-in pressure; its running pressure keeps its box only when the well ran part of the day
+    if (w.t !== 'WTU' && (isShut(w, d) || (FM.v.SIP ?? '') !== '')) fs = ['SIP'].concat(fs.filter(k => (k !== 'WHP' && k !== 'WHIP') || (FM.v[k] ?? '') !== '' || !shutAllDay(w, d)));
     h += `<div id="need">${needHtml(w)}</div><div class="grid">${fs.map(k => fieldHtml(w, k, prev, ro, rq)).join('')}</div>${injmHtml(w, ro)}<div id="calc">${calcHtml(w)}</div>`;
     const tk = tanksOf(w.id), D = dayGet(d);
     if (tk.length) {
@@ -1440,38 +1444,23 @@
   // the readings and the comment: one record for the well, written again each time a box is left
   function commitReading() {
     if (formRo()) return;
-    const w = FM.w, d = viewDay(), D = dayObj(d), old = D.r[w.id] || { v: {}, n: '' }, ov = old.v || {};
+    const w = FM.w, d = viewDay();
     const v = {}; for (const [k, x] of Object.entries(FM.v)) if (x !== '' && x != null) v[k] = String(x);
     const fn = $('#fn'), n = (fn ? fn.value : FM.n).trim();
-    const keys = [...new Set([...Object.keys(ov), ...Object.keys(v)])].filter(k => (ov[k] ?? '') !== (v[k] ?? ''));
-    if (!keys.length && (old.n || '') === n) return;
-    for (const k of keys) sessAudit(FM, 'r|' + k, w.id, w.n, k, ov[k], v[k] ?? '', d, FM.why);
-    if ((old.n || '') !== n) sessAudit(FM, 'r|n', w.id, w.n, 'كومنت', old.n, n, d, FM.why);
-    if (w.t === 'WIW' && w.m === L.NOSCAN && v.INJ != null && !v.INJM) { v.INJM = FM.v.INJM = 'E'; const b = document.querySelector('[data-act=injm][data-v=E]'); if (b) b.classList.add('on'); }
-    const now = Date.now(), ft = old.ft ? Object.assign({}, old.ft) : Object.fromEntries(Object.keys(ov).map(k => [k, old.t || now]));
-    for (const k of keys) { if (v[k] != null) ft[k] = now; else delete ft[k]; }
-    const cf = old.cf ? Object.fromEntries(Object.entries(old.cf).filter(([k, x]) => v[k] != null && String(x) === v[k])) : {};   // «متأكد» stays on a value that did not change
-    if (Object.keys(v).length || n) { D.r[w.id] = Object.assign({ v, n, ft }, stampBy()); if (Object.keys(cf).length) D.r[w.id].cf = cf; if (w.t === 'GL' || w.t === 'WIW') { const o = old.v && 'wk' in old ? old : w0(w); D.r[w.id].wk = o === w ? w.k || 0 : o.wk; D.r[w.id].wt = o === w ? w.tg ?? null : o.wt; } } else delete D.r[w.id];
-    mark(`r|${d}|${w.id}`);
-    if (w.hid && !FM.hidAud) { FM.hidAud = 1; audit(w.id, w.n, 'قراية على بير مخفي', '', 'اتسجل', d, FM.why); }
+    const res = REPO.field.saveReading({ day: d, well: w, v, n, fm: FM, why: FM.why, base: w0(w), now: d === curDay(), noscan: w.t === 'WIW' && w.m === L.NOSCAN });
+    if (!res) return;
+    if (res.injm) { FM.v.INJM = 'E'; const b = document.querySelector('[data-act=injm][data-v=E]'); if (b) b.classList.add('on'); }
     save(); savedTick(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w);
   }
   function setChemPart(wid, part, c, x, d, why, fm) {
-    const D = dayObj(d), old = D.c[wid] || {}, cur = Object.assign({}, old[part] || {}); x = x == null ? '' : String(x).trim();
-    const o = cur[c] ?? ''; if (o === x) return false;
-    sessAudit(fm, `c|${part}|${c}`, wid, (WBY[wid] ? WBY[wid].n : wid) + ' · ' + (L.CHEM_N[c] || c), CHP[part], o, x, d, why);
-    if (x === '') delete cur[c]; else cur[c] = x;
-    const rec = {}; for (const p of Object.keys(CHP)) { const m = p === part ? cur : old[p]; if (m && Object.keys(m).length) rec[p] = m; }
-    if (Object.keys(rec).length) D.c[wid] = Object.assign(rec, stampBy()); else delete D.c[wid];
-    mark(`c|${d}|${wid}`); return true;
+    return REPO.field.setChemPart({ day: d, wid, part, c, x, why, fm, refn: (WBY[wid] ? WBY[wid].n : wid) + ' · ' + (L.CHEM_N[c] || c), f: CHP[part], parts: Object.keys(CHP) });
   }
   function setTank(tid, x, d, why, fm) {
-    const D = dayObj(d), old = D.d[tid], ov = old ? old.v : ''; x = x == null ? '' : String(x).trim(); if (ov === x) return false;
-    const t = TANKS.find(q => q.id === tid); sessAudit(fm, 'd|' + tid, tid, 'ديزل ' + (t ? (t.code || t.place) : tid), '%', ov, x, d, why);
-    if (x === '') delete D.d[tid]; else D.d[tid] = Object.assign({ v: x }, stampBy()); mark(`d|${d}|${tid}`); return true;
+    const t = TANKS.find(q => q.id === tid);
+    return REPO.field.setTank({ day: d, tid, x, why, fm, refn: 'ديزل ' + (t ? (t.code || t.place) : tid) });
   }
   // one chemical box was left (the form or the area's list)
-  const chemBad = (part, x) => part === 'v' ? x == null || x < 0 || x > 100 : part === 'dr' ? x == null || x < 0 || x > 999 || Math.round(x) !== x : x == null || x < 0 || x > 100000;
+  const chemBad = RULES.chemBad;
   const CHBAD = { v: 'نسبة الكيميكال لازم تبقى من 0 لـ 100', dr: 'عدد البراميل رقم صحيح', rt: 'معدل الاستهلاك رقم (لتر في اليوم)' };
   function chemSaved(fm, c, part, x) { if (fm) return savedTick(); const mn = L.chemMin(S.cfg, c); toast(part === 'v' && x != null && x < mn ? `اتحفظ. ${L.CHEM_N[c] || c} تحت ${mn}%` : 'اتحفظ'); }
   function saveChemInput(t) {
@@ -1489,9 +1478,8 @@
     if (setChemPart(tin.dataset.chw, 'f', tin.dataset.chc, v, viewDay(), fm ? fm.why : undefined, fm)) { save(); chemSaved(fm, tin.dataset.chc, 'f', null); }
   }
   function setPoint(pid, hd, x, d) {
-    const D = dayObj(d); const o = D.p[pid] || { h: {} }; const ov = o.h[hd] ?? ''; x = String(x).trim(); if (ov === x) return;
-    const p = SEED.points.find(q => q.id === pid); if (ov !== '') audit(pid, p ? p.n + (hd !== '-' ? ' ' + hd : '') : pid, 'psi', ov, x, d);
-    if (x === '') delete o.h[hd]; else o.h[hd] = x; Object.assign(o, stampBy()); if (Object.keys(o.h).length) D.p[pid] = o; else delete D.p[pid]; mark(`p|${d}|${pid}`); save();
+    const p = SEED.points.find(q => q.id === pid);
+    if (REPO.field.setPoint({ day: d, pid, hd, x, refn: p ? p.n + (hd !== '-' ? ' ' + hd : '') : pid })) save();
   }
 
   // downtime: time picker limited to now; HH:MM before the day start belongs to the next calendar day
@@ -1521,8 +1509,8 @@
   const BADTIME = 'الساعة من 1 لـ 12، والدقايق من 0 لـ 59';
   /* which production day a stop's time is on: النهارده / امبارح (6 الصبح لـ 6 الصبح), so the morning shift can write a stop of
      4 الفجر; a line under it says the exact date and time */
-  const tsOn = (hmv, day) => { const [hh, mm] = hmv.split(':').map(Number), [a] = L.dayWindow(day, H()), d = new Date(a); d.setHours(hh, mm || 0, 0, 0); if (hh < H()) d.setDate(d.getDate() + 1); return d.getTime(); };
-  const FUTURE = 'الساعة دي لسه مجتش. لو كانت امبارح اختار «امبارح»';
+  const tsOn = (hmv, day) => RULES.tsOn(hmv, day, H());
+  const FUTURE = RULES.MSG.future;
   function dayPick(tid, sel) {
     const vd = viewDay(), days = [vd, L.addDays(vd, -1)]; sel = sel || vd; if (!days.includes(sel)) days.push(sel);
     const lab = d => d === curDay() ? 'النهارده' : d === L.addDays(curDay(), -1) ? 'امبارح' : esc(arDay(d));
@@ -1562,21 +1550,17 @@
   let MEV = null;
   function evOk() {
     const w = FM.w, x = MEV ? S.dt.find(e => e.id === MEV) : null, r = $('#er').value, o = ($('#eot') ? $('#eot').value : '').trim();
-    if (!r) return toast('اختار سبب الوقفة');
-    if (r === L.OTHER && !o) return toast('اكتب السبب');
+    const re = RULES.stopReasonErr(r, o, L.OTHER); if (re) return toast(re);
     const fv = readTime('efr'), tv = readTime('eto'); if (fv === null || tv === null) return toast(BADTIME);
     if (!fv) return toast('اكتب وقف الساعة كام');
     const s0 = tsOn(fv, pickedDay('efr')), e0 = tv ? tsOn(tv, pickedDay('eto')) : null;
-    if (s0 > Date.now() + 60000 || (e0 != null && e0 > Date.now() + 60000)) return toast(FUTURE);
-    if (!x && e0 == null) return toast('اكتب رجع الساعة كام. لو البير لسه واقف استخدم "لأ، واقف"');
-    if (e0 != null && e0 <= s0) return toast('وقت الرجوع لازم يبقى بعد وقت الوقفة');
-    const clash = S.dt.some(e => e.w === w.id && e.id !== MEV && e.s < (e0 == null ? Infinity : e0) && (e.e == null || e.e > s0)); if (clash) return toast('الوقت ده متداخل مع وقفة تانية');
+    const te = RULES.stopTimeErr({ s: s0, e: e0, isEdit: !!x, wellId: w.id, editId: MEV, stops: S.dt, now: Date.now() }); if (te) return toast(te);
     const rr = r === L.OTHER ? 'Other' : r;
-    if (x) { audit(w.id, w.n, 'تعديل وقفة', `${x.r} ${hm(x.s)}-${x.e ? hm(x.e) : 'لسه'}`, `${rr} ${hm(s0)}-${e0 ? hm(e0) : 'لسه'}`, viewDay()); Object.assign(x, { r: rr, o: r === L.OTHER ? o : engReasons() ? x.o || (x.r !== rr && x.r !== 'Other' && !engReasons().includes(L.avocet(x.r)) ? x.r : '') : '', s: s0, e: e0 }); mark('e|' + x.id); }
-    else { pushEv(Object.assign({ id: uid(), w: w.id, s: s0, e: e0, r: rr, o: r === L.OTHER ? o : '', src: 'tech' }, stampBy())); audit(w.id, w.n, 'وقفة', '', `${rr} ${hm(s0)}-${hm(e0)}`, viewDay()); }
+    if (x) REPO.field.editStop(x.id, { r: rr, o: r === L.OTHER ? o : engReasons() ? x.o || (x.r !== rr && x.r !== 'Other' && !engReasons().includes(L.avocet(x.r)) ? x.r : '') : '', s: s0, e: e0 }, { ref: w.id, refn: w.n, f: 'تعديل وقفة', a: `${x.r} ${hm(x.s)}-${x.e ? hm(x.e) : 'لسه'}`, b: `${rr} ${hm(s0)}-${e0 ? hm(e0) : 'لسه'}`, day: viewDay() });
+    else REPO.field.addStop({ id: uid(), w: w.id, s: s0, e: e0, r: rr, o: r === L.OTHER ? o : '', src: 'tech' }, { ref: w.id, refn: w.n, f: 'وقفة', a: '', b: `${rr} ${hm(s0)}-${hm(e0)}`, day: viewDay() });
     save(); closeModal(); renderForm(); toast('اتسجل');
   }
-  function evDel() { const x = S.dt.find(e => e.id === MEV), w = FM.w; if (!x) return; confirmBox('تمسح الوقفة دي؟', 'امسح', () => { S.dt = S.dt.filter(e => e.id !== x.id); mark('e|' + x.id); audit(w.id, w.n, 'مسح وقفة', `${x.r} ${hm(x.s)}-${x.e ? hm(x.e) : 'لسه'}`, '', viewDay()); save(); renderForm(); toast('اتمسحت'); }); }
+  function evDel() { const x = S.dt.find(e => e.id === MEV), w = FM.w; if (!x) return; confirmBox('تمسح الوقفة دي؟', 'امسح', () => { REPO.field.delStop(x.id, { ref: w.id, refn: w.n, f: 'مسح وقفة', a: `${x.r} ${hm(x.s)}-${x.e ? hm(x.e) : 'لسه'}`, b: '', day: viewDay() }); save(); renderForm(); toast('اتمسحت'); }); }
   let DPRE = null; // jobPre(): the stop comes from a job of today (maintenance, or work the engineer said stops the well)
   let BW = null;   // the well of the stop / ran-again box: from the well screen, or from a row of the area's stops
   const afterBox = () => (FM && !formEl.hidden ? renderForm() : render());
@@ -1596,32 +1580,27 @@
   }
   function downOk() {
     const w = BW || FM.w, r = $('#dr').value, o = ($('#dot') ? $('#dot').value : '').trim();
-    if (!r) return toast('اختار سبب الوقفة');
-    if (r === L.OTHER && !o) return toast('اكتب السبب');
+    const re = RULES.stopReasonErr(r, o, L.OTHER); if (re) return toast(re);
     const tv = readTime('dts'); if (tv === null) return toast(BADTIME);
     const mt = DPRE;   // from a job: the stop is the job's, whatever reason he picks
-    const s = tv ? tsOn(tv, pickedDay('dts')) : Date.now(); if (s > Date.now() + 60000) return toast(FUTURE);
-    if (S.dt.some(x => x.w === w.id && (x.e == null || x.e > s))) return toast('الوقت ده متداخل مع وقفة تانية. عدّل الوقفة اللي قبلها'); const e = Object.assign({ id: uid(), w: w.id, s, e: null, r: r === L.OTHER ? 'Other' : r, o: r === L.OTHER ? o : mt ? [mt.l && mt.l !== r ? mt.l : '', mt.o].filter(Boolean).join(' — ') : '', src: mt ? mt.src : 'tech' }, stampBy()); e.byn = stampBy().byn; if (mt) e.mid = mt.mid;
-    pushEv(e); audit(w.id, w.n, 'داون تايم', '', `${e.r} من ${hm(s)}`, curDay()); save(); closeModal(); afterBox(); toast('اتسجلت الوقفة');
+    const s = tv ? tsOn(tv, pickedDay('dts')) : Date.now();
+    const de = RULES.downErr({ s, wellId: w.id, stops: S.dt, now: Date.now() }); if (de) return toast(de); const rr = r === L.OTHER ? 'Other' : r, f = { id: uid(), w: w.id, s, e: null, r: rr, o: r === L.OTHER ? o : mt ? [mt.l && mt.l !== r ? mt.l : '', mt.o].filter(Boolean).join(' — ') : '', src: mt ? mt.src : 'tech' }; if (mt) f.mid = mt.mid;
+    REPO.field.addStop(f, { ref: w.id, refn: w.n, f: 'داون تايم', a: '', b: `${rr} من ${hm(s)}`, day: curDay() }); save(); closeModal(); afterBox(); toast('اتسجلت الوقفة');
   }
-  function upBox(w, intermittent) {
+  function upBox(w) {
     BW = w;
-    modal(`<h3>${esc(w.n)}: ${intermittent ? 'فتحت البير' : 'رجع اشتغل'}</h3><label>الساعة كام؟</label>${timeInput('uts', Date.now())}${dayPick('uts')}
-      ${intermittent ? '<label>WHSIP قبل الفتح <em class="mute">(اختياري)</em></label><input class="in" id="uws" inputmode="decimal">' : ''}
+    modal(`<h3>${esc(w.n)}: ${hidOff(w) && !L.openEvent(S.dt, w.id) ? 'اتفتح' : 'رجع اشتغل'}</h3><label>الساعة كام؟</label>${timeInput('uts', Date.now())}${dayPick('uts')}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="upok">تمام</button></div>`);
     tWatch('uts');
   }
   function upOk() {
-    const w = BW || FM.w, e = L.openEvent(S.dt, w.id); if (!e) return closeModal();
+    const w = BW || FM.w, e = L.openEvent(S.dt, w.id), found = !e && hidOff(w); if (!e && !found) return closeModal();
     const tv = readTime('uts'); if (tv === null) return toast(BADTIME);
-    const t = tv ? tsOn(tv, pickedDay('uts')) : Date.now(); if (t > Date.now() + 60000) return toast(FUTURE); if (t < e.s) return toast('الوقت ده قبل ما البير يقف');
-    e.e = t; const ws = $('#uws') ? L.normNum($('#uws').value) : ''; if (ws) e.ws = ws; mark('e|' + e.id);
-    audit(w.id, w.n, 'رجع اشتغل', e.r, hm(t) + (ws ? ` · WHSIP ${ws}` : ''), curDay()); save(); closeModal(); afterBox(); toast('اتسجل');
-  }
-  function intClose() {
-    const w = FM.w; const s = Date.now();
-    pushEv(Object.assign({ id: uid(), w: w.id, s, e: null, r: L.INTERMITTENT, o: 'PBU', src: 'int' }, stampBy()));
-    audit(w.id, w.n, 'تشغيل متقطع', '', 'اتقفل ' + hm(s), curDay()); save(); renderForm(); toast('اتسجل قفل البير');
+    const t = tv ? tsOn(tv, pickedDay('uts')) : Date.now(); const ue = RULES.upErr(t, e || { s: 0 }, Date.now()); if (ue) return toast(ue);
+    // (a hidden well with no stop written on it: it was shut until now; the engineer is asked to show it or not)
+    if (found) REPO.field.addStop({ id: uid(), w: w.id, s: Math.min(t - 6e4, L.dayWindow(L.prodDay(t, H()), H())[0]), e: t, r: 'SI', o: '', src: 'hid' }, { ref: w.id, refn: w.n, f: 'رجع اشتغل', a: 'مخفي ومقفول', b: 'مفتوح ' + hm(t), day: curDay() });
+    else REPO.field.endStop(w.id, t, '', { ref: w.id, refn: w.n, f: 'رجع اشتغل', a: e.r, b: hm(t), day: curDay() });
+    save(); closeModal(); afterBox(); toast(w.hid ? 'اتسجل، والمهندس هيتسأل يظهره ولا لأ' : 'اتسجل');
   }
 
   // ---------------- samples ----------------
@@ -1634,35 +1613,36 @@
   function saveSample() {
     const w = V.sw || null, pt = V.spt || ''; if (!w && !pt) return toast('اختار البير أو النقطة');
     const kind = $('#sk .on').dataset.v; const ts = Date.now();
-    const sid = uid(), aid = w && WBY[w] ? WBY[w].a : (V.v === 'area' ? V.a : ''); mark('s|' + sid); S.samples.push(Object.assign({ id: sid, ts, day: curDay(), a: aid, w, pt: w ? '' : pt, kind, n: ($('#sn').value || '').trim() }, stampBy()));
+    const sid = uid(), aid = w && WBY[w] ? WBY[w].a : (V.v === 'area' ? V.a : ''); REPO.field.addSample({ id: sid, ts, day: curDay(), a: aid, w, pt, kind, n: ($('#sn').value || '').trim() });
     V.sw = null; V.spt = ''; V.sq = ''; save(); render(); toast('اتسجلت العينة');
   }
   // ---------------- export ----------------
   function vExport() {
     const d = curDay(), from = V.from || d, to = V.to || d, sel = V.sel || [S.ui.lastArea || SEED.areas[0].id];
-    let h = top('إرسال الداتا', 'للشيت، أو PDF على الواتساب، أو Excel') + '<main class="wrap">';
-    h += `<div class="card"><h3 style="margin:0 0 6px">الشيت</h3><p style="margin:0 0 10px" data-sync>${syncLine()}</p>${SYNC.url() ? '<button class="btn pen wide" data-act="syncnow">ابعت دلوقتي</button><p class="mute" style="margin-bottom:0">التطبيق بيبعت لوحده كل شوية لما يلاقي نت. الزرار ده لو عاوز تبعت حالًا.</p>' : '<p class="mute" style="margin:0">لما الأدمن يحط رابط الشيت، القرايات هتتبعت لوحدها.</p>'}</div><div class="card">`;
+    let h = top('إرسال الداتا', BKW('للشيت، أو PDF على الواتساب، أو Excel')) + '<main class="wrap">';
+    h += `<div class="card"><h3 style="margin:0 0 6px">${BKW('الشيت')}</h3><p style="margin:0 0 10px" data-sync>${syncLine()}</p>${SYNC.url() ? `<button class="btn pen wide" data-act="syncnow">${canPlan() ? 'Update' : 'ابعت واستلم القرايات'}</button><p class="mute" style="margin-bottom:0">التطبيق بيبعت لوحده كل شوية لما يلاقي نت. الزرار ده لو عاوز تبعت حالًا.</p>` : BKW('<p class="mute" style="margin:0">لما الأدمن يحط رابط الشيت، القرايات هتتبعت لوحدها.</p>')}</div><div class="card">`;
     h += (canPlan() ? `<div class="two"><div><label class="lab">من يوم</label><input class="in" type="date" id="ef" value="${from}" max="${d}"></div><div><label class="lab">لحد يوم</label><input class="in" type="date" id="et" value="${to}" max="${d}"></div></div>` : `<p class="lab" style="margin:0">داتا النهارده: ${esc(arDay(d))}</p>`) + `
       <p class="lab" style="margin-top:14px">المناطق</p>${SEED.areas.map(a => `<label class="ck"><input type="checkbox" data-ea="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}>${esc(a.n)}</label>`).join('')}
       <button class="btn wa wide" style="margin-top:12px" data-act="pdf">${ic('share')} ابعت PDF على الواتساب</button>
       <button class="btn wa2 wide" style="margin-top:8px" data-act="img">${ic('share')} ابعت صور على الواتساب</button>
       <button class="btn wide" style="margin-top:8px" data-act="xlsx">${ic('dl')} طلّع ملف Excel</button></div>
-      <p class="mute">الـ PDF فيه صفحة لكل منطقة بنفس شكل ورقة السيرفاي: جدول لكل نوع بير، والمانيفولد، والديزل والكيميكال، والداون تايم. الصور نفس الصفحات بس كل صفحة صورة، أسهل تتفتح على الموبايل. لما تدوس، اختار واتساب من القايمة اللي هتظهر.</p>
+      <p class="mute">الـ PDF فيه صفحة لكل منطقة (صفحتين لو الكومنتات كتير): جدول لكل نوع بير وجنب كل بير نسبة الديزل، والمانيفولد، والكيميكال، ووقفات اليوم، والكومنتات. الآبار المقفولة من قبل اليوم مش بتظهر، وورقة الديزل لوحدها بتتبعت من تابة الديزل. الصور نفس الصفحات بس كل صفحة صورة، أسهل تتفتح على الموبايل. لما تدوس، اختار واتساب من القايمة اللي هتظهر.</p>
       <p class="mute">الـ Excel فيه تابة لكل نوع بير، وتابة للديزل بنفس شكل ورقة الديزل، والكيميكال، والداون تايم وساعات التشغيل، والعينات${isAdmin() ? '، وسجل التعديلات' : ''}.</p>`;
-    if (canPlan() && SEED.avocet) h += `<div class="card"><h3 style="margin:0 0 6px">شيت Avocet وقرايات التقرير</h3>
+    if (canPlan() && SEED.avocet) h += `<div class="card"><h3 style="margin:0 0 6px">الأفوسيت وقرايات التقرير</h3>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="avd" value="${avDay()}" max="${d}">
       <p class="avs" id="avs">${avStatus(avDay())}</p>
-      <button class="btn wide" data-act="avocet">${ic('dl')} طلّع شيت Avocet</button>
-      <button class="btn wide" data-act="repread" style="margin-top:8px">${ic('dl')} طلّع قرايات التقرير</button>
-      <p class="mute" style="margin-bottom:0">شيت Avocet: نفس تابات شيت السيرفاي القديم وأعمدته وترتيب آباره، ومعاه تابة المانيفولدات. قرايات التقرير: نفس صفوف وأعمدة تقرير الإنتاج، تلزقها في مكانها. البير اللي ملوش قراية في اليوم ده بياخد آخر قراية ليه وبتبقى صفرا، والخانة الحمرا ناقصة لازم تتراجع، وتابة «مراجعة» فيها كل خانة صفرا أو حمرا وجت منين. لو طلّعت شيت Avocet لنفس اليوم تاني، اللي اتغير من آخر مرة بيبقى أزرق.</p></div>`;
+      <button class="btn pen wide" data-act="avocet">${ic('share')} ابعت شيت الأفوسيت</button>
+      <div class="btns" style="margin-top:8px"><button class="btn hasb" data-act="go" data-v="avw">آبار الأفوسيت${avAskN() ? ` <b class="nbdg">${avAskN()}</b>` : ''}</button><button class="btn" data-act="repread">قرايات التقرير</button></div>
+      <p class="mute" style="margin-bottom:0">شيت الأفوسيت: نفس تابات الأفوسيت وأعمدته وترتيب آباره، ومعاه المانيفولدات. ابعته لميل الشركة وافتحه من ملف الماكرو <bdi dir="ltr">Avocet_Copy.xlsm</bdi>، ودوس COPY لكل تابة. قرايات التقرير: نفس صفوف وأعمدة تقرير الإنتاج، تلزقها في مكانها. البير اللي ملوش قراية في اليوم ده بياخد آخر قراية ليه وبتبقى صفرا، والخانة الحمرا ناقصة لازم تتراجع، وتابة «مراجعة» فيها كل خانة وجت منين. لو طلّعته لنفس اليوم تاني (الصبح مثلا)، اللي اتغير من آخر مرة بيبقى أزرق.</p></div>`;
     if (canPlan() && window.PMAIL && SEED.wf) h += `<div class="card"><h3 style="margin:0 0 6px">ميل الإنتاج اليومي</h3>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="pmd" value="${pmDay()}" max="${d}">
       <p class="avs" id="pms">${pmStatus(pmDay())}</p>
       <button class="btn pen wide" data-act="pmail">${ic('share')} اعمل الميل</button>
       <div class="btns" style="margin-top:8px"><button class="btn" data-act="irot">الآبار المتقطعة</button>${SEED.pmfix && SEED.pmfix.truck ? '<button class="btn" data-act="mtk">التركة</button>' : ''}<button class="btn" data-act="wfx">شبكة الـ WF</button></div>
-      <p class="mute" style="margin-bottom:0">بنفس شكل ميل «AG Production Activity»: شغل المهندس على الآبار، والمتقطع، والـ Deferred Production، وجدول شبكة الـ WF، والعينات. اللي البرنامج مش عارفه بيفضل ** بالأصفر، تكمّله في Outlook.</p></div>`;
+      <p class="mute" style="margin-bottom:0">بالشكل الجديد أو بالشكل القديم بتاع Outlook، تختار وانت فاتح الميل. فيه: شغل المهندس على الآبار، والمتقطع، والـ Deferred Production، وجدول شبكة الـ WF، والعينات. اللي البرنامج مش عارفه بيفضل ** بالأصفر، تكمّله في Outlook.</p></div>`;
     return h + '</main>' + tabs('export');
   }
+  const avAskN = () => window.AVP ? wellAsks().filter(q => q.q === 'new' || q.q === 'type').length : 0;
   // the Avocet sheet: for the production day that ended (the report of a day comes the next morning)
   const avDay = () => { if (V.avd) return V.avd; const h = new Date().getHours(); return h >= H() && h < 12 ? L.addDays(curDay(), -1) : curDay(); };
   function avStatus(d) {
@@ -1677,13 +1657,12 @@
     if (!/^\d{4}-\d\d-\d\d$/.test(d) || d > curDay()) return toast('راجع اليوم');
     let res;
     const prev = (S.avs || {})[d] || null;
-    try { res = AV.build({ S, A: SEED.avocet, L, wells: WELLS, day: d, H: H(), now: Date.now(), prev, ref: SEED.ref }); }
+    try { res = AV.build({ S, A: avList(), L, wells: WELLS, day: d, H: H(), now: Date.now(), prev, ref: SEED.ref, rot: rotNow(), net: wfNet() }); }
     catch (e) { return toast('حصلت مشكلة في شيت Avocet: ' + (e.message || e)); }
     const r = await shareFile(`Avocet_${d}.xlsx`, XLSX.buildXlsx(res.sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     if (r !== 'ok') return;
     // what this sheet had: the next sheet of the same day shows what changed since
-    S.avs = S.avs || {}; S.avs[d] = Object.assign({ r: res.snap.r }, stampBy()); mark('as|' + d);
-    for (const k of Object.keys(S.avs)) if (k < L.addDays(curDay(), -30)) { delete S.avs[k]; mark('as|' + k); }
+    REPO.config.saveAvocet(d, res.snap.r, L.addDays(curDay(), -30));
     save(); const s = $('#avs'); if (s) s.innerHTML = avStatus(avDay());
     const msg = [prev ? (res.changes.length ? `اتغير ${res.changes.length} من آخر مرة (أزرق)` : 'مفيش حاجة اتغيرت من آخر مرة') : '', res.stats.r ? `${res.stats.r} خانة حمرا` : ''].filter(Boolean).join('، ');
     if (msg) toast(msg);
@@ -1695,7 +1674,7 @@
     const rd = Object.keys(S.reps || {}).filter(k => S.reps[k].ord && (S.reps[k].ord.wd || []).length).sort().pop(), ord = rd ? S.reps[rd].ord : SEED.repord;
     if (!ord) return toast('اعمد تقرير إنتاج الأول عشان البرنامج يعرف ترتيب صفوفه');
     let res;
-    try { res = AV.report({ S, A: SEED.avocet, L, wells: WELLS, day: d, H: H(), now: Date.now(), ord, ref: SEED.ref }); }
+    try { res = AV.report({ S, A: avList(), L, wells: WELLS, day: d, H: H(), now: Date.now(), ord, ref: SEED.ref, rot: rotNow(), net: wfNet() }); }
     catch (e) { return toast('حصلت مشكلة في قرايات التقرير: ' + (e.message || e)); }
     const r = await shareFile(`AG_OIL_REPORT_readings_${L.addDays(d, 1)}.xlsx`, XLSX.buildXlsx(res.sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     if (r === 'ok' && res.stats.r) toast(`فيه ${res.stats.r} خانة حمرا: راجعها في تابة «مراجعة»`);
@@ -1723,10 +1702,38 @@
       await shareFile(`survey${an}_${o.from}${o.to !== o.from ? '_' + o.to : ''}.pdf`, bytes, 'application/pdf');
     } catch (e) { toast('حصلت مشكلة في الـ PDF: ' + (e.message || e)); }
   }
-  async function doPressImage(aid, d) {
-    toast('بيجهز الصورة…');
-    try { const imgs = await PDF.manifoldImages(S, SEEDX(), L, aid, d); await shareFiles(imgs.map(x => ({ name: x.name, bytes: x.jpeg, mime: 'image/jpeg' }))); }
-    catch (e) { toast('حصلت مشكلة في الصورة: ' + (e.message || e)); }
+  // a picture of pressures, today first and yesterday beside it (yesterday is only in the picture, never on the technician's screen); in Arabic from a technician, in English from an engineer or the admin
+  // o = { name: the file, ar / en: { title, sub, cols: the first columns }, rows: [[the first boxes..., today, yesterday]], by: a Set of names }
+  async function cmpImage(o, d) {
+    toast('بيجهز الصورة…'); const en = canWells(), T = en ? o.en : o.ar, [y, m, dd] = d.split('-').map(Number), n = T.cols.length;
+    const day = new Date(y, m - 1, dd, 12).toLocaleDateString(en ? 'en-GB' : 'ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), txt = v => v == null || v === '' ? '—' : String(v);
+    const rows = o.rows.map(r => { const a = L.toNum(r[n]), b = L.toNum(r[n + 1]), df = a == null || b == null ? null : Math.round((a - b) * 100) / 100; return r.slice(0, n).concat([txt(r[n]), txt(r[n + 1]), df == null ? '—' : df > 0 ? '+' + df : String(df)]); });
+    try {
+      const jpeg = await PDF.gridImage({ rtl: !en, title: T.title, sub: `${T.sub} · ${day}`, cols: T.cols.map((h, i) => i ? { h, c: 1 } : { h }).concat((en ? ['Today', 'Yesterday', 'Change'] : ['النهارده', 'امبارح', 'الفرق']).map((h, i) => ({ h: i < 2 ? h + ' (psi)' : h, c: 1, b: i === 0 }))), rows, foot: o.by.size ? [en ? 'By:' : 'بواسطة:', [...o.by].join(' · ')] : null });
+      await shareFile(`${o.name}_${d}.jpg`, jpeg, 'image/jpeg');
+    } catch (e) { toast('حصلت مشكلة في الصورة: ' + (e.message || e)); }
+  }
+  // the manifolds of an area, or one of them (pid)
+  function doPressImage(aid, d, pid) {
+    const a = areaOf(aid), ps = SEED.points.filter(p => p.a === aid && (!pid || p.id === pid)).sort((x, y) => x.o - y.o); if (!ps.length) return;
+    const D = dayGet(d), Y = dayGet(L.addDays(d, -1)), g = (Q, p, hd) => { const x = (Q.p || {})[p.id]; return x ? x.h[hd || '-'] ?? '' : ''; }, by = new Set(), en = canWells(); for (const p of ps) { const x = D.p[p.id]; if (x && x.byn) by.add(x.byn); }
+    const hn = hd => !hd ? (en ? 'Pressure' : 'الضغط') : en ? (/^[A-Z]$/.test(hd) ? 'Header ' + hd : hd) : ptAr(hd) || 'Header ' + hd;
+    const rows = ps.flatMap(p => p.h.map(hd => (pid ? [hn(hd)] : [p.n, hd ? hn(hd).replace('Header ', '') : '—']).concat([g(D, p, hd), g(Y, p, hd)])));
+    return cmpImage({ name: pid ? pid.replace(/^p-/, '') : 'manifold_' + aid, by, rows, en: { title: pid ? ps[0].n : 'Manifolds & Lines', sub: a.full, cols: pid ? ['Header'] : ['Point', 'Header'] }, ar: { title: pid ? ps[0].n : 'المانيفولدات والخطوط', sub: a.n, cols: pid ? ['الهيدر'] : ['المانيفولد', 'الهيدر'] } }, d);
+  }
+  // the diesel sheet of an area: every tank, those of no well too (a power house, a station); in Arabic from a technician, in English from an engineer or the admin
+  async function dieselImage(aid, d) {
+    const ts = areaTanks(aid); if (!ts.length) return; toast('بيجهز الصورة…');
+    const en = canWells(), D = dayGet(d), a = areaOf(aid), num = {}, all = {}, by = new Set(); for (const t of ts) all[t.place] = (all[t.place] || 0) + 1;
+    const rows = ts.map(t => { const x = D.d[t.id], v = x ? L.toNum(x.v) : null; if (x && x.byn) by.add(x.byn); num[t.place] = (num[t.place] || 0) + 1;
+      return [t.place + (all[t.place] > 1 ? ` (${num[t.place]})` : ''), t.code || '—', t.cap ? t.cap.toLocaleString('en') : '—', v == null ? '—' : { t: v + '%', warn: v < S.cfg.dieselMin }]; });
+    const cols = (en ? ['Tank', 'Code', 'Capacity (L)', 'Level'] : ['التانك', 'الكود', 'السعة (لتر)', 'النسبة']).map((h, i) => Object.assign({ h }, i ? { c: 1 } : {}, i === 3 ? { b: 1 } : {})).filter((c, i) => (i !== 1 && i !== 2) || rows.some(r => r[i] !== '—'));
+    const keep = [0, 1, 2, 3].filter(i => (i !== 1 && i !== 2) || rows.some(r => r[i] !== '—')), [y, m, dd] = d.split('-').map(Number);
+    const day = new Date(y, m - 1, dd, 12).toLocaleDateString(en ? 'en-GB' : 'ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    try {
+      const jpeg = await PDF.gridImage({ rtl: !en, title: en ? 'Diesel Tanks' : 'تانكات الديزل', sub: `${en ? a.full : a.n} · ${day}`, cols, rows: rows.map(r => keep.map(i => r[i])), foot: by.size ? [en ? 'By:' : 'بواسطة:', [...by].join(' · ')] : null });
+      await shareFile(`diesel_${aid}_${d}.jpg`, jpeg, 'image/jpeg');
+    } catch (e) { toast('حصلت مشكلة في الصورة: ' + (e.message || e)); }
   }
   async function doImages() {
     const o = exportOpts(); if (!o) return;
@@ -1758,8 +1765,30 @@
   }
   async function copyText(t) { try { await navigator.clipboard.writeText(t); toast('اتنسخ'); } catch (e) { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); toast('اتنسخ'); } catch (e2) { toast('مقدرتش أنسخ'); } x.remove(); } }
   function b64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+  // the day's files in one folder (dayfiles.js): each one is made by the function its own button uses; while BAG is open what they would share is kept there instead
+  let BAG = null;
+  async function caught(fn) { const bag = BAG = []; try { await fn(); } finally { BAG = null; } return bag; }
+  const dayOut = {
+    mail: d => [{ name: `AG_Production_Activity_${PMAIL.dmy(d)}.eml`, bytes: new TextEncoder().encode(PMAIL.eml(pmBuild(d))) }],
+    avocet: d => onDay(d, doAvocet), report: d => onDay(d, doRepRead),
+    survey: async d => [{ name: `survey_${d}.pdf`, bytes: await PDF.buildPdf(S, SEEDX(), WELLS, L, { from: d, to: d, areas: SEED.areas.map(a => a.id), now: Date.now() }) }],
+    diesel: d => caught(async () => { for (const a of SEED.areas) if (areaTanks(a.id).some(t => dayGet(d).d[t.id])) await dieselImage(a.id, d); }),
+    excel: d => { const sh = L.exportSheets(S, SEEDX(), WELLS, { from: d, to: d, areas: SEED.areas.map(a => a.id), audit: false, now: Date.now() }); return sh.length ? [{ name: `ag-survey_${d}.xlsx`, bytes: XLSX.buildXlsx(sh) }] : []; },   // (without the change log, whoever makes it: the log is the admin's to see)
+  };
+  // the Avocet sheet and the report's readings read their day from the screen's own box
+  async function onDay(d, fn) { const b = $('#avd'), t = b && b.value, v = V.avd; V.avd = d; if (b) b.value = d; try { return await caught(fn); } finally { V.avd = v; if (b) b.value = t; } }
+  // files into a folder of the phone: Documents/Hudhud/<dir>. A folder left by an older install of the app cannot be written in: a new name.
+  // Android 10 and older keep Documents closed to an app: its own folder on the storage. -> the folder, as the person will look for it
+  async function saveFiles(dir, files) {
+    const t = hm(Date.now()).replace(':', ''), own = 'Android/data/com.mohakim.wellsurvey/files/'; let last = null;
+    for (const [where, at, show] of [['DOCUMENTS', `Hudhud/${dir}`, 'Documents/'], ['DOCUMENTS', `Hudhud/${dir}_${t}`, 'Documents/'], ['EXTERNAL', `Hudhud/${dir}`, own]]) {
+      try { for (const f of files) await Cap.Filesystem.writeFile({ path: `${at}/${f.name}`, data: b64(f.bytes), directory: where, recursive: true }); return show + at; } catch (e) { last = e; }
+    }
+    throw last;
+  }
   // 'ok' shared (or downloaded), 'cancel' the share list was closed, false it did not work
   async function shareFile(name, bytes, mime, noWeb) {
+    if (BAG) { BAG.push({ name, bytes, mime }); return 'ok'; }
     if (!noWeb) { const w = await webShare([{ name, bytes, mime }]); if (w) return w; }
     if (Cap && Cap.Filesystem && Cap.Share) {
       try { const r = await Cap.Filesystem.writeFile({ path: name, data: b64(bytes), directory: 'CACHE' }); await Cap.Share.share({ title: name, files: [r.uri], dialogTitle: 'ابعت الملف' }); return 'ok'; }
@@ -1797,7 +1826,7 @@
       ask: P.ask.map(a => ({ i: a.w.id, n: a.w.n, x: repWhy(a), from: a.from, ty: a.ty, set: a.set })),
       xs: P.xs.map(c => repIt(c.w, `${repXs(c)} · ${c.set ? 'اتقفل' : 'متقفلش'}`)),
       xsAsk: P.xs.map(c => ({ i: c.w.id, n: c.w.n, x: repXs(c), set: c.set })),
-      xd: P.xd.map(d => repIt(d.w, d.x)), xdate: P.xdate || null, nt: P.tests.length, gskip: P.gasSkip || 0, gwarn: files.some(f => f.kind === 'oil') && !files.some(f => f.kind === 'eng') && !P.gas ? 1 : 0, defm: P.defm, eng: P.eng ? P.eng.d : null,
+      xd: P.xd.map(d => repIt(d.w, d.x)), xdate: P.xdate || null, tgs: P.tgs || null, nt: P.tests.length, gskip: P.gasSkip || 0, gwarn: files.some(f => f.kind === 'oil') && !files.some(f => f.kind === 'eng') && !P.gas ? 1 : 0, defm: P.defm, eng: P.eng ? P.eng.d : null,
       dup: P.dup.map(d => repIt(d.w, d.rows ? 'مرتين في الشيت: ' + d.rows.map(r => `${r.st}${REP.num(r.hrs) != null ? ' ' + REP.num(r.hrs) + ' ساعة' : ''}`).join(' و') + ' · متقفلش'
         : `${d.f === 'k' ? 'Factor' : 'التارجت'} في الشيت مرتين: ${d.v.map(v => v || 'قراية مباشرة').join(' و')} · متغيرش`)),
       keep: P.keep.map(c => repIt(c.w, 'في البرنامج مسجل إنه اشتغل ' + L.stamp(c.e.e))),
@@ -1814,7 +1843,7 @@
   }
   const gasWells = () => { const ds = Object.keys(S.eng || {}).sort(); for (let i = ds.length - 1; i >= 0; i--) if ((S.eng[ds[i]].gw || []).length) return S.eng[ds[i]].gw; return []; };
   function repPlanNow() {
-    RP.plan = REP.plan({ files: RP.files, wells: WELLS, alias: SEED.alias, dt: S.dt, day: RP.day, L, h: H(), now: Date.now(), today: curDay(), ty: RP.ty || {}, xs: RP.xs || {}, gasw: gasWells(), hfix: Object.fromEntries(Object.entries((S.hfix || {})[RP.day] || {}).map(([k, v]) => [k, v.h])) });
+    RP.plan = REP.plan({ files: RP.files, wells: WELLS, alias: SEED.alias, dt: S.dt, day: RP.day, L, h: H(), now: Date.now(), today: curDay(), ty: RP.ty || {}, xs: RP.xs || {}, gasw: gasWells(), engD: Object.keys(S.eng || {}).sort().pop(), hfix: Object.fromEntries(Object.entries((S.hfix || {})[RP.day] || {}).map(([k, v]) => [k, v.h])) });
     RP.rec = repRecord(RP.plan, RP.files);
   }
   async function repRead(list) {
@@ -1829,18 +1858,20 @@
     } catch (e) { RP = { err: 'مقدرتش أقرا الملف: ' + (e && e.message || e) }; logErr('report: ' + (e && e.message || e)); }
     render();
   }
-  const REPS = rp => [['close', rp ? 'هيتقفلوا: واقفين في التقرير وشغالين في البرنامج' : 'اتقفلوا: كانوا واقفين في التقرير', 'dn'], ['tg', rp ? 'هيتحدّث التارجت والفاكتور' : 'اتحدّث التارجت والفاكتور', ''],
-    ['running', rp ? 'هيرجعوا شغالين: شغالين في التقرير وواقفين في البرنامج' : 'رجعوا شغالين: كانوا شغالين في التقرير', 'up'], ['hidRun', 'شغالين في التقرير ومخفيين عن الفنيين', 'w'], ['hrs', 'ساعات التشغيل مختلفة', 'w'], ['types', 'النوع مختلف', 'w'], ['dup', 'مكرر في الشيت بحالتين أو رقمين: متعملهوش حاجة', 'w'], ['xs', 'الإنتاج والهندسية مختلفين: واقف ولا شغال', 'w'], ['xd', 'فروق تانية بين الإنتاج والهندسية', 'w'],
+  const REPS = rp => [['close', rp ? 'هيتقفلوا: واقفين في التقرير وشغالين في البرنامج' : 'اتقفلوا: كانوا واقفين في التقرير', 'dn'], ['tg', rp ? 'هيتحدّث التارجت' : 'اتحدّث التارجت', ''],
+    ['running', rp ? 'هيرجعوا شغالين: شغالين في التقرير وواقفين في البرنامج' : 'رجعوا شغالين: كانوا شغالين في التقرير', 'up'], ['hidRun', rp ? 'شغالين في التقرير ومخفيين عن الفنيين: هتتسأل عليهم بعد ما تعتمد' : 'شغالين في التقرير ومخفيين عن الفنيين', 'w'], ['hrs', 'ساعات التشغيل مختلفة', 'w'], ['types', 'النوع مختلف', 'w'], ['dup', 'مكرر في الشيت بحالتين أو رقمين: متعملهوش حاجة', 'w'], ['xs', 'الإنتاج والهندسية مختلفين: واقف ولا شغال', 'w'], ['xd', 'فروق تانية بين الإنتاج والهندسية', 'w'],
     ['keep', 'واقفين في التقرير ومتقفلوش', 'w'], ['miss', 'في التقرير ومش في البرنامج', ''], ['absent', 'ظاهرين للفنيين ومش في التقرير', '']];
   function repHtml(rec, preview) {
     let h = `<div class="card"><h3 style="margin:0 0 4px">تقرير يوم ${esc(arDay(rec.day))}</h3><p class="mute" style="margin:0">${rec.files.map(esc).join('، ')}${preview ? '' : ` · عمله ${esc(rec.byn || '')} ${esc(L.stamp(rec.t))}`}</p>`;
     if (preview) h += `<label class="lab" style="margin-top:10px">يوم الإنتاج اللي التقرير بيتكلم عنه <em>(تقرير الصبح = اليوم اللي قبله من 6 لـ 6)</em></label><input class="in" type="date" id="rpday" value="${rec.day}" max="${curDay()}">`;
     if (rec.stale) h += `<div class="banner">التقرير ده عن يوم فات عليه أكتر من يوم. الآبار اللي هتتقفل هتبقى واقفة من يومه، ولو فيه بير رجع اشتغل من وقتها، الفني يسجل إنه رجع.</div>`;
     const cnt = k => (rec[k] || []).length, any = ['hidRun', 'hrs', 'types', 'keep', 'dup', 'xs', 'xd'].some(k => cnt(k));
-    h += `<div class="rchips">${cnt('close') ? `<span class="chip dn"><b>${cnt('close')}</b> ${preview ? 'هيتقفلوا' : 'اتقفلوا'}</span>` : ''}${cnt('running') ? `<span class="chip up"><b>${cnt('running')}</b> ${preview ? 'هيرجعوا شغالين' : 'رجعوا شغالين'}</span>` : ''}${cnt('tg') ? `<span class="chip"><b>${cnt('tg')}</b> تارجت وفاكتور</span>` : ''}${rec.nt ? `<span class="chip"><b>${rec.nt}</b> تست ${preview ? 'هيتحدّث' : 'اتحدّث'}</span>` : ''}${rec.eng ? `<span class="chip">Rig & Rigless ${esc(rec.eng.slice(5))}</span>` : ''}${any ? `<span class="chip w"><b>${['hidRun', 'hrs', 'types', 'keep', 'dup', 'xs', 'xd'].reduce((n, k) => n + cnt(k), 0)}</b> فرق محتاج مراجعة</span>` : '<span class="chip">مفيش فرق في الحالة والساعات</span>'}</div>`;
+    h += `<div class="rchips">${cnt('close') ? `<span class="chip dn"><b>${cnt('close')}</b> ${preview ? 'هيتقفلوا' : 'اتقفلوا'}</span>` : ''}${cnt('running') ? `<span class="chip up"><b>${cnt('running')}</b> ${preview ? 'هيرجعوا شغالين' : 'رجعوا شغالين'}</span>` : ''}${cnt('tg') ? `<span class="chip"><b>${cnt('tg')}</b> تارجت</span>` : ''}${rec.nt ? `<span class="chip"><b>${rec.nt}</b> تست ${preview ? 'هيتحدّث' : 'اتحدّث'}</span>` : ''}${rec.eng ? `<span class="chip">Rig & Rigless ${esc(rec.eng.slice(5))}</span>` : ''}${any ? `<span class="chip w"><b>${['hidRun', 'hrs', 'types', 'keep', 'dup', 'xs', 'xd'].reduce((n, k) => n + cnt(k), 0)}</b> فرق محتاج مراجعة</span>` : '<span class="chip">مفيش فرق في الحالة والساعات</span>'}</div>`;
     if (rec.gwarn) h += `<div class="banner" style="margin-top:10px">تقرير الإنتاج بيكتب آبار الغاز SI حتى لو شغالة، والبرنامج لسه معندوش قايمة آبار الغاز. ارفع تقرير الهندسية معاه مرة عشان آبار الغاز متتقفلش غلط.</div>`;
     if (rec.gskip) h += `<p class="mute" style="margin:8px 0 0">آبار الغاز حالتها من تقرير الهندسية، فمتقفلتش من تقرير الإنتاج.</p>`;
     if (rec.xdate) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية بتاريخ ${esc(rec.xdate.eng)} وتقرير الإنتاج بتاريخ ${esc(rec.xdate.oil)}. مش نفس اليوم، فمقارنتش بينهم.</div>`;
+    if (rec.tgs && rec.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(rec.tgs.d)}، والبرنامج عنده الأحدث منه (${esc(rec.tgs.old)})، فتارجت الـ Gas Lift متغيرش.</div>`;
+    else if (rec.tgs && (rec.tgs.miss || []).length) h += `<p class="mute" style="margin:8px 0 0">تارجت الـ Gas Lift من تقرير الهندسية بتاريخ ${esc(rec.tgs.d)}. ملهمش تارجت فيه وفضلوا زي ما هم: <bdi dir="ltr">${rec.tgs.miss.map(esc).join(', ')}</bdi>.</p>`;
     if (rec.hidStop) h += `<p class="mute" style="margin:8px 0 0">و${rec.hidStop} بير مخفي عن الفنيين واقف في التقرير، دول متقفلوش في البرنامج.</p>`;
     h += preview ? `<div class="btns" style="margin-top:12px"><button class="btn" data-act="repclear">إلغاء</button><button class="btn pen" data-act="repok">${cnt('close') || cnt('running') || cnt('tg') || rec.nt || rec.eng ? 'اعتمد' : 'احفظ المقارنة'}</button></div>`
       : `<button class="btn wa wide" style="margin-top:12px" data-act="repshare" data-d="${rec.day}">${ic('share')} ابعت المقارنة</button>`;
@@ -1870,12 +1901,13 @@
   const pmDay = () => V.pmd || curDay();
   // a computer (the web version with a mouse and a wide screen): the email is downloaded and opened in Outlook there
   const pmDesk = () => !Cap && !!window.matchMedia && matchMedia('(pointer:fine)').matches && window.innerWidth >= 900;
-  const rotNow = () => S.cfg.irot || SEED.irot || null;
   const mtkNow = () => S.cfg.mtk || SEED.mtk || null;   // the EPF's oil truck every other day (the email's line and Deferred row)
   // the water-flood network: the engineer's WF sheet (the seed), with the design capacities and wells supported he changed
   // the network of the email: the running source of each group, the injectors on their running source (wf.js)
-  const wfNet = () => WF.net(SEED.wf, S.cfg.wfx);
-  const pmBuild = d => PMAIL.build({ S, L, AV, A: SEED.avocet, ref: SEED.ref, wells: WELLS, day: d, H: H(), now: Date.now(), net: wfNet(), rot: rotNow(), testOf: w => (S.tests && S.tests[w.id]) || null, pmail: SEED.pmail, fix: SEED.pmfix, mtk: mtkNow() });
+  const wfNet = () => WF.net(SEED.wf, S.cfg.wfx, id => !!WBY[id]);
+  const pmBuild = d => PMAIL.build({ S, L, AV, A: avList(), ref: SEED.ref, wells: WELLS, day: d, H: H(), now: Date.now(), net: wfNet(), rot: rotNow(), testOf: w => (S.tests && S.tests[w.id]) || null, pmail: SEED.pmail, fix: SEED.pmfix, mtk: mtkNow(), fmt: pmFmt() });
+  // the look of the email this phone uses: the new one, or the one the engineers typed in Outlook
+  const pmFmt = () => S.ui.pmf === 'old' ? 'old' : 'new';
   function pmStatus(d) {
     const r = PMAIL.rotOn(rotNow(), d, L), nm = ids => PMAIL.names(ids.map(id => WBY[id]).filter(Boolean));
     const tk = PMAIL.truckOn(mtkNow(), d), tn = SEED.pmfix && SEED.pmfix.truck ? SEED.pmfix.truck.n : '';
@@ -1890,15 +1922,20 @@
     const n = m.notes;
     const desk = pmDesk();
     let h = top('ميل الإنتاج', `<bdi dir="ltr">${esc(m.subject)}</bdi>`, 'export').replace('data-act="go" data-v="export"', `data-act="pmback"`).replace('<div class="wrap">', `<div class="wrap${desk ? ' pmwide' : ''}">`) + `<main class="wrap${desk ? ' pmwide' : ''}">`;
-    h += `<div class="card"><p style="margin:0 0 4px">رايح لـ ${m.to.length} في To و${m.cc.length} في Cc، زي آخر ميل.</p>
+    h += `<div class="card"><span class="lab">شكل الميل</span><div class="seg" style="margin:0 0 12px">${[['new', 'الجديد'], ['old', 'القديم']].map(([k, l]) => `<button type="button" class="${pmFmt() === k ? 'on' : ''}" aria-pressed="${pmFmt() === k}" data-act="pmfmt" data-v="${k}">${l}</button>`).join('')}</div>
+      <p style="margin:0 0 4px">رايح لـ ${m.to.length} في To و${m.cc.length} في Cc، زي آخر ميل.</p>
       ${n.old ? `<p class="hfx" style="margin:0 0 4px">${n.old} بير في جدول الـ WF ملهمش قراية النهارده: متعلّمين بالأصفر بآخر قراية.</p>` : ''}
       <p class="mute" style="margin:0 0 10px">${n.jobs ? `${n.jobs} شغل من مهام المهندس فوق الميل.` : 'مفيش مهام للمهندس اليوم ده: أول الميل فاضي تكتبه.'}</p>
-      ${desk ? `<div class="btns pmbtns"><button class="btn pen" data-act="pmsend">${ic('dl')} نزّل الميل وافتحه في Outlook</button><button class="btn" data-act="pmcopy">انسخ الميل</button><button class="btn" data-act="pmsubj">انسخ العنوان</button></div>
+      ${n.loose.length ? `<p class="mute" style="margin:0 0 10px"><b dir="ltr">${esc(n.loose.join(', '))}</b>: ${n.loose.length > 1 ? 'نزلوا' : 'نزل'} في جدول الـ Water Flood لوحد${n.loose.length > 1 ? 'هم، ومش مربوطين' : 'ه، ومش مربوط'} على «شبكة الحقن» لسه.</p>` : ''}
+      ${desk ? `<div class="btns pmbtns"><button class="btn pen" data-act="pmsend">${ic('dl')} نزّل الميل وافتحه في Outlook</button><button class="btn" data-act="pmcopy">انسخ الميل</button><button class="btn" data-act="pmsubj">انسخ العنوان</button><button class="btn" data-act="pmgmail">افتحه في الجيميل</button><button class="btn" data-act="pmzip">نزّله ملف مضغوط</button></div>
       <ol class="pmhow"><li>دوس «نزّل الميل»، وافتح الملف اللي نزل (من تحت في المتصفح، أو من Downloads).</li><li>بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول.</li><li>كمّل اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</li></ol>
-      <p class="mute" style="margin-bottom:0">لو الملف فتح في Outlook كميل للقراية بس: دوس «انسخ الميل»، وافتح ميل جديد في Outlook، والزق بـ Ctrl+V، وحط العنوان بـ «انسخ العنوان» والناس.</p></div>`
-      : `<button class="btn pen wide" data-act="pmsend">${ic('share')} ابعت الميل كملف</button>
+      <p class="mute" style="margin-bottom:0">لو الملف فتح في Outlook كميل للقراية بس: دوس «انسخ الميل»، وافتح ميل جديد في Outlook، والزق بـ Ctrl+V، وحط العنوان بـ «انسخ العنوان» والناس. «افتحه في الجيميل» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس جواه Ctrl+V واكتب رايح لمين.</p></div>`
+      : `<button class="btn pen wide" data-act="pmzip">${ic('share')} ابعته ملف مضغوط (ZIP)</button>
+      <button class="btn wide" style="margin-top:8px" data-act="pmgmail">افتحه في ميل جديد (Gmail)</button>
+      <button class="btn wide" style="margin-top:8px" data-act="pmsend">ابعته ملف Outlook من غير ضغط</button>
       ${Cap ? '' : '<button class="btn wide" style="margin-top:8px" data-act="pmcopy">انسخ الميل وألزقه في Outlook</button>'}
-      <p class="mute" style="margin-bottom:0">ابعت الملف لميل الشركة بتاعك، وافتحه على الكمبيوتر: بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول. كمّل اللي بالأصفر وعدّل اللي محتاجه ودوس Send.</p></div>`}`;
+      <p class="mute">«افتحه في ميل جديد» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس دوسة طويلة جواه واختار «لصق»، واكتب رايح لمين. لو الجداول اتلخبطت، ابعته ملف مضغوط.</p>
+      <p class="mute" style="margin-bottom:0">الملف المضغوط ابعته لميل الشركة بتاعك، وعلى الكمبيوتر افتحه ودوس دوستين على الملف اللي جواه: بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول. كمّل اللي بالأصفر وعدّل اللي محتاجه ودوس Send.</p></div>`}`;
     h += `<div class="pmv" id="pmv"><iframe id="pmf" title="الميل" sandbox="allow-same-origin" srcdoc="${esc(m.html)}"></iframe></div>`;
     return h + '</main>' + tabs('export');
   }
@@ -1911,14 +1948,25 @@
       const Hh = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight) + 20; f.style.height = Hh + 'px'; f.style.transform = `scale(${k})`; v.style.height = Math.ceil(Hh * k) + 'px'; } catch (e) { } };
     f.addEventListener('load', go); go();
   }
-  async function pmSend() {
-    if (!PM) return; const t = PMAIL.eml(PM.m), bytes = new TextEncoder().encode(t);
-    await shareFile(`AG_Production_Activity_${PMAIL.dmy(PM.d)}.eml`, bytes, 'message/rfc822');
+  const pmFile = () => ({ name: `AG_Production_Activity_${PMAIL.dmy(PM.d)}`, bytes: new TextEncoder().encode(PMAIL.eml(PM.m)) });
+  async function pmSend() { if (!PM) return; const f = pmFile(); await shareFile(f.name + '.eml', f.bytes, 'message/rfc822'); }
+  // the same file inside a .zip: a mail program sends it as any other file (an .eml alone may be taken for an email inside the email, and lost on the way)
+  async function pmZip() { if (!PM) return; const f = pmFile(); await shareFile(f.name + '.zip', XLSX.zip([{ name: f.name + '.eml', data: f.bytes }]), 'application/zip'); }
+  // the email with its tables on the clipboard; the older way for a browser (or the Android shell) that refuses the new one
+  async function pmClip() {
+    const html = PM.m.body, text = PMAIL.plain(PM.m);
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); return true; } catch (e) { }
+    let ok = false; const put = e => { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); ok = true; };
+    document.addEventListener('copy', put, true); try { document.execCommand('copy'); } catch (e) { } document.removeEventListener('copy', put, true);
+    return ok;
   }
-  async function pmCopy() {
-    if (!PM) return;
-    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([PM.m.body], { type: 'text/html' }), 'text/plain': new Blob([PM.m.subject], { type: 'text/plain' }) })]); toast('اتنسخ: افتح ميل جديد في Outlook ودوس Ctrl+V'); }
-    catch (e) { toast('مقدرتش أنسخ: ابعت الملف بدل كده'); }
+  async function pmCopy() { if (PM) toast(await pmClip() ? 'اتنسخ: افتح ميل جديد في Outlook ودوس Ctrl+V' : 'مقدرتش أنسخ: ابعت الملف بدل كده'); }
+  // a new email with the title: Gmail in the browser on a computer, the phone's own mail app on a phone. No address is filled in: the engineer writes it.
+  async function pmGmail() {
+    if (!PM) return; if (!await pmClip()) return toast('مقدرتش أنسخ الميل: ابعته ملف مضغوط بدل كده');
+    const su = encodeURIComponent(PM.m.subject);
+    if (pmDesk()) window.open('https://mail.google.com/mail/?view=cm&fs=1&su=' + su, '_blank', 'noopener'); else location.href = 'mailto:?subject=' + su;
+    toast('اتنسخ: الزقه جوه الميل الجديد');
   }
   async function pmSubj() { if (PM) copyText(PM.m.subject); }
   // the intermittent rotation: two groups, one opened each day; the engineer says which opens that day and edits the groups
@@ -1929,14 +1977,14 @@
     IR = IR && IR.d === d ? IR : { a: r.a.slice(), b: r.b.slice(), open: on && on.open === r.b && r.b.length ? 'b' : 'a', on: r.on ? 1 : 0, oil: Object.assign({ a: '', b: '' }, r.oil || {}), d };
     const grp = k => `<div class="irg"><div class="irh"><b>المجموعة ${k === 'a' ? 1 : 2}</b><button type="button" class="linkbtn" data-act="irpick" data-k="${k}">عدّل الآبار</button></div><p dir="ltr" class="irw">${esc(PMAIL.names(IR[k].map(id => WBY[id]).filter(Boolean)) || '—')}</p>
       <label class="iro">إنتاجها النظري لما تتفتح <input class="in" inputmode="decimal" data-iroil="${k}" value="${esc(String(IR.oil[k] ?? ''))}"> برميل</label></div>`;
-    modal(`<h3>الآبار المتقطعة</h3><p class="mute" style="margin:0 0 8px">المجموعتين بيتبدّلوا كل يوم: واحدة بتتفتح (12 ساعة) والتانية مقفولة. البرنامج بيقلبهم لوحده كل يوم. الإنتاج النظري هو الـ Oil Diff في الميل: + يوم ما المجموعة تتفتح، و- يوم ما تتقفل.</p>
+    modal(`<h3>الآبار المتقطعة</h3><p class="mute" style="margin:0 0 8px">المجموعتين بيتبدّلوا كل يوم: واحدة بتتفتح (12 ساعة) والتانية مقفولة. البرنامج بيقلبهم لوحده كل يوم في الميل والأفوسيت وقرايات التقرير، والآبار دي مخفية عن الفنيين طول ما الحركة شغالة. الإنتاج النظري هو الـ Oil Diff في الميل: + يوم ما المجموعة تتفتح، و- يوم ما تتقفل.</p>
       ${grp('a')}${grp('b')}
       <label class="lab">يوم ${esc(arDay(d))} بتتفتح</label>${tg2('id="irop"', IR.open === 'a', 'المجموعة 1', 'المجموعة 2', 0)}
       <label class="lab" style="margin-top:10px">الحركة</label>${tg2('id="iron"', !!IR.on, 'شغالة', 'واقفة', 0)}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="irok">حفظ</button></div>`);
   }
   function irotPick(k) {
-    const pool = WELLS.filter(w => !w.hid && w.t !== 'WSW' && w.t !== 'WIW' && w.t !== 'WTU').sort((x, y) => L.natural(x.n, y.n));
+    const pool = WELLS.filter(w => w.t !== 'WSW' && w.t !== 'WIW' && w.t !== 'WTU').sort((x, y) => L.natural(x.n, y.n));
     modal(`<h3>المجموعة ${k === 'a' ? 1 : 2}</h3>${wpHtml({ ws: pool, multi: true, sel: IR[k].slice(), many: true })}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="irback">رجوع</button><button class="btn pen" data-act="irpickok" data-k="${k}">تمام</button></div>`);
   }
@@ -1945,9 +1993,8 @@
     if (on && (!IR.a.length || !IR.b.length)) return toast('كل مجموعة لازم يبقى فيها بير على الأقل');
     const oil = {};
     for (const el of document.querySelectorAll('[data-iroil]')) { const v = L.normNum(el.value).trim(), x = parseFloat(v); if (v === '') continue; if (!(x >= 0)) return toast('الإنتاج النظري رقم'); oil[el.dataset.iroil] = x; }
-    S.cfg.irot = Object.assign({ a: IR.a, b: IR.b, ref: IR.d, open: op, on, oil, at: Date.now() }, stampBy()); mark('ir');
-    audit('', 'الآبار المتقطعة', 'حركة الآبار المتقطعة', '', on ? `يوم ${IR.d} بتتفتح المجموعة ${op === 'a' ? 1 : 2}` : 'واقفة', curDay());
-    IR = null; save(); closeModal(); render(); toast('اتحفظت');
+    REPO.config.setIrot({ a: IR.a, b: IR.b, ref: IR.d, open: op, on, oil }, curDay());
+    IR = null; rebuildWells(); save(); closeModal(); render(); toast('اتحفظت');
   }
   // the oil truck of the EPF every other day: whether one comes that day, its oil, stopped when it changes
   function mtkBox() {
@@ -1961,34 +2008,35 @@
   }
   function mtkOk() {
     const b = parseFloat(L.normNum($('#tkb').value)); if (!(b >= 0)) return toast('التركة رقم بالبراميل');
-    S.cfg.mtk = Object.assign({ on: $('#tkon').checked ? 1 : 0, ref: pmDay(), yes: $('#tky').checked ? 1 : 0, bbl: b, at: Date.now() }, stampBy()); mark('tk');
+    REPO.config.setMtk({ on: $('#tkon').checked ? 1 : 0, ref: pmDay(), yes: $('#tky').checked ? 1 : 0, bbl: b });
     save(); closeModal(); render(); toast('اتحفظت');
   }
   // the water-flood network of the email: each injector's wells supported (the sources' design capacities are not shown: not exact)
   function wfxBox() {
-    if (!canPlan()) return; const n = wfNet();
+    if (!canPlan()) return; const n = wfNet(), free = PMAIL.loose({ wells: WELLS, net: n, L }).inj;
     modal(`<h3>شبكة الـ WF</h3><p class="mute" style="margin:0 0 8px">الآبار اللي كل بير حقن بيدعمها، زي شيت WF بتاعك. بتطلع في جدول الميل.</p>
       ${n.src.map(([sid]) => { const w = WBY[sid]; return `<div class="wfxs"><div class="wfxh"><b dir="ltr">${esc(w ? w.n : sid)}</b></div>
         ${n.inj.filter(x => x[1] === sid).map(([iid, , sup]) => { const x = WBY[iid]; return `<label class="wfxi"><span dir="ltr">${esc(x ? x.n : iid)}</span><input class="in" dir="ltr" data-wfs="${iid}" value="${esc(sup)}" placeholder="Support for wells"></label>`; }).join('')}</div>`; }).join('')}
+      ${free.length ? `<div class="wfxs"><div class="wfxh"><b>مش على الشبكة لسه</b></div>${free.map(x => `<label class="wfxi"><span dir="ltr">${esc(x.n)}</span><input class="in" dir="ltr" data-wfs="${x.id}" value="${esc(((S.cfg.wfx || {}).s || {})[x.id] || '')}" placeholder="Support for wells"></label>`).join('')}</div>` : ''}
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="wfxok">حفظ</button></div>`);
   }
   function wfxOk() {
-    const n = SEED.wf || { src: [], inj: [] }, d = {}, s = {};
+    const n = SEED.wf || { src: [], inj: [] }, s = Object.fromEntries(Object.entries((S.cfg.wfx || {}).s || {}).filter(([id]) => !WBY[id]));   // (a well this phone does not have yet keeps what was written for it)
     for (const el of document.querySelectorAll('[data-wfs]')) { const v = el.value.trim(), o = n.inj.find(x => x[0] === el.dataset.wfs); if (!o || o[2] !== v) s[el.dataset.wfs] = v; }
-    S.cfg.wfx = Object.assign({}, S.cfg.wfx || {}, { d: (S.cfg.wfx || {}).d || {}, s }, stampBy(), { at: Date.now() }); mark('wx'); save(); closeModal(); toast('اتحفظت');   // the sources, the groups and the moves stay
+    REPO.config.setWfx(s); save(); closeModal(); toast('اتحفظت');   // (the other keys of the network, f / ns / g, stay: data/repo_config.js setWfx)
   }
   function vRep() {
     let h = top('تحديث من التقارير', 'المهندس والأدمن', 'settings') + '<main class="wrap">';
     h += `<div class="card"><p style="margin:0 0 6px">اختار ملف أو أكتر مرة واحدة:</p>
-      <ul class="rl"><li><b>تقرير الإنتاج</b> <bdi dir="ltr">AG OIL REPORT</bdi>: منه البرنامج يعرف مين واقف ومين شغال، ويقفّل الواقفين من أول يوم التقرير، ويحدّث تارجت آبار الحقن.</li>
-      <li><b>شيت الجاز ليفت</b> <bdi dir="ltr">Updated Gas Injection</bdi>: منه التارجت والفاكتور بتوع الـ Gas Lift. لو مفيش تقرير إنتاج، بيقفّل الواقفين منه.</li>
-      <li><b>تقرير الهندسية</b> <bdi dir="ltr">WD Dist Eng Activities</bdi>: البرنامج بيقارنه بتقرير الإنتاج (الحالة والساعات والـ Lift gas والآبار اللي على الحفار). اللي مختلف بيسألك عليه، ومش بيقفل حاجة لوحده.</li>
+      <ul class="rl"><li><b>تقرير الإنتاج</b> <bdi dir="ltr">AG OIL REPORT</bdi>: منه البرنامج يعرف مين واقف ومين شغال، ويقفّل الواقفين من أول يوم التقرير، ويحدّث تارجت آبار الحقن (اللي كتبت تارجته بإيدك في نفس يوم التقرير أو بعده مبيتغيرش).</li>
+      <li><b>تقرير الهندسية</b> <bdi dir="ltr">WD Dist Eng Activities</bdi>: منه تارجت آبار الـ Gas Lift (الـ <bdi dir="ltr">INJ. GAS</bdi> بتاع آخر تست)، دايمًا من أحدث تقرير. الفاكتور بيتكتب بالإيد من "بيانات البير" ومفيش شيت بيغيّره. والبرنامج بيقارنه بتقرير الإنتاج (الحالة والساعات والـ Lift gas والآبار اللي على الحفار). اللي مختلف بيسألك عليه، ومش بيقفل حاجة لوحده.</li>
       <li>وفي الآخر يقارن كله بالبرنامج ويطلعلك كل فرق، ومحدش بيتغير غير لما تدوس "اعتمد".</li></ul>
       <p class="mute" style="margin:0 0 10px">كل جدول بيأثر على الآبار اللي من نوعه بس. إخفاء البير مش بيحصل لوحده، ده من "بيانات البير".</p>
       <input type="file" id="rpf" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" multiple hidden>
       <button class="btn pen wide" data-act="repfile" ${RP && RP.busy ? 'disabled' : ''}>${ic('dl')} ${RP && RP.busy ? 'بيقرا الملفات…' : 'اختار الملفات'}</button></div>`;
     if (RP && RP.err) h += `<div class="banner">${esc(RP.err)}</div>`;
     if (RP && RP.rec) return h + repHtml(RP.rec, true) + '</main>' + tabs('settings');
+    if (canWells() && window.AVP) h += AVP.banner();   // what the approved report left to ask (a new well, a hidden one that ran)
     const days = Object.keys(S.reps || {}).sort().reverse(), d = V.rpd && S.reps[V.rpd] ? V.rpd : days[0];
     if (d) {
       if (days.length > 1) h += `<div class="stabs">${days.slice(0, 7).map(x => `<button class="stab ${x === d ? 'on' : ''}" data-act="go" data-v="rep" data-d="${x}">${esc(x.slice(5))}</button>`).join('')}</div>`;
@@ -2005,33 +2053,18 @@
     for (const a of P.ask) if (a.set) setEdit(a.w.id, 't', a.set);
     delete rec.ask; delete rec.xsAsk; delete rec.hrsAsk;
     const by = { by: S.me, byn: (me() || {}).name || '', t: Date.now() };
-    S.tests = S.tests || {}; for (const x of P.tests) { S.tests[x.w.id] = Object.assign({ d: x.d, bopd: x.bopd, bfpd: x.bfpd, wc: x.wc, gas: x.gas, src: x.src, day: P.day }, x.gw ? { gw: 1 } : {}, by); mark('wt|' + x.w.id); }
-    if (P.eng) { S.eng = S.eng || {}; S.eng[P.eng.d] = Object.assign({}, P.eng, by); mark('en|' + P.eng.d); for (const k of Object.keys(S.eng).sort().slice(0, -30)) delete S.eng[k]; }
-    for (const { w, r, from } of P.close) { const e = Object.assign({ id: uid(), w: w.id, s: from || s0, e: null, r: r.cause || 'SI', o: '', src: 'rep', rd: lab }, stampBy()); pushEv(e); audit(w.id, w.n, 'داون تايم', '', 'واقف في تقرير ' + lab, curDay()); }
-    for (const { w, e, at } of P.running) { const x = S.dt.find(y => y.id === e.id); if (!x || x.e != null) continue; x.e = Math.max(at, x.s); mark('e|' + x.id); audit(w.id, w.n, 'رجع اشتغل', x.r, 'شغال في تقرير ' + lab + ' · ' + hm(x.e), curDay()); }
-    for (const c of P.tg) setEdit(c.w.id, c.f, c.b || 0);
-    for (const c of P.hrs) {
-      const v = hrsPick(c); if (v == null) continue;
-      S.hfix = S.hfix || {}; const day = S.hfix[P.day] || (S.hfix[P.day] = {}), was = day[c.w.id];
-      day[c.w.id] = Object.assign({ h: v, rep: c.rep, app: c.app, c: c.r.cause || '', rd: lab }, by); mark(`hf|${P.day}|${c.w.id}`);
-      audit(c.w.id, c.w.n, 'ساعات التشغيل', was ? String(was.h) : String(c.app), String(v) + ' (من مقارنة تقرير ' + lab + ')', P.day);
-    }
-    // hours and causes for Avocet: kept from an earlier approval of the same day unless this one has them from as good a source
-    // (the gas tab before the production report before the engineering tests tab)
-    const old = (S.reps || {})[P.day], rank = x => ({ g: 3, p: 2, e: 1 })[x && x[2]] || 0, merge = (a, b) => { const o = Object.assign({}, a || {}); for (const k in b || {}) if (rank(b[k]) >= rank(o[k])) o[k] = b[k]; return o; };
-    rec.wh = merge(old && old.wh, P.wh); rec.whn = merge(old && old.whn, P.whn);
-    if (P.ord && (P.ord.wd || []).length) rec.ord = Object.assign({ file: (RP.files.find(f => f.kind === 'oil') || {}).name || '' }, P.ord); else if (old && old.ord) rec.ord = old.ord;
-    rec.t = Date.now(); S.reps = S.reps || {}; S.reps[P.day] = rec; mark('rp|' + P.day); S.ui.rpSeen = rec.t;
-    save(); RP = null; V.rpd = P.day; render(); window.scrollTo(0, 0); SYNC.run(false);
-    toast(rec.close.length || rec.running.length || rec.tg.length ? [rec.close.length ? `اتقفل ${rec.close.length} بير` : '', rec.running.length ? `رجع ${rec.running.length} بير شغال` : '', rec.tg.length ? `اتحدّث ${rec.tg.length} تارجت وفاكتور` : ''].filter(Boolean).join(' و') : 'اتحفظت المقارنة');
+    REPO.config.repResults(P, by, { lab, s0, ids: P.close.map(() => uid()), today: curDay() });   // the tests, the engineers' sheet, the stops closed and ended
+    for (const c of P.tg) setEdit(c.w.id, c.f, c.b || 0, 1);
+    REPO.config.repSave(P, rec, by, { lab, picks: P.hrs.map(c => hrsPick(c)), ordFile: (RP.files.find(f => f.kind === 'oil') || {}).name || '' });   // the hours picked, the report
+    save(); RP = null; V.rpd = P.day; rebuildWells(); render(); window.scrollTo(0, 0); SYNC.run(false);
+    toast(rec.close.length || rec.running.length || rec.tg.length ? [rec.close.length ? `اتقفل ${rec.close.length} بير` : '', rec.running.length ? `رجع ${rec.running.length} بير شغال` : '', rec.tg.length ? `اتحدّث ${rec.tg.length} تارجت` : ''].filter(Boolean).join(' و') : 'اتحفظت المقارنة');
   }
   // the admin deletes saved reports (the report and its comparison); the stops made from them stay
   function repDel(which) {
     if (!isAdmin()) return;
     const days = Object.keys(S.reps || {}).sort().reverse(), del = which === 'old' ? days.slice(1) : days.filter(x => x === which); if (!del.length) return;
     confirmBox(del.length > 1 ? `تمسح ${del.length} تقرير قديم ومقارناتهم؟ آخر تقرير (${days[0].slice(5)}) هيفضل.` : `تمسح تقرير ${del[0].slice(5)} ومقارنته؟`, 'امسح', () => {
-      for (const x of del) { delete S.reps[x]; mark('rp|' + x); }
-      audit('', 'التقارير', 'مسح تقرير', '', del.length > 1 ? `${del.length} تقرير (${del[del.length - 1]} لـ ${del[0]})` : del[0], curDay());
+      REPO.config.delReports(del, curDay());
       save(); V.rpd = null; render(); SYNC.run(false); toast(del.length > 1 ? `اتمسح ${del.length} تقرير` : 'اتمسح التقرير');
     });
   }
@@ -2046,18 +2079,24 @@
     copyText(text);
   }
   // ---------------- settings / admin ----------------
+  // light or dark, picked here and kept on this phone (theme.js); the phone's own setting changes nothing
+  function themeCard() {
+    if (!window.THEME) return ''; const t = THEME.get();
+    return `<div class="card"><h3 style="margin:0 0 8px">شكل البرنامج</h3><div class="seg thm">${[['light', 'sun', 'نهاري'], ['dark', 'moon', 'ليلي']].map(([k, i, l]) => `<button type="button" class="${t === k ? 'on' : ''}" aria-pressed="${t === k}" data-act="theme" data-v="${k}">${ic(i)} ${l}</button>`).join('')}</div></div>`;
+  }
   function vSettings() {
     const u = me(), q = S.uprof[u.u];
     let h = top('الإعدادات', 'نسخة ' + VERSION) + '<main class="wrap">';
+    if (window.HAND) { const net = V.st === 'net'; h += `<div class="stabs"><button class="stab ${net ? '' : 'on'}" data-act="go" data-v="settings">عام</button><button class="stab ${net ? 'on' : ''}" data-act="netoff">النت قاطع</button></div>`; if (net) return h + HAND.view() + '</main>' + tabs('settings'); }   // (everybody has the tab: handover.js)
     h += `<div class="card"><h3 style="margin:0 0 8px">${esc(u.name)}</h3><div class="kv"><b>اسم المستخدم</b><span dir="ltr">${esc(u.u)}</span><b>الرقم الوظيفي</b><span>${esc(u.emp || '—')}</span><b>الموبايل</b><span dir="ltr">${esc(u.phone || '—')}</span></div>
       ${q && q.st === 'wait' ? `<p class="banner info" style="margin:10px 0 0">طلب تعديل بياناتك مستني موافقة الأدمن.</p>` : q && q.st === 'no' ? `<p class="banner" style="margin:10px 0 0">الأدمن رفض طلب تعديل بياناتك اللي بعته. <button class="ib3 xs" data-act="profdis" aria-label="اقفل">×</button></p>` : ''}
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="pinchg">غيّر الباسورد</button>${isAdmin() ? '' : '<button class="btn" data-act="profreq">عدّل بياناتي</button>'}<button class="btn" data-act="logout">خروج</button></div></div>`;
-    h += bgCard();
+    h += themeCard() + bgCard();
     if (isAdmin()) { const n = nReqs(); h += `<div class="card"><h3 style="margin:0 0 8px">الأدمن</h3><div class="adm3"><button class="btn admb" data-act="go" data-v="users">${ic('users')}<span>المستخدمين</span>${n ? `<b class="nbdg">${n}</b>` : ''}</button><button class="btn admb" data-act="go" data-v="admin">${ic('gear')}<span>الآبار والإعدادات</span></button><button class="btn admb" data-act="go" data-v="audit">${ic('hist')}<span>سجل التعديلات</span></button></div><button class="btn wide" style="margin-top:8px" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button></div>`; }
     else if (canWells()) h += `<div class="card"><h3 style="margin:0 0 8px">المهندس</h3><div class="btns"><button class="btn pen" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button><button class="btn" data-act="go" data-v="admin">${ic('gear')} الآبار والإعدادات</button></div></div>`;
-    h += updCard();
+    h += updCard() + (window.LIVE ? LIVE.card() : '');
     if ((S.errs || []).length) h += `<div class="card"><h3 style="margin:0 0 6px">سجل الأخطاء (${S.errs.length})</h3><p class="mute" style="margin-top:0">التطبيق قابل مشكلة. ابعتلي السجل ده، وبعد ما يتبعت بيتمسح.</p><button class="btn wide" data-act="errsend">ابعت سجل الأخطاء</button></div>`;
-    h += `<div class="card"><h3 style="margin:0 0 6px">نسخة احتياطية</h3><p class="mute" style="margin-top:0">${SYNC.url() ? 'الداتا بتتبعت للشيت لوحدها. النسخة دي لو حبيت تحتفظ بملف على جنب.' : 'لحد ما الموبايل يتربط بالشيت، الداتا عليه بس. ابعت نسخة كل كام يوم.'}</p><button class="btn wide" data-act="backup">ابعت نسخة احتياطية</button></div>`;
+    h += `<div class="card"><h3 style="margin:0 0 6px">نسخة احتياطية</h3><p class="mute" style="margin-top:0">${SYNC.url() ? BKW('الداتا بتتبعت للشيت لوحدها. النسخة دي لو حبيت تحتفظ بملف على جنب.') : BKW('لحد ما الموبايل يتربط بالشيت، الداتا عليه بس. ابعت نسخة كل كام يوم.')}</p><button class="btn wide" data-act="backup">ابعت نسخة احتياطية</button></div>`;
     return h + '</main>' + tabs('settings');
   }
   // how far a reading may move from the last one before «متأكد؟»: per field a percent and a difference (both set: both passed)
@@ -2067,23 +2106,27 @@
   function farCard(bare) {
     const row = k => { const m = L.devLim(S.cfg, k), u = L.FIELDS[k].u; return `<div class="dvrow"><b dir="ltr">${esc(fname(k))}</b><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="p" value="${m.p > 0 ? m.p : ''}" placeholder="—"><span>%</span></label><label><input class="in" inputmode="decimal" data-devk="${k}" data-devp="a" value="${m.a > 0 ? m.a : ''}" placeholder="—"><span dir="ltr">${esc(u || 'فرق')}</span></label></div>`; };
     const top0 = bare ? '' : `<div class="card"><details id="devd"${DEVO ? ' open' : ''}><summary><h3 style="margin:0;display:inline">القراية البعيدة عن آخر قراية</h3></summary>`;
-    return `${top0}<p class="mute" style="margin:8px 0">لما الفني يقفل البير والرقم بعيد عن آخر قراية بالنسبة دي <b>أو</b> بالفرق ده (أيهم يحصل)، البرنامج يسأله «متأكد؟». سيب المربع فاضي لو مش عاوزه. الرقم اللي فيه صفر زيادة أو ناقص بيتسأل عنه دايمًا.</p><div class="dvhead"><span></span><span>نسبة</span><span>أو فرق</span></div>${DEV_LIST.map(row).join('')}${S.cfg.dev && Object.keys(S.cfg.dev).length ? '<button class="btn sm" style="margin-top:8px" data-act="devdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</details></div>'}`;
+    return `${top0}<p class="mute" style="margin:8px 0">لما الفني يقفل البير والرقم بعيد عن آخر قراية بالنسبة دي <b>أو</b> بالفرق ده (أيهم يحصل)، البرنامج يسأله «متأكد؟». سيب المربع فاضي لو مش عاوزه. الرقم اللي فيه صفر زيادة أو ناقص بيتسأل عنه دايمًا.</p><div class="dvhead"><span></span><span>نسبة</span><span>أو فرق</span></div>${DEV_LIST.filter(k => L.TYPE_ORDER.some(t => L.fieldsOf(t, S.cfg).includes(k))).map(row).join('')}${S.cfg.dev && Object.keys(S.cfg.dev).length ? '<button class="btn sm" style="margin-top:8px" data-act="devdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</details></div>'}`;
   }
   // the required fields (★) of each well type: the engineer or the admin taps a field to make it required or not
-  const reqOf = t => (S.cfg.req && Array.isArray(S.cfg.req[t]) ? S.cfg.req[t] : L.TYPES[t].req).filter(k => L.TYPES[t].f.includes(k));
+  const reqOf = t => (S.cfg.req && Array.isArray(S.cfg.req[t]) ? S.cfg.req[t] : L.TYPES[t].req).filter(k => L.fieldsOf(t, S.cfg).includes(k));
+  // the boxes the engineer shows or takes away on the wells' pages and on the survey sheet
+  const optList = () => L.TYPE_ORDER.flatMap(t => (L.TYPES[t].opt || []).map(k => [t, k, L.fieldsOf(t, S.cfg).includes(k)]));
+  const optCard = () => `<p class="mute" style="margin:0 0 8px">الخانة المخفية متظهرش عند حد في صفحة البير ولا في ورقة السيرفاي. اللي اتكتب فيها قبل كده بيفضل محفوظ.</p>` + optList().map(([t, k, on]) => `<div class="tbrow${on ? '' : ' off'}"><span class="nm" dir="ltr" style="text-align:right">${esc(t)} · ${esc(L.FIELDS[k].l)}</span><button class="btn sm${on ? ' pen' : ''}" data-act="optt" data-t="${t}" data-k="${k}" aria-pressed="${on}">${on ? 'ظاهرة' : 'مخفية'}</button></div>`).join('');
+  const optAcc = () => { const l = optList(), n = l.filter(x => !x[2]).length; return l.length ? acc('opt', `<bdi dir="ltr">${esc([...new Set(l.map(x => x[0]))].join(', '))}: ${esc(l.map(x => fname(x[1])).join(', '))}</bdi>${n ? ` · <bdi>${n} مخفية</bdi>` : ''}`, optCard()) : ''; };
   function reqCard(bare) {
     let h = `${bare ? '' : '<div class="card"><h3 style="margin:0 0 4px">الخانات الإجبارية <small class="mute">★</small></h3>'}<p class="mute" style="margin:0 0 8px">البير ياخد ✓ لما الخانات دي كلها تتكتب. دوس على الخانة تخليها إجبارية أو لأ. في الـ Gas Lift: DS وDiff للآبار اللي ليها فاكتور، وGas للقراية المباشرة.</p>`;
     for (const t of L.TYPE_ORDER) {
-      const T = L.TYPES[t], on = reqOf(t);
+      const T = { f: L.fieldsOf(t, S.cfg) }, on = reqOf(t);
       h += `<div class="rqrow"><b>${esc(TYPE_AR[t] || t)}</b><div class="rqcs">${T.f.filter(k => L.FIELDS[k].k !== 'csg').map(k => `<button type="button" class="rqc ${on.includes(k) ? 'on' : ''}" aria-pressed="${on.includes(k)}" data-act="rqt" data-t="${t}" data-k="${k}" dir="ltr">${esc(fname(k))}</button>`).join('')}</div></div>`;
     }
     return h + `${S.cfg.req && Object.keys(S.cfg.req).length ? '<button class="btn sm" style="margin-top:8px" data-act="rqdef">رجّع الافتراضي</button>' : ''}${bare ? '' : '</div>'}`;
   }
   /* the admin's and the engineer's page: the tools on top, then every part in a box that opens and closes (S.ui.acc keeps
      which are open); «افتح الكل» / «اقفل الكل» */
-  const ACC = [['wells', 'الآبار'], ['gen', 'الإعدادات العامة'], ['req', 'الخانات الإجبارية ★'], ['far', 'القراية البعيدة عن آخر قراية'], ['sheet', 'الربط بالشيت'], ['web', 'نسخة الآيفون والكمبيوتر']];
+  const ACC = () => [['wells', 'الآبار'], ['gen', 'الإعدادات العامة'], ['req', 'الخانات الإجبارية ★'], ['opt', 'إظهار وإخفاء خانات'], ['far', 'القراية البعيدة عن آخر قراية'], ['sheet', SB() ? 'الربط بالسيرفر' : 'الربط بالشيت'], ['web', 'نسخة الآيفون والكمبيوتر']];   // (a function: the backend is known when the page is drawn)
   function acc(k, sub, body) {
-    const open = S.ui.acc && S.ui.acc[k], t = (ACC.find(x => x[0] === k) || [, k])[1];
+    const open = S.ui.acc && S.ui.acc[k], t = (ACC().find(x => x[0] === k) || [, k])[1];
     return `<details class="acc" data-acc="${k}"${open ? ' open' : ''}><summary><span class="act"><b>${esc(t)}</b><small>${sub}</small></span><span class="chev">${ic('chev')}</span></summary><div class="accb">${body}</div></details>`;
   }
   function vAdmin() {
@@ -2095,12 +2138,11 @@
     const all = WELLS.filter(w => w.a === aid), ws = all.filter(w => !q || w.n.toUpperCase().includes(q)), nh = all.filter(w => w.hid).length;
     let b = `<div class="stabs">${SEED.areas.map(a => `<button class="stab ${a.id === aid ? 'on' : ''}" data-act="aarea" data-a="${a.id}">${esc(a.n)}</button>`).join('')}</div>
       <div class="search"><input id="aq" placeholder="دوّر على بير" value="${esc(V.q || '')}" dir="ltr"></div>
-      <p class="mute" style="margin:10px 0 0">"يظهر" يعني الفنيين يشوفوه في قايمة المنطقة. البير المخفي بيفضل بالداتا بتاعته وترجعه في أي وقت. تغيير النوع بيغيّر الخانات اللي الفني بيشوفها. ${SYNC.url() ? 'أي تغيير هنا بيوصل لكل الموبايلات أول ما يتبعت للشيت.' : 'التغيير هيوصل لكل الموبايلات لما الموبايل ده يتربط بالشيت.'}</p>
+      <p class="mute" style="margin:10px 0 0">"يظهر" يعني الفنيين يشوفوه في قايمة المنطقة. البير المخفي بيفضل بالداتا بتاعته وترجعه في أي وقت. تغيير النوع بيغيّر الخانات اللي الفني بيشوفها. ${SYNC.url() ? BKW('أي تغيير هنا بيوصل لكل الموبايلات أول ما يتبعت للشيت.') : BKW('التغيير هيوصل لكل الموبايلات لما الموبايل ده يتربط بالشيت.')}</p>
       ${canWells() ? `<button class="btn pen wide" style="margin:10px 0 8px" data-act="nwell">+ بير جديد في ${esc(areaOf(aid).n)}</button>` : ''}<p class="lab" style="margin:8px 0 0">بترتيب الطريق</p>`;
     b += ws.map(w => `<div class="arow"><div class="nm">${esc(w.n)}<small>${w.add ? 'بير جديد' : w.geo ? 'اتنسب بالإحداثيات' : 'من ورقة السيرفاي'}${(w.ch || []).length ? ' · كيميكال ' + w.ch.length : ''}</small></div>
       <select class="in tsel" data-type="${w.id}">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select>
-      <div class="tgi">${tg2(`data-int="${w.id}"`, w.int, 'متقطع', 'مستمر', 0)}</div>
-      <div class="tgv">${tg2(`data-vis="${w.id}"`, !w.hid, 'ظاهر', 'مخفي', 1)}</div>
+      ${w.int ? '<div class="tgv"><span class="tag int">متقطع: مخفي ولوحده</span></div>' : `<div class="tgv">${tg2(`data-vis="${w.id}"`, !w.hid, 'ظاهر', 'مخفي', 1)}</div>`}
       <button class="btn sm" data-act="wedit" data-w="${w.id}">تعديل</button></div>`).join('');
     h += acc('wells', `${esc(areaOf(aid).n)} · ${all.length} بير${nh ? ` · ${nh} مخفي` : ''}`, b);
     if (canWells()) {
@@ -2108,12 +2150,12 @@
       <div class="two" style="margin-top:10px"><div><label class="lab">تنبيه فرق الجاز عن التارجت %</label><input class="in" id="cg" inputmode="numeric" value="${S.cfg.gasDiffPct}"></div><div></div></div>
       <p class="lab" style="margin-top:12px">تنبيه الكيميكال تحت %</p><div class="cmins">${L.CHEMS.map(([c, n]) => `<label class="cmin"><bdi dir="ltr">${esc(n)}</bdi><input class="in" data-cmin="${c}" inputmode="numeric" value="${L.chemMin(S.cfg, c)}"></label>`).join('')}</div>
       <button class="btn pen wide" style="margin-top:12px" data-act="cfgsave">حفظ</button>`);
-      h += acc('req', `الخانات اللي لازم تتكتب عشان البير ياخد ✓${S.cfg.req && Object.keys(S.cfg.req).length ? ' · متعدلة' : ''}`, reqCard(true));
+      h += acc('req', `الخانات اللي لازم تتكتب عشان البير ياخد ✓${S.cfg.req && Object.keys(S.cfg.req).length ? ' · متعدلة' : ''}`, reqCard(true)) + optAcc();
       h += acc('far', `«متأكد؟» لما الرقم يبعد عن آخر قراية${S.cfg.dev && Object.keys(S.cfg.dev).length ? ' · متعدلة' : ''}`, farCard(true));
     }
-    if (isAdmin()) h += acc('sheet', SYNC.url() ? 'متربط' : 'مش متربط لسه', `<label class="lab">رابط الشيت (Web app URL)</label><input class="in" id="surl" dir="ltr" value="${esc(SYNC.url())}" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn pen wide" style="margin-top:8px" data-act="surlsave">حفظ وجرّب</button><p style="margin:10px 0 0" data-sync>${syncLine()}</p>`);
-    if (isAdmin() && SYNC.url() && !(window.CONFIG && CONFIG.web)) h += acc('web', 'لينك للي بيشتغل من آيفون أو كمبيوتر', `<p class="mute" style="margin:0 0 10px">ابعت اللينك ده للي عاوز يشتغل من آيفون أو كمبيوتر. بيفتح البرنامج مربوط بالشيت، وبيانات الآبار بتنزل بعد ما يفتحه. اللينك ده زي باسورد للشيت، متبعتوش غير لناس الشغل.</p>
-      <div class="btns"><button class="btn wa" data-act="weblinkshare">${ic('share')} ابعته</button><button class="btn" data-act="weblinkcopy">انسخ</button></div><p class="mute" style="margin:8px 0 0">${S.seedPub === SEED.version ? 'بيانات الآبار متحدثة على الشيت.' : 'بيانات الآبار هتتبعت للشيت مع أول إرسال.'}</p>`);
+    if (isAdmin()) h += acc('sheet', SYNC.url() ? 'متربط' : 'مش متربط لسه', `<label class="lab">${SB() ? 'رابط السيرفر (Edge Function URL)' : 'رابط الشيت (Web app URL)'}</label><input class="in" id="surl" dir="ltr" value="${esc(SYNC.url())}" placeholder="${SB() ? 'https://…supabase.co/functions/v1/api' : 'https://script.google.com/macros/s/…/exec'}"><button class="btn pen wide" style="margin-top:8px" data-act="surlsave">حفظ وجرّب</button><p style="margin:10px 0 0" data-sync>${syncLine()}</p>`);
+    if (isAdmin() && SYNC.url() && !(window.CONFIG && CONFIG.web)) h += acc('web', 'لينك للي بيشتغل من آيفون أو كمبيوتر', `<p class="mute" style="margin:0 0 10px">ابعت اللينك ده للي عاوز يشتغل من آيفون أو كمبيوتر. ${SB() ? 'بيفتح البرنامج مربوط بالسيرفر، وبيانات الآبار بتنزل بعد ما يفتحه. اللينك مفيهوش باسورد: كل واحد بيدخل بالاسم والباسورد بتوعه. ابعته لناس الشغل بس.' : 'بيفتح البرنامج مربوط بالشيت، وبيانات الآبار بتنزل بعد ما يفتحه. اللينك ده زي باسورد للشيت، متبعتوش غير لناس الشغل.'}</p>
+      <div class="btns"><button class="btn wa" data-act="weblinkshare">${ic('share')} ابعته</button><button class="btn" data-act="weblinkcopy">انسخ</button></div><p class="mute" style="margin:8px 0 0">${S.seedPub === SEED.version ? BKW('بيانات الآبار متحدثة على الشيت.') : BKW('بيانات الآبار هتتبعت للشيت مع أول إرسال.')}</p>`);
     return h + '</main>' + tabs('settings');
   }
 
@@ -2122,17 +2164,16 @@
     const b = (v, l) => `<button type="button" class="${!!on === v ? 'on' : ''}" aria-pressed="${!!on === v}" data-act="tg2" data-v="${v ? 1 : 0}">${l}</button>`;
     return `<span class="tg2"><input type="checkbox" ${attr} ${on ? 'checked' : ''} hidden>${first ? b(true, yes) + b(false, no) : b(false, no) + b(true, yes)}</span>`;
   }
-  function setEdit(id, k, val) {
+  function setEdit(id, k, val, rep) {   // rep: the value is a report's, not typed
     if (!canWells()) return;
-    const e = S.cfg.edits[id] || (S.cfg.edits[id] = {}); const base = SEED.wells.find(w => w.id === id) || (S.cfg.newWells || {})[id] || {}; const old = WBY[id] ? WBY[id][k] : undefined;
-    const OBJ = { ch: [], ci: {}, cr: {}, ll: null }, same = k in OBJ ? JSON.stringify(base[k] || OBJ[k]) === JSON.stringify(val || OBJ[k]) : (base[k] || 0) === (val || 0);
-    if (same) delete e[k]; else e[k] = val; const u = me(); e.by = S.me; e.byn = u ? u.name : ''; e.at = Date.now(); // not stampBy(): its "t" is the type here
-    if (!EDITK.some(x => x in e)) delete S.cfg.edits[id]; mark('cw|' + id);
+    const base = SEED.wells.find(w => w.id === id) || (S.cfg.newWells || {})[id] || {}; const old = WBY[id] ? WBY[id][k] : undefined;
     const lab = { hid: 'يظهر للفنيين', int: 'تشغيل متقطع', t: 'النوع', r: 'مكانه في ترتيب الطريق', ch: 'الكيميكال', k: 'Factor', tg: 'التارجت', m: 'العداد', ci: 'مكان حقن الكيميكال', cr: 'معدل استهلاك الكيميكال', g: 'المولد', ll: 'المكان (الإحداثيات)' }[k];
     const fmt = v => k === 'hid' ? (v ? 'مخفي' : 'يظهر') : k === 'int' ? (v ? 'أيوه' : 'لأ') : k === 'ch' ? (v || []).map(c => L.CHEM_N[c] || c).join('، ')
       : k === 'ci' ? Object.entries(v || {}).map(([c, p]) => `${L.CHEM_N[c] || c} ${L.CHEM_PT[p] || p}`).join('، ') : k === 'cr' ? Object.entries(v || {}).map(([c, x]) => `${L.CHEM_N[c] || c} ${x} لتر/يوم`).join('، ') : k === 'g' ? GEN_N[v || ''] : k === 'll' ? (Array.isArray(v) ? `${v[1]}, ${v[0]}` : '—') : v;
-    if (k === 'r') audit(id, WBY[id] ? WBY[id].n : id, lab, '', 'اتنقل', curDay()); else audit(id, WBY[id] ? WBY[id].n : id, lab, fmt(old), fmt(val), curDay());
-    rebuildWells(); save();
+    REPO.config.setEdit(id, k, val, { base, keys: EDITK, refn: WBY[id] ? WBY[id].n : id, f: lab, a: k === 'r' ? '' : fmt(old), b: k === 'r' ? 'اتنقل' : fmt(val), day: curDay(), also: k === 'tg' && !rep && WBY[id] && WBY[id].t === 'WIW' ? { tgd: curDay() } : null });   // (the data layer: data/repo_config.js)
+    rebuildWells(); if (window.AVP) AVP.edited(id, k, val);   // (a well that is hidden stays in Avocet as it is now)
+    if ((k === 'k' || k === 'tg' || k === 'm') && WBY[id]) REPO.config.restampReading(curDay(), WBY[id]);
+    save();
   }
   // the admin: where a well comes in the route, its chemicals, a new well
   function rAfter(aid, afterId, selfId) {
@@ -2150,7 +2191,8 @@
     const sw = (k, on, l, yes, no, first) => `<div class="tgl"><span class="lab">${l}</span>${tg2(`id="${k}"`, on, yes, no, first)}</div>`;
     modal(`<h3>${esc(w.n)} <small class="mute">بيانات البير</small></h3>
       <div class="two"><div><label class="lab">النوع</label><select class="in" id="wbt">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select></div>
-      <div class="wbsw">${sw('wbv', !w.hid, 'يظهر للفنيين', 'ظاهر', 'مخفي', 1)}${sw('wbi', w.int, 'التشغيل', 'متقطع', 'مستمر', 0)}</div></div>
+      <div class="wbsw">${w.int ? '<p class="mute" style="margin:26px 2px 0">بير متقطع: مخفي عن الفنيين والبرنامج بيعكسه لوحده. عشان تشيله من المتقطع: «الآبار المتقطعة» في صفحة إرسال الداتا.</p>' : sw('wbv', !w.hid, 'يظهر للفنيين', 'ظاهر', 'مخفي', 1)}</div></div>
+      ${window.AVP ? AVP.wellBit(w) : ''}
       <div id="wbx"></div>
       <label class="lab" style="margin-top:12px">المولد</label><select class="in" id="wbgen">${GENS.map(([k, n]) => `<option value="${k}" ${(w.g || '') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
       <p class="mute" style="margin:4px 2px 0">Mantrac وخالدة: ديزل وتانك. Power House أو مفيش مولد: مفيش ديزل ولا تانكات للبير.</p>
@@ -2163,21 +2205,39 @@
   function wbType() {
     const w = WBY[MW], t = $('#wbt').value, x = $('#wbx'); if (!x || !w) return;
     const v = k => w.t === t && w[k] != null ? w[k] : '';
-    x.innerHTML = t === 'GL' ? `<div class="two" style="margin-top:10px"><div><label class="lab">التارجت <em>MMSCFD</em></label><input class="in" id="wbg" inputmode="decimal" dir="ltr" value="${esc(v('tg'))}"></div><div><label class="lab">Factor <em>(فاضي = قراية مباشرة)</em></label><input class="in" id="wbk" inputmode="decimal" dir="ltr" value="${esc(w.t === t && w.k > 0 ? w.k : '')}"></div></div><label class="lab" style="margin-top:10px">العداد</label><input class="in" id="wbm" dir="ltr" value="${esc(v('m'))}" placeholder="Barton / Scanner">`
+    x.innerHTML = t === 'GL' ? `<div class="two" style="margin-top:10px"><div><label class="lab">التارجت <em>MMSCFD</em></label><input class="in" id="wbg" inputmode="decimal" dir="ltr" value="${esc(v('tg'))}"></div><div><label class="lab">العداد</label>${meterSel('wbm', v('m'))}</div></div><div id="wbkx">${factorBox('wbk', w.t === t && w.k > 0 ? w.k : '', lastK(w))}</div><p class="mute" id="wbmh" style="margin:6px 2px 0"></p>`
       : t === 'WIW' ? `<label class="lab" style="margin-top:10px">التارجت <em>BWPD</em></label><input class="in" id="wbg" inputmode="decimal" dir="ltr" value="${esc(v('tg'))}">
         <div class="tgl" style="margin-top:10px"><span class="lab">عداد الحقن</span>${tg2('id="wbsc"', !(w.t === t && w.m === L.NOSCAN), 'سكانر', 'مفيش سكانر', 1)}</div>` : '';
+    if (t === 'GL') meterPick('wbm', 'wbk');
+  }
+  /* the meter of a gas lift well is picked from the list (L.METERS); what is picked says if the factor is there: a scanner reads the gas itself (no
+     factor), Barton needs one, a disconnected one may keep its own. A well that has none of them yet (or an old text) keeps that as its first choice. */
+  const METER_AR = { read: 'الفني بيكتب قراية الجاز من السكانر على طول، من غير فاكتور.', calc: 'الفني بيكتب DS وDiff، والبرنامج بيحسب الجاز بالفاكتور.', off: 'السكانر مفصول: مفيش قراية جاز مطلوبة من الفني.', '': 'من غير نوع: لو فيه فاكتور البرنامج بيحسب، ولو مفيش تبقى قراية مباشرة.' };
+  const meterSel = (id, m) => { const cur = L.meterOf(m), known = L.METERS.some(x => x[0] === cur); return `<select class="in" id="${id}">${known ? '' : `<option value="${esc(cur)}" selected>${esc(cur || 'مش متحدد')}</option>`}${L.METERS.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select>`; };
+  const factorBox = (id, k, last) => `<label class="lab" style="margin-top:10px">Factor <em id="${id}h"></em></label><input class="in" id="${id}" inputmode="decimal" dir="ltr" value="${esc(k)}" placeholder="${last > 0 ? 'آخر فاكتور ' + esc(last) : ''}">`;
+  const lastK = w => { const b = SEED.wells.find(x => x.id === w.id) || (S.cfg.newWells || {})[w.id] || {}; return b.k > 0 && b.k !== w.k ? b.k : 0; };
+  function meterPick(mid, kid) {
+    const f = () => { const how = L.meterHow($('#' + mid).value), h = $('#' + mid + 'h'); $('#' + kid + 'x').hidden = how === 'read'; $('#' + kid + 'h').textContent = how === 'calc' ? '(لازم)' : '(لو بيتحسب)'; if (h) h.textContent = METER_AR[how]; };
+    $('#' + mid).onchange = f; f();
+  }
+  // the meter and the factor of the box: { m, k }, or null (and it is said) when Barton has no factor or the factor is no number
+  function meterRead(mid, kid) {
+    const m = $('#' + mid).value, how = L.meterHow(m), s = L.normNum($('#' + kid).value).trim(), k = how === 'read' || s === '' ? 0 : L.toNum(s);
+    if (k == null || k < 0) { toast('اكتب أرقام صح'); return null; }
+    if (how === 'calc' && !(k > 0)) { toast('اكتب الفاكتور بتاع الـ Barton'); $('#' + kid).focus(); return null; }
+    return { m, k };
   }
   function wellEditOk() {
     const w = WBY[MW]; if (!w) return closeModal();
     const num = id => { const el = $('#' + id); if (!el) return undefined; const x = L.normNum(el.value).trim(); return x === '' ? 0 : L.toNum(x); };
-    const t = $('#wbt').value, tg = num('wbg'), k = num('wbk'), m = $('#wbm') ? $('#wbm').value.trim() : $('#wbsc') ? ($('#wbsc').checked ? '' : L.NOSCAN) : undefined;
-    if ((tg !== undefined && (tg == null || tg < 0)) || (k !== undefined && (k == null || k < 0))) return toast('اكتب أرقام صح');
+    const t = $('#wbt').value, tg = num('wbg'), mk = $('#wbm') ? meterRead('wbm', 'wbk') : {}; if (!mk) return;
+    const k = mk.k, m = $('#wbm') ? mk.m : $('#wbsc') ? ($('#wbsc').checked ? '' : L.NOSCAN) : undefined;
+    if (tg !== undefined && (tg == null || tg < 0)) return toast('اكتب أرقام صح');
     const ch = [...document.querySelectorAll('[data-wch]:checked')].map(x => x.dataset.wch);
     const ws = WELLS.filter(x => x.a === w.a), i = ws.findIndex(x => x.id === w.id), prevId = i > 0 ? ws[i - 1].id : '__first', sel = WP.sel[0] || prevId;
-    const hid = $('#wbv').checked ? 0 : 1, int = $('#wbi').checked ? 1 : 0;
+    const hid = !$('#wbv') ? (w.hid ? 1 : 0) : $('#wbv').checked ? 0 : 1;
     if (t !== w.t) setEdit(w.id, 't', t);
     if (hid !== (w.hid ? 1 : 0)) setEdit(w.id, 'hid', hid);
-    if (int !== (w.int ? 1 : 0)) setEdit(w.id, 'int', int);
     if (tg !== undefined && tg !== (w.tg || 0)) setEdit(w.id, 'tg', tg || 0);
     if (k !== undefined && k !== (w.k || 0)) setEdit(w.id, 'k', k || 0);
     if (m !== undefined && m !== (w.m || '')) setEdit(w.id, 'm', m);
@@ -2190,9 +2250,9 @@
   }
   function wellDel() {
     const w = WBY[MW]; if (!w || !w.add) return;
-    confirmBox(`تمسح ${w.n}؟ القرايات اللي اتسجلت عليه هتفضل في الشيت.`, 'امسح', () => {
-      delete S.cfg.newWells[w.id]; mark('nw|' + w.id); if (S.cfg.edits[w.id]) { delete S.cfg.edits[w.id]; mark('cw|' + w.id); }
-      audit(w.id, w.n, 'مسح بير جديد', '', 'اتمسح', curDay()); rebuildWells(); save(); render(); toast('اتمسح');
+    const on = window.WF ? wfNet().inj.filter(i => i[3] === w.id).map(i => WBY[i[0]].n) : [], grp = on.length && wfNet().group(w.id);
+    confirmBox(BKW(`تمسح ${w.n}؟ القرايات اللي اتسجلت عليه هتفضل في الشيت.`) + (on.length ? (grp ? ' آبار الحقن اللي بتاخد منه هتبقى على المصدر التاني اللي معاه: ' : ' آبار الحقن اللي بتاخد منه هتبقى من غير مصدر لحد ما تحطها على مصدر تاني: ') + on.join('، ') + '.' : ''), 'امسح', () => {
+      REPO.config.delWell(w.id, w.n, curDay()); rebuildWells(); save(); render(); toast('اتمسح');
     });
   }
   let NWREP = null;   // the new well comes from a report's list (its name, its type)
@@ -2213,9 +2273,10 @@
   }
   function nwType() {
     const t = $('#nwt').value, x = $('#nwx'); if (!x) return;
-    x.innerHTML = t === 'GL' ? `<div class="two" style="margin-top:10px"><div><label class="lab">Factor <em class="mute">(لو بيتحسب)</em></label><input class="in" id="nwk" inputmode="decimal" dir="ltr"></div><div><label class="lab">التارجت MMSCFD</label><input class="in" id="nwg" inputmode="decimal" dir="ltr"></div></div>`
+    x.innerHTML = t === 'GL' ? `<div class="two" style="margin-top:10px"><div><label class="lab">التارجت <em>MMSCFD</em></label><input class="in" id="nwg" inputmode="decimal" dir="ltr"></div><div><label class="lab">العداد</label>${meterSel('nwm', '')}</div></div><div id="nwkx">${factorBox('nwk', '', 0)}</div><p class="mute" id="nwmh" style="margin:6px 2px 0"></p>`
       : t === 'WIW' ? `<label class="lab" style="margin-top:10px">التارجت BWPD <em class="mute">(اختياري)</em></label><input class="in" id="nwg" inputmode="decimal" dir="ltr">`
       : t === 'ESP' || t === 'SRP' ? '<p class="mute" style="margin:8px 0 0">هيتعمله خانة ديزل لوحده.</p>' : '';
+    if (t === 'GL') meterPick('nwm', 'nwk');
   }
   function parseLL(raw) { // "lat, lon" -> [lon, lat]
     const s = String(raw || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').trim(); if (!s) return null;
@@ -2232,12 +2293,11 @@
     const ll = parseLL($('#nwll').value); if (ll === false) return toast('الإحداثيات: خط العرض وبعده خط الطول، زي 29.79138, 28.55316');
     const num = id => { const el = $('#' + id); return el ? L.toNum(L.normNum(el.value)) : null; };
     const id = 'n-' + uid(), r = rAfter(aid, WP.sel[0] || '__first', null), o = Math.max(9000, ...WELLS.filter(w => w.a === aid).map(w => w.o || 0)) + 10;
-    const w = { id, n, a: aid, t, sec: L.TYPES[t].n, o, r, add: 1, by: S.me, byn: me() ? me().name : '', at: Date.now() };
+    const w = { id, n, a: aid, t, sec: L.TYPES[t].n, o, r };
     if (ll) w.ll = ll;
-    if (t === 'GL') { const k = num('nwk'), g = num('nwg'); if (k) w.k = k; if (g) w.tg = g; }
+    if (t === 'GL') { const mk = meterRead('nwm', 'nwk'), g = num('nwg'); if (!mk) return; if (mk.m) w.m = mk.m; if (mk.k) w.k = mk.k; if (g) w.tg = g; }
     if (t === 'WIW') { const g = num('nwg'); if (g) w.tg = g; }
-    S.cfg.newWells = S.cfg.newWells || {}; S.cfg.newWells[id] = w; mark('nw|' + id);
-    audit(id, n, 'بير جديد', '', `${areaOf(aid).n} · ${t}`, curDay());
+    REPO.config.addWell(w, areaOf(aid).n, curDay());
     rebuildWells(); save(); closeModal();
     if (NWREP && RP && RP.files) { NWREP = null; repPlanNow(); }   // the report's comparison again: the well is the app's now
     render(); toast('اتضاف البير');
@@ -2248,22 +2308,36 @@
     h += list.length ? list.map(x => `<div class="alog"><b>${esc(x.refn || x.ref)}</b> · ${esc(x.f || '')}: ${esc(x.a ?? '')} ← ${esc(x.b ?? '')}<br><span class="mute">${L.stamp(x.ts)} · ${esc(x.byn || x.by || '')}${x.why ? ' · السبب: ' + esc(x.why) : ''}</span></div>`).join('') : '<p class="empty">مفيش تعديلات لسه</p>';
     return h + '</div></main>' + tabs('settings');
   }
-  async function backup() { const bytes = new TextEncoder().encode(JSON.stringify({ app: 'well-survey', version: VERSION, at: new Date().toISOString(), state: S })); await shareFile(`well-survey-backup_${curDay()}.json`, bytes, 'application/json'); }
+  // the file goes by chat / mail: it carries the data, never what lets somebody in (the phone's card, the notification token, anybody's password hash, the activation codes)
+  function backupState() {
+    const c = JSON.parse(JSON.stringify(S));
+    if (c.sync) for (const f of ['tok', 'push', 'adm', 'dev', 'url', 'at']) delete c.sync[f];
+    for (const u in c.users || {}) delete c.users[u].ph;
+    delete c.ucode;
+    return c;
+  }
+  async function backup() { const bytes = new TextEncoder().encode(JSON.stringify({ app: 'well-survey', version: VERSION, at: new Date().toISOString(), state: backupState() })); await shareFile(`well-survey-backup_${curDay()}.json`, bytes, 'application/json'); }
 
   // ---------------- modal helpers ----------------
-  function modal(html) { modalEl.innerHTML = `<div class="mcard" role="dialog" aria-modal="true">${html}</div>`; modalEl.hidden = false; const f = modalEl.querySelector('input,select'); if (f) setTimeout(() => f.focus(), 50); }
+  function modal(html) { modalEl.innerHTML = `<div class="mcard" role="dialog" aria-modal="true">${html}</div>`; modalEl.hidden = false; const f = modalEl.querySelector('[data-nofocus]') ? null : modalEl.querySelector('input,select'); if (f) setTimeout(() => f.focus(), 50); }   // (data-nofocus: a long box to read first: no keyboard over it)
   function closeModal() { modalEl.hidden = true; modalEl.innerHTML = ''; MCB = null; }
   let MCB = null;
   function confirmBox(msg, ok, cb) { MCB = cb; modal(`<p style="font-size:17px;margin:4px 0 12px">${esc(msg)}</p><div class="btns"><button class="btn" data-act="mclose">لأ</button><button class="btn danger" data-act="mok">${esc(ok)}</button></div>`); }
   function askText(title, ph, cb) { MCB = () => { const v = ($('#mt').value || '').trim(); if (!v) return toast('اكتب السبب'); closeModal(); cb(v); }; modal(`<h3>${esc(title)}</h3><input class="in" id="mt" placeholder="${esc(ph)}"><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mok">تمام</button></div>`); }
 
   // ---------------- render + events ----------------
+  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
+  // the list under a search box, drawn again without touching the box: the keyboard stays, and a word it is still writing is not cut
+  function drawUnder(t) {
+    const box = t.closest('.search'), d = document.createElement('div'); d.innerHTML = viewHtml(V.v); const n = d.querySelector('#' + t.id), nb = n && n.closest('.search'); if (!box || !nb) return;
+    while (box.nextSibling) box.nextSibling.remove(); while (nb.nextSibling) box.parentNode.appendChild(nb.nextSibling);
+  }
   function render() {
     if (!me()) { stopGeo(); app.innerHTML = vLogin(); return; }
     if (isPending(me())) { stopGeo(); WAITING = true; app.innerHTML = vWait(); return; }
     if (!(V.v === 'area' && (V.tab || 'wells') === 'wells' && S.ui.mode === 'map')) stopGeo();
     const v = V.v;
-    app.innerHTML = window.ADMX && ADMX.has(v) ? ADMX.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? vRep() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? vUsers() : vHome();
+    app.innerHTML = viewHtml(v);
     if (v === 'pmail') pmFit();
   }
   let WAITING = false; // the waiting screen of a new account was shown
@@ -2274,32 +2348,31 @@
     if (st.auth === 'locked') return `<div class="banner bad">حسابك اتقفل بعد ${TRIES} محاولات غلط في الباسورد. الداتا محفوظة على الموبايل وهتتبعت أول ما الأدمن يفتح الحساب.${adminPhone() && !isAdmin() ? waA(adminPhone(), msg + '\nالحساب اتقفل، محتاج تفتحه.', 'كلّم الأدمن', 'sm') : ''}</div>`;
     if (st.auth === 'stopped') return `<div class="banner bad">الموبايل ده متوقف من الأدمن، والداتا مش بتتبعت. ${adminPhone() && !isAdmin() ? waA(adminPhone(), msg + '\nالموبايل اتوقف، محتاج ترجّعه.', 'كلّم الأدمن', 'sm') : ''}</div>`;
     if (st.card && !st.auth) return '';
-    return `<div class="card cardok"><h3 style="margin:0 0 6px">أكّد الباسورد مرة واحدة</h3><p class="mute" style="margin:0 0 8px">${st.auth === 'login' ? 'الداتا مش بتتبعت لحد ما تكتب الباسورد.' : 'عشان الأمان، الموبايل ده ياخد كارنيه خاص بيه من الشيت.'} محتاج نت.</p>${pinIn('cfp')}<button class="btn pen wide" data-act="cardok">تأكيد</button></div>`;
+    return `<div class="card cardok"><h3 style="margin:0 0 6px">أكّد الباسورد مرة واحدة</h3><p class="mute" style="margin:0 0 8px">${st.auth === 'login' ? 'الداتا مش بتتبعت لحد ما تكتب الباسورد.' : BKW('عشان الأمان، الموبايل ده ياخد كارنيه خاص بيه من الشيت.')} محتاج نت.</p>${pinIn('cfp')}<button class="btn pen wide" data-act="cardok">تأكيد</button></div>`;
   }
   async function cardOk() {
     const k = L.normNum((($('#cfp') || {}).value || '').trim()); if (!/^\d{4}$/.test(k)) return toast('الباسورد 4 أرقام');
-    const b = $('[data-act=cardok]'); busyBtn(b, 'بيتأكد من الشيت…'); let r;
+    const b = $('[data-act=cardok]'); busyBtn(b, BKW('بيتأكد من الشيت…')); let r;
     try { r = await SYNC.authOp('login', { idf: S.me, pin: k }); } catch (e) { busyBtn(b, ''); return toast('مفيش نت. جرّب تاني لما يبقى فيه نت'); }
     busyBtn(b, ''); const p = $('#cfp'); if (p) p.value = '';
     if (r.ok) { putUsers(r.users); save(); render(); return toast('تمام، الموبايل ده بقى معاه كارنيه'); }
     if (r.err === 'locked') return lockedBox(S.me);
     if (r.err === 'pin') return toast('الباسورد غلط' + leftTxt(r.left));
-    if (r.err === 'nouser') return toast('الشيت لسه ميعرفش حسابك. جرّب تاني بعد شوية');
+    if (r.err === 'nouser') return toast(BKW('الشيت لسه ميعرفش حسابك. جرّب تاني بعد شوية'));
     if (r.err === 'stopped') return toast('الموبايل ده متوقف من الأدمن');
+    if (r.err === 'admdev') return toast('الموبايل ده بتاع الأدمن. استخدم موبايلك');
     return toast('مقدرش: ' + r.err);
   }
   // the admin: the devices that talk to the sheet, the locked accounts, the old shared key
   function devCard() {
     if (!SYNC.url()) return '';
     const ai = SYNC.admInfo(), nm = u => (S.users[u] && S.users[u].name) || u;
-    if (!ai) return `<section class="sec"><h3>الأجهزة والدخول</h3><p class="mute">هتظهر هنا بعد ما تأكّد الباسورد على موبايلك ويتصل بالشيت.</p></section>`;
+    if (!ai) return `<section class="sec"><h3>الأجهزة والدخول</h3><p class="mute">هتظهر هنا بعد ما تأكّد الباسورد على موبايلك ${BKW('ويتصل بالشيت')}.</p></section>`;
     const devs = (ai.devs || []).slice().sort((a, b) => b.last - a.last), mine = S.sync && S.sync.dev, now = Date.now();
-    const old = devs.filter(d => d.old && d.st !== 'stop' && now - d.last < 30 * 864e5);
     let h = `<section class="sec"><h3>الأجهزة والدخول <small>${devs.length}</small></h3>`;
     h += (ai.locked || []).map(u => `<div class="urow"><div class="nm"><b>${esc(nm(u))}</b> <span class="tag bad">مقفول</span><small>${TRIES} محاولات غلط في الباسورد</small></div><div class="uact"><button class="btn sm pen" data-act="unlock" data-u="${esc(u)}">افتح الحساب</button></div></div>`).join('');
     const seen = (S.ui.sec || {}).devs || {}, isNew = d => S.ui.sec && d.dev !== mine && !d.old && (seen[d.dev] === undefined || d.users.some(u => !String(seen[d.dev]).split(',').includes(u)));
     h += devs.map(d => `<div class="urow"><div class="nm"><b>${esc(d.users.map(nm).join('، ') || 'من غير اسم')}</b>${isNew(d) ? ' <span class="tag new">جديد</span>' : ''}${d.st === 'stop' ? ' <span class="tag bad">متوقف</span>' : d.old ? ' <span class="tag">من غير كارنيه</span>' : ''}${d.dev === mine ? ' <span class="tag">الموبايل ده</span>' : ''}<small>${d.app ? 'نسخة ' + esc(d.app) + ' · ' : ''}آخر اتصال من ${sinceTxt(d.last)}</small></div><div class="uact">${d.dev === mine ? '' : `<button class="btn sm" data-act="devst" data-d="${esc(d.dev)}" data-s="${d.st === 'stop' ? 'ok' : 'stop'}">${d.st === 'stop' ? 'رجّعه' : 'وقّفه'}</button>`}</div></div>`).join('');
-    h += `<div class="card" style="margin-top:8px"><b>الدخول القديم من غير كارنيه: ${ai.legacy ? 'مفتوح' : 'مقفول'}</b><p class="mute" style="margin:4px 0 8px">${ai.legacy ? (old.length ? `${old.length === 1 ? 'جهاز واحد لسه شغال' : old.length + ' أجهزة لسه شغالة'} من غير كارنيه. لما كله ياخد كارنيه اقفله.` : 'كل الأجهزة اللي اتصلت آخر شهر معاها كارنيه. تقدر تقفله.') : 'أي جهاز من غير كارنيه مش هيبعت ولا يستلم لحد ما صاحبه يكتب الباسورد.'}</p><button class="btn ${ai.legacy ? 'pen' : ''}" data-act="legacy" data-s="${ai.legacy ? 0 : 1}">${ai.legacy ? 'اقفل الدخول القديم' : 'افتحه تاني'}</button></div>`;
     return h + `<p class="mute">الكارنيه بيتجدد لوحده كل شهر. الجهاز اللي يغيب 3 شهور لازم صاحبه يكتب الباسورد تاني.</p></section>`;
   }
   // the admin: an account locked after wrong passwords, a new device (or a new person on a device): a warning once, a banner until he looks
@@ -2340,11 +2413,9 @@
   function devAct(b) {
     const ai = SYNC.admInfo(), now = Date.now(), act = b.dataset.act;
     if (act === 'unlock') { const u = b.dataset.u, nm = (S.users[u] && S.users[u].name) || u;
-      return confirmBox(`تفتح حساب ${nm}؟`, 'افتح', () => { S.locks = S.locks || {}; S.locks[u] = { on: 0, n: 0, t: now, by: S.me }; mark('lk|' + u); if (ai) ai.locked = (ai.locked || []).filter(x => x !== u); audit('user', u, 'فتح الحساب', 'مقفول', 'مفتوح', curDay()); save(); render(); SYNC.run(false); toast('اتفتح'); }); }
+      return confirmBox(`تفتح حساب ${nm}؟`, 'افتح', () => { REPO.accounts.unlock(u, now, curDay()); if (ai) ai.locked = (ai.locked || []).filter(x => x !== u); save(); render(); SYNC.run(false); toast('اتفتح'); }); }
     if (act === 'devst') { const d = b.dataset.d, stp = b.dataset.s === 'stop', v = ai && (ai.devs || []).find(x => x.dev === d), who = v ? v.users.map(u => (S.users[u] && S.users[u].name) || u).join('، ') : '';
-      return confirmBox(stp ? `توقّف موبايل ${who}؟ مش هيبعت ولا يستلم لحد ما ترجّعه.` : `ترجّع موبايل ${who}؟`, stp ? 'وقّفه' : 'رجّعه', () => { S.devst = S.devst || {}; S.devst[d] = { st: stp ? 'stop' : 'ok', t: now, by: S.me }; mark('dv|' + d); if (v) v.st = stp ? 'stop' : 'ok'; audit('user', d, 'جهاز', stp ? 'شغال' : 'متوقف', stp ? 'متوقف' : 'شغال', curDay(), who); save(); render(); SYNC.run(false); }); }
-    if (act === 'legacy') { const open = b.dataset.s === '1';
-      return confirmBox(open ? 'تفتح الدخول القديم من غير كارنيه تاني؟' : 'تقفل الدخول القديم؟ أي موبايل أو لينك من غير كارنيه مش هيبعت ولا يستلم لحد ما صاحبه يكتب الباسورد.', open ? 'افتحه' : 'اقفله', () => { S.sec = { legacy: open, t: now, by: S.me }; mark('sec'); if (ai) ai.legacy = open; audit('user', 'sec', 'الدخول القديم', open ? 'مقفول' : 'مفتوح', open ? 'مفتوح' : 'مقفول', curDay()); save(); render(); SYNC.run(false); }); }
+      return confirmBox(stp ? `توقّف موبايل ${who}؟ مش هيبعت ولا يستلم لحد ما ترجّعه.` : `ترجّع موبايل ${who}؟`, stp ? 'وقّفه' : 'رجّعه', () => { REPO.accounts.setDevice(d, stp, now, who, curDay()); if (v) v.st = stp ? 'stop' : 'ok'; save(); render(); SYNC.run(false); }); }
   }
   function go(v, extra) { V = Object.assign({ v }, extra || {}); render(); window.scrollTo(0, 0); }
 
@@ -2371,9 +2442,8 @@
       }
       case 'mfsend': {
         const m = mfOf(V.m); if (!m || !canPlan()) return closeModal(); const ap = mfApproved(m), ch = MF.diff(m, ap.v, mfTry(m)); if (!Object.keys(ch).length) return closeModal();
-        const u = me(), id = 'q' + uid(); S.mfq = S.mfq || {};
-        S.mfq[id] = { id, m: m.id, ch, base: ap.t, note: (($('#mfnote') || {}).value || '').trim().slice(0, 300), by: S.me, byn: u ? u.name : '', t: Date.now(), st: 'p' }; mark('mq|' + id);
-        audit('mfd|' + m.id, m.n, 'طلب تغيير البلوف', '', Object.keys(ch).map(k => `${k} ${ch[k]}`).join('، '), curDay());
+        const id = 'q' + uid();
+        REPO.config.requestManifold({ id, m, ch, base: ap.t, note: (($('#mfnote') || {}).value || '').trim().slice(0, 300) }, curDay());
         closeModal(); save(); render(); SYNC.run(false); return toast('الطلب اتبعت للأدمن');
       }
       case 'mfok': { const m = mfOf(V.m); if (!m || !isAdmin()) return; const n = Object.keys(MF.diff(m, mfApproved(m).v, mfTry(m))).length; return confirmBox(`تعتمد ${n === 1 ? 'البلف ده' : n + ' بلوف'}؟ ده هيبقى الوضع عند كل الموبايلات.`, 'اعتمد', () => mfApply(m, mfTry(m))); }
@@ -2381,11 +2451,12 @@
       case 'mfqok': { const m = mfOf(V.m), q = (S.mfq || {})[b.dataset.q]; if (!m || !q || !isAdmin() || q.st !== 'p') return; const ap = mfApproved(m);
         return confirmBox(`توافق على طلب ${q.byn || ''}؟${q.base !== ap.t ? ' البلوف في الموقع اتغيرت بعد الطلب، والطلب هيتطبق على الوضع الحالي.' : ''}`, 'وافق', () => mfApply(m, Object.assign({}, ap.v, q.ch), q)); }
       case 'mfqno': case 'mfqdel': { const q = (S.mfq || {})[b.dataset.q]; if (!q || q.st !== 'p') return; const no = a === 'mfqno'; if (no ? !isAdmin() : q.by !== S.me) return;
-        const u = me(); S.mfq[q.id] = Object.assign({}, q, { st: no ? 'no' : 'x', dt: Date.now(), dby: S.me, dbyn: u ? u.name : '' }); mark('mq|' + q.id); save(); render(); return toast(no ? 'اترفض' : 'الطلب اتسحب'); }
+        REPO.config.decideManifold(q, no ? 'no' : 'x'); save(); render(); return toast(no ? 'اترفض' : 'الطلب اتسحب'); }
       case 'area': S.ui.lastArea = b.dataset.a; save(); return go('area', { a: b.dataset.a, tab: b.dataset.t || 'wells' });
       case 'downs': return go('downs', { dk: b.dataset.k, da: b.dataset.a || '' });
       case 'rigi': return go('rigi', { rk: b.dataset.k, ri: +b.dataset.i || 0 });
-      case 'stab': V.tab = b.dataset.v; return render();
+      case 'stab': V.tab = b.dataset.v; V.mt = ''; return render();
+      case 'mtab': V.mt = b.dataset.v; return render();
       case 'mode': S.ui.mode = b.dataset.v; save(); return render();
       case 'tf': { V.tf = b.dataset.v || null; const box = $('#wlist'), a = V.v === 'area' && areaOf(V.a); if (box && a) box.innerHTML = areaWellsList(a, viewDay()); return; }
       case 'mmeas': if (MAPV) { MAPV.meas = !MAPV.meas; b.classList.toggle('on', MAPV.meas);
@@ -2423,20 +2494,23 @@
       case 'syncnow': { document.querySelectorAll('[data-sync]').forEach(el => el.innerHTML = '<span class="sy run">بيبعت…</span>'); SYNC.run(true); return; }
       case 'surlsave': {
         const u = ($('#surl').value || '').trim();
-        if (u && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) return toast('الرابط لازم يبقى بالشكل ده: https://script.google.com/macros/s/…/exec');
-        audit('sync', 'رابط الشيت', 'URL', SYNC.url() ? 'كان فيه رابط' : '', u ? 'اتحط رابط' : 'اتشال', curDay()); SYNC.setUrl(u); toast(u ? 'اتحفظ. بيجرب يبعت…' : 'اتشال الرابط'); if (u) SYNC.run(true); return render();
+        if (u && !SYNC.urlOk(u)) return toast(SB() ? 'الرابط لازم يبقى بالشكل ده: https://…supabase.co/functions/v1/api (والمشروع لازم يبقى بتاع البرنامج ده)' : 'الرابط لازم يبقى بالشكل ده: https://script.google.com/macros/s/…/exec');
+        audit('sync', BKW('رابط الشيت'), 'URL', SYNC.url() ? 'كان فيه رابط' : '', u ? 'اتحط رابط' : 'اتشال', curDay()); SYNC.setUrl(u); toast(u ? 'اتحفظ. بيجرب يبعت…' : 'اتشال الرابط'); if (u) SYNC.run(true); return render();
       }
+      case 'theme': THEME.set(b.dataset.v); return render();
       case 'errsend': { const n = (S.errs || []).length; return shareFile(`ag-survey-errors_${curDay()}.txt`, new TextEncoder().encode(`v${VERSION}\n` + (S.errs || []).map(x => `${L.stamp(x.t)} [${x.v}] ${x.m}`).join('\n')), 'text/plain').then(r => { if (r === 'ok') { S.errs = (S.errs || []).slice(n); save(); render(); toast('اتبعت السجل واتمسح من الموبايل'); } }); }
       case 'well': return openWell(b.dataset.w);
       case 'fclose': return closeForm();
       case 'oddfix': { closeModal(); const el = FM && formEl.querySelector(`[data-f="${b.dataset.k}"]`); if (el) { el.focus(); try { el.select(); } catch (x) { } } return; }
       case 'wview': closeModal(); return openWell(b.dataset.w, null);
       case 'rqt': { if (!canWells()) return; const t = b.dataset.t, k = b.dataset.k, cur = reqOf(t), nx = cur.includes(k) ? cur.filter(x => x !== k) : L.TYPES[t].f.filter(x => x === k || cur.includes(x));
-        S.cfg.req = Object.assign({}, S.cfg.req || {}, { [t]: nx }); mark('cs'); audit('cfg', 'الإعدادات', 'خانات إجبارية ' + t, cur.map(fname).join(', '), nx.map(fname).join(', '), curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return; }
-      case 'devdef': { if (!canWells()) return; S.cfg.dev = {}; mark('cs'); audit('cfg', 'الإعدادات', 'القراية البعيدة', 'متعدلة', 'الافتراضي', curDay()); save(); DEVO = true; const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
-      case 'rqdef': { if (!canWells()) return; S.cfg.req = {}; mark('cs'); audit('cfg', 'الإعدادات', 'خانات إجبارية', 'متعدلة', 'الافتراضي', curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
+        REPO.config.setRequired(t, nx, cur.map(fname).join(', '), nx.map(fname).join(', '), curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return; }
+      case 'devdef': { if (!canWells()) return; REPO.config.resetDev(curDay()); save(); DEVO = true; const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
+      case 'optt': { if (!canWells()) return; const t = b.dataset.t, k = b.dataset.k, on = L.fieldsOf(t, S.cfg).includes(k); if (!(L.TYPES[t].opt || []).includes(k) || !REPO.config.setBoxOff(t, k, on, L.FIELDS[k].l, curDay())) return;
+        save(); const y = window.scrollY; render(); window.scrollTo(0, y); return toast(on ? 'اتخفت' : 'ظهرت'); }
+      case 'rqdef': { if (!canWells()) return; REPO.config.resetRequired(curDay()); save(); const y = window.scrollY; render(); window.scrollTo(0, y); return toast('رجعت الافتراضي'); }
       case 'injm': if (!FM || formRo()) return; FM.v.INJM = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return commitReading();
-      case 'rdfresh': { if (!FM || formRo()) return; const w = FM.w, d = viewDay(), r = dayObj(d).r[w.id]; if (!r) return; const now = Date.now(); r.ft = Object.fromEntries(Object.keys(r.v || {}).map(k => [k, now])); r.t = now; mark(`r|${d}|${w.id}`); audit(w.id, w.n, 'القراية بعد ما رجع', '', 'نفس الأرقام', d); save(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w); return toast('اتسجلت إن القراية بعد ما البير رجع'); }
+      case 'rdfresh': { if (!FM || formRo()) return; const w = FM.w, d = viewDay(); if (!REPO.field.freshReading(d, w.id, w.n)) return; save(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w); return toast('اتسجلت إن القراية بعد ما البير رجع'); }
       case 'csg': if (!FM || formRo()) return; FM.v.CSG = FM.v.CSG === b.dataset.v ? '' : b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.v === FM.v.CSG)); return commitReading();
       case 'chnow': { const tin = document.getElementById(`cft-${b.dataset.chw}-${b.dataset.chc}`); if (!tin) return; const now = new Date(), H0 = now.getHours(), night = H0 >= 18 || H0 < 6;
         tin.querySelector('.th').value = night ? (H0 >= 18 ? H0 - 12 : H0 === 0 ? 12 : H0) : (H0 <= 12 ? H0 : H0 - 12); tin.querySelector('.tm').value = String(now.getMinutes()).padStart(2, '0');
@@ -2447,17 +2521,18 @@
       case 'jup': { const w = WBY[b.dataset.w]; return w && editable() && L.openEvent(S.dt, w.id) ? upBox(w, false) : null; }
       case 'wpk': return wpPick(b.dataset.w);
       case 'downok': return downOk();
-      case 'up': return upBox(FM.w, false);
-      case 'intopen': return upBox(FM.w, true);
+      case 'up': return upBox(FM.w);
+      case 'hidopen': return upBox(FM.w);
       case 'upok': return upOk();
       case 'pladd': return canPlan() ? planBox(b.dataset.k, b.dataset.a || null) : null;
       case 'gofollow': closeModal(); S.ui.lastArea = b.dataset.a; return go('area', { a: b.dataset.a, tab: 'dt' });
-      case 'pimg': return doPressImage(V.a, viewDay());
+      case 'pimg': return doPressImage(V.a, viewDay(), b.dataset.p || '');
+      case 'dimg': return dieselImage(V.a, viewDay());
       case 'ppk': { if (!PP) return; const u = b.dataset.u; PP.sel = PP.sel.includes(u) ? PP.sel.filter(x => x !== u) : PP.sel.concat(u); return ppRefresh(); }
       case 'stok': return staffOk();
       case 'jobadd': return canStaff() ? jobBox() : null;
       case 'jobok': return jobOk();
-      case 'jobdel': { if (!canStaff()) return; const d = viewDay(), j = jobObj(d, b.dataset.j); if (!j) return; return confirmBox(`تمسح خانة ${j.k}؟`, 'امسح', () => { S.jobs[d] = jobsFor(d).filter(x => x.id !== j.id); mark(`pj|${d}|${j.id}`); audit('plan', j.k, 'مسح خانة', j.staff.join('، '), '', d); save(); render(); }); }
+      case 'jobdel': { if (!canStaff()) return; const d = viewDay(), j = jobObj(d, b.dataset.j); if (!j) return; return confirmBox(`تمسح خانة ${j.k}؟`, 'امسح', () => { REPO.plan.delJob(d, j); save(); render(); }); }
       case 'stshare': return doStaffImage();
       case 'weblinkshare': { const t = 'AG Survey للآيفون والكمبيوتر:\n' + webLink(); if (navigator.share && !Cap) { navigator.share({ text: t }).catch(() => { }); return; } if (Cap && Cap.Share) { Cap.Share.share({ text: t, dialogTitle: 'ابعت اللينك' }).catch(() => { }); return; } return copyText(t); }
       case 'install': { const e = window.__installEvt; if (e) { e.prompt(); e.userChoice.finally(() => { window.__installEvt = null; render(); }); } return; }
@@ -2467,27 +2542,25 @@
       case 'ufree': {
         if (!isAdmin()) return; const x = latinDigits(($('#ufree') || {}).value || '').trim().toLowerCase(), h = x ? L.uhash(x) : ''; if (!x) return toast('اكتب اسم المستخدم');
         if (!(S.gone && S.gone[h])) return toast(S.users[x] ? 'الاسم ده لسه عليه حساب' : 'الاسم ده مش من الأسماء اللي اتمسحت');
-        return confirmBox(`تحرّر الاسم ${x}؟ أي حد هيقدر يعمل بيه حساب جديد، والحساب القديم مش هيرجع.`, 'حرّر', () => { delete S.gone[h]; S.freed = S.freed || {}; S.freed[h] = Date.now(); mark('ux|' + h); audit('user', '', 'تحرير اسم مستخدم اتمسح', '', 'اتحرر', curDay()); save(); render(); SYNC.run(false); toast('اتحرر. يقدر يتسجل بيه تاني'); });
+        return confirmBox(`تحرّر الاسم ${x}؟ أي حد هيقدر يعمل بيه حساب جديد، والحساب القديم مش هيرجع.`, 'حرّر', () => { REPO.accounts.freeName(h, curDay()); save(); render(); SYNC.run(false); toast('اتحرر. يقدر يتسجل بيه تاني'); });
       }
       case 'udel': { if (!isAdmin()) return; const u = S.users[b.dataset.u]; if (!u) return; closeModal(); if (u.u === S.me || u.u === ADM()) return toast('مينفعش تمسح حساب الأدمن');
-        return confirmBox(`تمسح ${u.name} من التطبيق خالص؟ اسمه ورقمه هيتشالوا من كل الموبايلات ومن الشيت. القرايات اللي كتبها هتفضل من غير اسم.`, 'امسح', () => { scrubUser(u.u); audit('user', '', 'مسح مستخدم', '', '', curDay()); save(); render(); toast('اتمسح'); }); }
-      case 'stcopyall': { if (!canStaff()) return; const d = viewDay(); for (const a of SEED.areas) { const y = planFor(L.addDays(d, -1), a.id).staff; if (y.length && !planFor(d, a.id).staff.length) { planObj(d, a.id).staff = y.slice(); mark(`ps|${d}|${a.id}`); } }
-        if (!jobsFor(d).length) for (const j of jobsFor(L.addDays(d, -1))) { S.jobs[d] = S.jobs[d] || []; const n = Object.assign({ id: uid(), k: j.k, staff: j.staff.slice() }, stampBy()); S.jobs[d].push(n); mark(`pj|${d}|${n.id}`); }
-        audit('plan', 'كل المناطق', 'توزيعة الأفراد', '', 'زي امبارح', d); save(); return render(); }
+        return confirmBox(BKW(`تمسح ${u.name} من التطبيق خالص؟ اسمه ورقمه هيتشالوا من كل الموبايلات ومن الشيت. القرايات اللي كتبها هتفضل من غير اسم.`), 'امسح', () => { scrubUser(u.u); audit('user', '', 'مسح مستخدم', '', '', curDay()); save(); render(); toast('اتمسح'); }); }
+      case 'stcopyall': { if (!canStaff()) return; const d = viewDay(); REPO.plan.copyDay(d, L.addDays(d, -1), SEED.areas.map(a => a.id), uid);
+        save(); return render(); }
       case 'plok': return planOk(b.dataset.k);
-      case 'pldel': { const k = b.dataset.k, id = b.dataset.i, aid = b.dataset.a || V.a; return confirmBox('تمسحها؟', 'امسح', () => { const pl = planObj(viewDay(), aid); pl[k] = pl[k].filter(x => x.id !== id); mark(`${{ maint: 'pm', work: 'pw', tasks: 'pt' }[k]}|${viewDay()}|${aid}|${id}`); audit('plan', areaOf(aid).n, 'مسح', k, '', viewDay()); save(); render(); }); }
+      case 'pldel': { const k = b.dataset.k, id = b.dataset.i, aid = b.dataset.a || V.a; return confirmBox('تمسحها؟', 'امسح', () => { REPO.plan.del(viewDay(), aid, k, id, areaOf(aid).n); save(); render(); }); }
       case 'stadd': return canStaff() ? staffBox(b.dataset.j ? { job: b.dataset.j } : { aid: b.dataset.a || V.a }) : null;
       case 'stdel': { if (!canStaff()) return; const d = viewDay();
-        if (b.dataset.j) { const j = jobObj(d, b.dataset.j); if (!j) return; const n = j.staff.splice(+b.dataset.i, 1)[0]; j.t = Date.now(); mark(`pj|${d}|${j.id}`); audit('plan', j.k, 'توزيعة الأفراد', n, '', d); save(); return render(); }
-        const aid = b.dataset.a || V.a, pl = planObj(d, aid); const n = pl.staff.splice(+b.dataset.i, 1)[0]; mark(`ps|${d}|${aid}`); audit('plan', areaOf(aid).n, 'توزيعة الأفراد', n, '', d); save(); return render(); }
-      case 'stcopy': { if (!canStaff()) return; const aid = b.dataset.a || V.a, pl = planObj(viewDay(), aid); pl.staff = planFor(L.addDays(viewDay(), -1), aid).staff.slice(); mark(`ps|${viewDay()}|${aid}`); save(); return render(); }
+        if (b.dataset.j) { const j = jobObj(d, b.dataset.j); if (!j) return; REPO.plan.removeJobStaff(d, j.id, +b.dataset.i); save(); return render(); }
+        const aid = b.dataset.a || V.a; REPO.plan.removeStaff(d, aid, +b.dataset.i, areaOf(aid).n); save(); return render(); }
+      case 'stcopy': { if (!canStaff()) return; const aid = b.dataset.a || V.a; REPO.plan.copyStaff(viewDay(), aid, L.addDays(viewDay(), -1)); save(); return render(); }
       case 'evadd': return evBox(null);
       case 'evedit': return evBox(b.dataset.e);
       case 'evok': return evOk();
       case 'ampm': { b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); const tin = b.closest('.tin[data-chp]'); if (tin && readTime(tin.id)) saveChemTime(tin); const tp = b.closest('.tin'); if (tp) tPrev(tp.id); return; }
       case 'dpick': { b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return tPrev(b.parentNode.id.slice(0, -1)); }
       case 'evdel': return evDel();
-      case 'intclose': return intClose();
       case 'mclose': return closeModal();
       case 'mok': { const cb = MCB; if (!cb) return; if ($('#mt')) return cb(); closeModal(); cb(); return; }   // a box with a reason to write: it reads it, then closes itself
       case 'login': return doLogin();
@@ -2502,7 +2575,7 @@
       case 'activate': return doActivate();
       case 'cardok': return cardOk();
       case 'secgo': closeModal(); return go('users');
-      case 'unlock': case 'devst': case 'legacy': return isAdmin() ? devAct(b) : null;
+      case 'unlock': case 'devst': return isAdmin() ? devAct(b) : null;
       case 'logout': if (FM) closeForm(true); S.me = null; VDAY = null; save(); V = { v: 'home' }; return render();
       case 'pinchg': return pinBox();
       case 'bgbat': { const B = BG(); if (B) within(B.askBattery(), 4000).then(r => { if (!r || !r.opened) toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد ← البطارية ← من غير قيود'); }, () => toast('افتح إعدادات الموبايل ← التطبيقات ← هدهد ← البطارية ← من غير قيود')); return; }
@@ -2513,20 +2586,19 @@
       case 'bgset': return bgAsk(true);
       case 'updnow': return updNow(false);
       case 'updsend': return updSend();
+      case 'live': return LIVE.act(b.dataset.v);
       case 'pinok': return pinOk();
       case 'profreq': return profBox();
       case 'profok': return profOk();
-      case 'profcancel': case 'profdis': { const u = me(); if (!u || !S.uprof[u.u]) return closeModal(); delete S.uprof[u.u]; mark('uq|' + u.u); save(); closeModal(); render(); return SYNC.run(false); }
+      case 'profcancel': case 'profdis': { const u = me(); if (!u || !REPO.accounts.cancelProfile(u.u)) return closeModal(); save(); closeModal(); render(); return SYNC.run(false); }
       case 'uedit': return userBox(b.dataset.u);
       case 'ueditok': return userEditOk(b.dataset.u);
       case 'ucode': closeModal(); return sendCode(b.dataset.u, b.dataset.p === 'reset' ? 'reset' : 'act');
-      case 'uact': { const u = S.users[b.dataset.u]; if (!u || !isAdmin()) return; return confirmBox(`تفعّل حساب ${u.name} من غير كود؟ اعمل كده لو متأكد إنه هو صاحب الرقم.`, 'فعّل', () => { u.st = 'ok'; u.act = { t: Date.now(), by: S.me }; mark('u|' + u.u); if (S.ucode[u.u]) { delete S.ucode[u.u]; mark('uc|' + u.u); } audit('user', u.u, 'تفعيل الحساب', '', 'من الأدمن', curDay()); save(); render(); SYNC.run(false); toast('اتفعّل'); }); }
+      case 'uact': { const u = S.users[b.dataset.u]; if (!u || !isAdmin()) return; return confirmBox(`تفعّل حساب ${u.name} من غير كود؟ اعمل كده لو متأكد إنه هو صاحب الرقم.`, 'فعّل', () => { REPO.accounts.activateByAdmin(u, curDay()); save(); render(); SYNC.run(false); toast('اتفعّل'); }); }
       case 'uqok': case 'uqno': { const id = b.dataset.u, u = S.users[id], q = S.uprof[id]; if (!u || !q || !isAdmin()) return;
-        if (a === 'uqok') { if (findAccounts(q.phone).some(x => x.u !== id)) return toast('الرقم الجديد عليه حساب تاني');
-          for (const [f, l] of PROF) if (String(u[f] ?? '') !== String(q[f] ?? '')) { audit('user', id, l, u[f] ?? '', q[f], curDay()); u[f] = q[f]; }
-          delete u._seed; mark('u|' + id); }
-        S.uprof[id] = Object.assign({}, q, { st: a === 'uqok' ? 'ok' : 'no', at: Date.now(), by: S.me }); mark('uq|' + id); save(); render(); SYNC.run(false); return toast(a === 'uqok' ? 'اتغيرت البيانات' : 'اترفض الطلب'); }
-      case 'ureqdel': { const id = b.dataset.u; if (!isAdmin() || !S.ureq[id]) return; delete S.ureq[id]; mark('ur|' + id); save(); return render(); }
+        if (a === 'uqok') { if (findAccounts(q.phone).some(x => x.u !== id)) return toast('الرقم الجديد عليه حساب تاني'); }
+        REPO.accounts.decideProfile(id, a === 'uqok', PROF, curDay()); save(); render(); SYNC.run(false); return toast(a === 'uqok' ? 'اتغيرت البيانات' : 'اترفض الطلب'); }
+      case 'ureqdel': { const id = b.dataset.u; if (!isAdmin() || !REPO.accounts.dropResetRequest(id)) return; save(); return render(); }
       case 'sk': V.sk = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return;
       case 'ssave': return saveSample();
       case 'xlsx': return doExport();
@@ -2534,6 +2606,9 @@
       case 'pmail': return canPlan() ? go('pmail', { pmd: ($('#pmd') && $('#pmd').value) || pmDay() }) : null;
       case 'pmback': return go('export', { pmd: V.pmd });
       case 'pmsend': return canPlan() ? pmSend() : null;
+      case 'pmfmt': S.ui.pmf = b.dataset.v === 'old' ? 'old' : 'new'; save(); return render();
+      case 'pmzip': return canPlan() ? pmZip() : null;
+      case 'pmgmail': return canPlan() ? pmGmail() : null;
       case 'pmcopy': return canPlan() ? pmCopy() : null;
       case 'pmsubj': return canPlan() ? pmSubj() : null;
       case 'irot': IR = null; return irotBox();
@@ -2553,9 +2628,7 @@
         const h = parseInt(L.normNum($('#ch').value), 10), dm = parseFloat(L.normNum($('#cd').value)), g = parseFloat(L.normNum($('#cg').value));
         if (!(h >= 0 && h <= 23)) return toast('الساعة من 0 لـ 23'); if (!(dm > 0 && dm < 100) || !(g > 0 && g < 100)) return toast('راجع النسب');
         const cm = {}; for (const el of document.querySelectorAll('[data-cmin]')) { const v = parseFloat(L.normNum(el.value)); if (!(v >= 0 && v < 100)) return toast('نسب الكيميكال من 0 لـ 99'); cm[el.dataset.cmin] = v; }
-        for (const [k, v] of [['prodDayStart', h], ['dieselMin', dm], ['gasDiffPct', g]]) if (S.cfg[k] !== v) { audit('cfg', 'الإعدادات', k, S.cfg[k], v, curDay()); S.cfg[k] = v; }
-        for (const [c, v] of Object.entries(cm)) if (L.chemMin(S.cfg, c) !== v) audit('cfg', 'الإعدادات', 'تنبيه ' + (L.CHEM_N[c] || c), L.chemMin(S.cfg, c), v, curDay());
-        S.cfg.chemMin = cm; mark('cs');
+        REPO.config.saveSettings([['prodDayStart', h], ['dieselMin', dm], ['gasDiffPct', g]], cm, curDay);   // (curDay itself: the first setting can move the day)
         save(); return toast('اتحفظ');
       }
     }
@@ -2583,14 +2656,13 @@
     if (t.dataset.pt || t.dataset.tk) { const n = L.normNum(t.value); setV(n); if (t.dataset.tk) { const x = L.toNum(n); t.classList.toggle('bad', n !== '' && (x == null || x < 0 || x > 100)); t.classList.toggle('low', x != null && x <= 100 && x < S.cfg.dieselMin); } return; }
     if (t.id === 'hq') { V.hq = t.value; const box = $('#hlist'); if (box && V.v === 'home') box.innerHTML = homeBody(viewDay()); return; }
     if (t.id === 'q') { V.q = t.value; if (V.q) V.tf = null; const box = $('#wlist'), a = V.v === 'area' && areaOf(V.a); if (box && a) box.innerHTML = areaWellsList(a, viewDay()); return; }
-    if ((t.id === 'aq' || t.id === 'uq') && comp) { V.q = t.value; return; }   // redrawn when the keyboard is done with the word
-    if (t.id === 'aq' || t.id === 'uq') { V.q = t.value; const pos = t.selectionStart, id = t.id; render(); const q = $('#' + id); if (q) { q.focus(); q.setSelectionRange(pos, pos); } return; }
+    if (t.id === 'aq' || t.id === 'uq') { V.q = t.value; return drawUnder(t); }
     if (t.id === 'lu') { V.lu = t.value; return; }
   });
   document.addEventListener('change', e => {
     const t = e.target;
     if (typeof t.value === 'string' && t.type !== 'file' && /[٠-٩۰-۹٫،]/.test(t.value)) { const n = NUMBOX(t) ? L.normNum(t.value) : latinDigits(t.value); if (n !== t.value) t.value = n; }
-    if (t.dataset.pt) { const x = L.toNum(t.value); if (t.value !== '' && x == null) { toast('اكتب رقم'); return; } setPoint(t.dataset.pt, t.dataset.h, t.value, viewDay()); return toast('اتحفظ'); }
+    if (t.dataset.pt) { const x = L.toNum(t.value); if (t.value !== '' && x == null) { toast('اكتب رقم'); return; } setPoint(t.dataset.pt, t.dataset.h, t.value, viewDay()); pressCounts(); return toast('اتحفظ'); }
     if (t.dataset.tk) { const x = L.toNum(t.value); if (t.value !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); } t.classList.remove('bad'); if (!setTank(t.dataset.tk, t.value, viewDay())) return; save(); return toast(x != null && x < S.cfg.dieselMin ? `اتحفظ. الديزل تحت ${S.cfg.dieselMin}%` : 'اتحفظ'); }
     if (t.dataset.chw && t.dataset.chp) return saveChemInput(t);
     if (t.dataset.chw && t.dataset.chr) {
@@ -2607,7 +2679,7 @@
       t.classList.remove('bad'); if (raw !== t.value) t.value = raw;
       const cur = L.devLim(S.cfg, k), nx = { p: cur.p > 0 ? cur.p : null, a: cur.a > 0 ? cur.a : null }; nx[f] = x > 0 ? x : null;
       if (nx.p === (cur.p > 0 ? cur.p : null) && nx.a === (cur.a > 0 ? cur.a : null)) return;
-      S.cfg.dev = Object.assign({}, S.cfg.dev || {}, { [k]: nx }); mark('cs'); audit('cfg', 'الإعدادات', 'القراية البعيدة ' + fname(k), limTxt(cur), limTxt(nx), curDay()); save();
+      REPO.config.setDevLimit(k, nx, fname(k), limTxt(cur), limTxt(nx), curDay()); save();
       return toast(`${fname(k)}: ${nx.p || nx.a ? 'يسأل لو ' + limTxt(nx) : 'مش هيسأل (غير الصفر الزيادة)'}`);
     }
     if (FM && formEl.contains(t)) {
@@ -2617,7 +2689,6 @@
     }
     if (t.id === 'vday') { if (!canWells()) return; VDAY = t.value && t.value !== curDay() ? t.value : null; return render(); }
     if (t.dataset.vis) { if (!canWells()) return; return setEdit(t.dataset.vis, 'hid', t.checked ? 0 : 1); }
-    if (t.dataset.int) { if (!canWells()) return; return setEdit(t.dataset.int, 'int', t.checked ? 1 : 0); }
     if (t.dataset.type) { if (!canWells()) return; setEdit(t.dataset.type, 't', t.value); return toast('اتغير النوع'); }
     if (t.id === 'rpf') return repRead(t.files);
     if (t.id === 'pmd') { V.pmd = t.value || V.pmd; const p = $('#pms'); if (p) p.innerHTML = pmStatus(pmDay()); return; }
@@ -2628,9 +2699,9 @@
       if (x !== Math.round(x)) { t.classList.add('bad'); RP.hs[t.dataset.rphn] = 'own'; return toast('من غير كسور: ساعات كاملة'); }
       t.classList.remove('bad'); RP.hs[t.dataset.rphn] = x; RP.rec = repRecord(RP.plan, RP.files); return; }
     if (t.id === 'avd') { V.avd = t.value || null; const s = $('#avs'); if (s) s.innerHTML = avStatus(avDay()); return; }
-    if (t.dataset.task) { const aid = t.dataset.a || V.a, pl = planObj(viewDay(), aid), x = pl.tasks.find(q => q.id === t.dataset.task); if (!x) return; x.done = t.checked ? stampBy() : null; mark(`pt|${viewDay()}|${aid}|${x.id}`); audit('plan', areaOf(aid).n, 'مهمة', t.checked ? '' : 'خلصت', t.checked ? 'خلصت: ' + x.x : x.x, viewDay()); save(); return render(); }
+    if (t.dataset.task) { const aid = t.dataset.a || V.a; if (!REPO.plan.taskDone(viewDay(), aid, t.dataset.task, t.checked, areaOf(aid).n)) return; save(); return render(); }
     if (t.id === 'jk') { const w = $('#jkw'); if (w) { w.hidden = t.value !== '__o'; if (!w.hidden) $('#jko').focus(); } return; }
-    if (t.dataset.role) { const u = S.users[t.dataset.role]; if (!u || !isAdmin() || u.u === ADM() || !ROLES.some(r => r[0] === t.value)) return; audit('user', u.u, 'الوظيفة', roleName(u), (ROLES.find(r => r[0] === t.value) || ROLES[0])[1], curDay()); u.role = t.value; mark('u|' + u.u); save(); SYNC.run(false); return toast('اتغيرت الوظيفة'); }
+    if (t.dataset.role) { const u = S.users[t.dataset.role]; if (!u || !isAdmin() || u.u === ADM() || !ROLES.some(r => r[0] === t.value)) return; REPO.accounts.setRole(u, t.value, roleName(u), (ROLES.find(r => r[0] === t.value) || ROLES[0])[1], curDay()); save(); SYNC.run(false); return toast('اتغيرت الوظيفة'); }
   });
   // map gestures: one finger moves the map, two fingers zoom and turn it
   const PTRS = new Map(); let GST = null, RAF = 0, NOCLICK = false;
@@ -2698,6 +2769,9 @@
   document.addEventListener('pointerup', mfEnd); document.addEventListener('pointercancel', mfEnd);
   document.addEventListener('click', e => { if (MFNOCLICK && e.target.closest && e.target.closest('#mfw')) { e.stopPropagation(); e.preventDefault(); } }, true);
   document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const id = e.target.id; if (id === 'lp') doLogin(); else if (id === 'ac') doActivate(); else if (id === 'fk2') forgot2(); else if (id === 'fu') forgot1(); });
+  // a tap or a key press: the person is using the app, so the quiet poll goes back to every minute (it asks nothing by itself: SYNC.touch)
+  document.addEventListener('pointerdown', () => SYNC.touch(), { capture: true, passive: true });
+  document.addEventListener('keydown', () => SYNC.touch(), { capture: true, passive: true });
   window.addEventListener('popstate', () => { if (FM) { closeForm(); if (FM) history.pushState({ f: 1 }, ''); } });   // «متأكد؟» kept the page open
   // Android back button
   if (Cap && Cap.App) Cap.App.addListener('backButton', () => { if (!modalEl.hidden) return closeModal(); if (FM) return closeForm();
@@ -2705,6 +2779,8 @@
     if (V.v === 'downs' && V.da) return go('area', { a: V.da, tab: 'dt' });
     if (V.v === 'rigi') return go('rig');
     if (V.v === 'pmail') return go('export', { pmd: V.pmd });
+    if (V.v === 'settings' && V.st) return go('settings');
+    if (V.v === 'avw') return go('export');
     if (window.ADMX && ADMX.has(V.v)) return go('admin');
     if (V.v !== 'home' && !isPending(me())) return go(['admin', 'audit', 'users', 'rep'].includes(V.v) ? 'settings' : ['staff', 'downs', 'rig'].includes(V.v) ? 'follow' : 'home'); Cap.App.exitApp(); });
   // a new production day starts while the app is open
@@ -2753,7 +2829,7 @@
   const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
   async function bgStash() {
     const B = BG(); if (!B || !window.SYNC || !S.sync || !me()) return;
-    const ob = SYNC.outbox(1000);
+    const ob = SYNC.outbox(1000);   // at most 1000 changes and about 2 MB (SYNC.reqBytes): ob.keys is what is in the box, the rest stays queued for the app's next round
     if (!ob) { if (S.sync.bg) { S.sync.bg = null; within(B.take(), 3000).catch(() => { }); } return; }
     const id = uid(); S.sync.bg = { id, keys: ob.keys, t: Date.now() };
     try { await within(B.stash({ id, url: ob.url, body: ob.body }), 5000); } catch (e) { S.sync.bg = null; logErr('bg stash: ' + (e && e.message || e)); }
@@ -2816,11 +2892,10 @@
   }
 
   // ---------------- the app's update (Android) ----------------
-  // the admin presses «ابعت التحديث» (the newest version on GitHub): every phone with an older version gets a notification and
-  // «حدّث». The phone takes the APK from the sheet (with its card) and opens Android's installer; the person taps «تثبيت».
-  const newerV = (a, b) => { const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
-    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-    return false; };
+  // the admin presses «ابعت التحديث» (the newest version on GitHub; on Supabase, in the project's Storage): every phone with an older version gets a
+  // notification and «حدّث». The phone takes the APK from the backend (with its card; on Supabase through a short-lived link) and opens Android's
+  // installer; the person taps «تثبيت».
+  const newerV = RULES.newerV;
   const UPD = { st: '', wait: 0 };
   const updOn = () => !!(BG() && S.upd && newerV(S.upd.v, VERSION));
   function updBanner() {
@@ -2829,16 +2904,30 @@
     return `<button class="banner info wide" data-act="updnow">فيه نسخة جديدة <bdi dir="ltr">${esc(S.upd.v)}</bdi>. دوس هنا عشان تحدّث ←</button>`;
   }
   const UPD_ERR = { login: 'أكّد الباسورد الأول وبعدين حدّث', stopped: 'الموبايل ده متوقف من الأدمن', locked: 'حسابك مقفول، كلّم الأدمن', nokey: 'الأدمن لسه محطش مفتاح GitHub في الشيت',
-    noapk: 'آخر نسخة على GitHub ملهاش ملف APK', key: 'مفتاح GitHub اللي في الشيت خلص أو اتلغى. كلّم الأدمن', 'bad apk': 'الملف اللي نزل مش سليم. جرّب تاني', adm: 'للأدمن بس' };
+    noapk: 'آخر نسخة على GitHub ملهاش ملف APK', key: 'مفتاح GitHub اللي في الشيت خلص أو اتلغى. كلّم الأدمن', 'bad apk': 'الملف اللي نزل مش سليم. جرّب تاني', 'bad link': 'لينك التحميل مش سليم. كلّم الأدمن', adm: 'للأدمن بس' };
+  // the same errors on a Supabase app: its backend has no GitHub key (it can still say nokey when no release is set up in Storage, or fail to make the link)
+  const UPD_ERR_SB = { nokey: 'لسه مفيش نسخة جديدة متجهزة على السيرفر. كلّم الأدمن', noapk: 'آخر نسخة على السيرفر ملهاش ملف APK', key: 'السيرفر مش قادر يجيب آخر نسخة دلوقتي. جرّب بعد شوية', 'gh redirect': 'السيرفر مقدرش يجهّز لينك التحميل. جرّب بعد شوية' };
+  const updErr = e => (SB() && UPD_ERR_SB[e]) || UPD_ERR[e];
   async function updNow(auto) {
     const B = BG(); if (!updOn() || UPD.st) return;
     if (typeof B.update !== 'function') return toast('النسخة دي متقدرش تحدّث نفسها. خد الملف من الأدمن');
     const q = SYNC.cardReq('apk', { v: S.upd.v }); if (!q) return toast(UPD_ERR.login);
     UPD.st = 'dl'; if (V.v === 'home' && !FM) render(); toast('بينزّل التحديث…');
     let r = null, err = '';
-    try { r = await within(B.update({ url: q.url, body: q.body, v: S.upd.v }), 300000); } catch (e) { err = String((e && e.message) || e); }
+    try {
+      // v0.6.54: the Supabase app (and an address that is not the sheet's) keeps the strict path: the plugin's BgSync.download asks the backend and checks the link;
+      // the lenient BgSync.fetch below takes any link it is given, so only an address that is a sheet may get one
+      if (SB() || SYNC.urlKind(q.url) !== 'sheet') r = await within(B.update({ url: q.url, body: q.body, v: S.upd.v }), 300000);
+      else {
+        // v0.6.53: the sheet gives GitHub's signed link and the phone downloads the file itself; a sheet not updated yet: the old way
+        let j = null; try { j = await SYNC.cardOp('apk', { v: S.upd.v, direct: 1 }); } catch (e) { err = 'net'; }
+        if (!err && j && j.ok && j.url) r = await within(B.update({ get: j.url, size: j.size || 0, v: S.upd.v }), 300000);
+        else if (!err && j && j.err && UPD_ERR[j.err]) err = j.err;
+        else if (!err) r = await within(B.update({ url: q.url, body: q.body, v: S.upd.v }), 300000);
+      }
+    } catch (e) { err = String((e && e.message) || e); }
     UPD.st = ''; if (V.v === 'home' && !FM) render();
-    if (err) { logErr('update: ' + err); return toast(UPD_ERR[err] || (/timeout|net|http|unable|failed|socket|connect/i.test(err) ? 'النت فصل والتحميل وقف. جرّب تاني' : 'مقدرش يحدّث: ' + err)); }
+    if (err) { logErr('update: ' + err); if (/^bad apk/.test(err)) { const d = err.slice(8).trim(); return toast(UPD_ERR['bad apk'] + (d ? ` (${d})` : '')); } if (err === 'link') return toast('رابط التحميل خلص. جرّب تاني'); return toast(updErr(err) || (/timeout|net|http|unable|failed|socket|connect/i.test(err) ? 'النت فصل والتحميل وقف. جرّب تاني' : 'مقدرش يحدّث: ' + err)); }
     if (r && r.need === 'perm') {
       if (auto) return toast('لسه مسمحتش لهدهد يثبّت التحديث. دوس «حدّث» تاني');
       return confirmBox('عشان هدهد يثبّت التحديث لازم تسمحله مرة واحدة بس: هتفتحلك صفحة، فعّل «السماح من المصدر ده» وارجع للبرنامج.', 'افتح الصفحة', () => {
@@ -2852,17 +2941,17 @@
   function updCard() {
     if (!isAdmin() || !window.SYNC || !SYNC.url()) return '';
     const u = S.upd;
-    return `<div class="card"><h3 style="margin:0 0 6px">تحديث البرنامج</h3><p class="mute" style="margin:0 0 10px">${u ? `آخر تحديث اتبعت: <b dir="ltr">${esc(u.v)}</b> من ${sinceTxt(u.t)}.` : 'بعد ما نسخة جديدة تنزل على GitHub دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».'}</p><button class="btn pen" data-act="updsend">ابعت التحديث للكل</button></div>`;
+    return `<div class="card"><h3 style="margin:0 0 6px">تحديث البرنامج</h3><p class="mute" style="margin:0 0 10px">${u ? `آخر تحديث اتبعت: <b dir="ltr">${esc(u.v)}</b> من ${sinceTxt(u.t)}.` : (SB() ? 'بعد ما نسخة جديدة تتحط على السيرفر دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».' : 'بعد ما نسخة جديدة تنزل على GitHub دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».')}</p><button class="btn pen" data-act="updsend">ابعت التحديث للكل</button></div>`;
   }
   let UPDB = false;
   async function updSend() {
     if (UPDB) return; UPDB = true; toast('بيشوف آخر نسخة…');
     let j; try { j = await SYNC.cardOp('ver', {}); } catch (e) { j = { ok: false, err: 'net' }; } finally { UPDB = false; }
-    if (!j.ok) return toast(j.err === 'net' ? 'مفيش نت' : j.err === 'nokey' ? 'حط مفتاح GitHub في الشيت الأول: سيرفاي ← مفتاح GitHub (لتحديث البرنامج)' : j.err === 'key' ? 'مفتاح GitHub خلص أو اتلغى. اعمل واحد جديد وحطه في الشيت' : UPD_ERR[j.err] || 'مقدرش يعرف آخر نسخة: ' + j.err);
-    if (!/^\d+\.\d+\.\d+$/.test(String(j.v || ''))) return toast('آخر نسخة على GitHub ملهاش رقم. ابنيها تاني');
+    if (!j.ok) return toast(j.err === 'net' ? 'مفيش نت' : SB() ? updErr(j.err) || 'مقدرش يعرف آخر نسخة: ' + j.err : j.err === 'nokey' ? 'حط مفتاح GitHub في الشيت الأول: سيرفاي ← مفتاح GitHub (لتحديث البرنامج)' : j.err === 'key' ? 'مفتاح GitHub خلص أو اتلغى. اعمل واحد جديد وحطه في الشيت' : UPD_ERR[j.err] || 'مقدرش يعرف آخر نسخة: ' + j.err);
+    if (!/^\d+\.\d+\.\d+$/.test(String(j.v || ''))) return toast(SB() ? 'آخر نسخة على السيرفر ملهاش رقم. ابنيها تاني' : 'آخر نسخة على GitHub ملهاش رقم. ابنيها تاني');
     const again = S.upd && S.upd.v === j.v;
     confirmBox(again ? `نسخة ${j.v} اتبعتت قبل كده. تبعت الإشعار تاني؟` : `آخر نسخة ${j.v}. هيتبعت إشعار لكل موبايل عليه نسخة أقدم، ويظهرله زرار «حدّث». تبعت؟`, 'ابعت', () => {
-      S.upd = { v: j.v, t: Date.now(), by: S.me, byn: me().name }; mark('up'); save(); SYNC.run(false);
+      REPO.config.sendUpdate(j.v, me().name); save(); SYNC.run(false);
       toast('اتبعت ✓'); render();
     });
   }
@@ -2885,8 +2974,17 @@
     if (p === 'cw') { const w = WBY[a] || SEED.wells.find(x => x.id === a); if (w) o._n = w.n; }
     return o;
   }
+  // the engineer changed the meter, the factor, the target or the type of the well that is open on this phone: its page asks for the new fields
+  // (not while a box is being written in: the next round does it; what is written stays)
+  function formWell() {
+    const w = FM && WBY[FM.w.id], f = document.activeElement;
+    if (!w || !['t', 'm', 'k', 'tg'].some(k => (w[k] || '') !== (FM.w[k] || '')) || (f && formEl.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName))) return;
+    FM.w = w; renderForm();
+  }
   function syncDone(r) {
     if (r.cfgChanged) rebuildWells();
+    if (me() && !SYNC.status().err) { shutOnce(); onceNow(); }
+    formWell();
     if (r.usersChanged) seedAdmin();
     const quiet = !FM && modalEl.hidden && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
     if (WAITING && me() && !isPending(me())) { WAITING = false; V = { v: 'home' }; render(); setTimeout(pushInit, 1500); toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
@@ -2898,27 +2996,49 @@
     if (isAdmin()) secCheck();   // security first
     if (r.got) checkAlerts();
     if (SEED_NEW) { SEED_NEW = false; toast('بيانات الآبار اتحدثت. اقفل البرنامج وافتحه تاني'); }
+    if (window.LIVE && !SYNC.status().err) LIVE.tick();
     if (r.manual) { const st = SYNC.status(); toast(st.err ? 'مقدرتش أبعت: ' + st.err : `اتبعت ${r.sent} واستلمت ${r.got}`); }
   }
   function syncLine() {
     if (!window.SYNC) return '';
     const st = SYNC.status();
-    if (!st.linked) return `<span class="sy off">مش متربط بالشيت لسه</span>`;
+    if (!st.linked) return `<span class="sy off">${BKW('مش متربط بالشيت لسه')}</span>`;
     if (st.running) return `<span class="sy run">بيبعت…</span>`;
     if (st.err && st.net) return `<span class="sy off">${esc(st.err)}${st.pending ? ` · ${st.pending} مستني يتبعت لما النت يرجع` : ''}</span>`;
     if (st.err) return `<span class="sy bad">مقدرش يبعت: ${esc(st.err)}${st.pending ? ` · ${st.pending} مستني` : ''}</span>`;
     const ar = /^ar/i.test(navigator.language || 'ar'), last = st.last ? (ar ? 'آخر تحديث ' + hmA(st.last) : 'Last update ' + new Date(st.last).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) : '';
-    return `<span class="sy ok">${[st.pending ? (ar ? `${st.pending} مستني يتبعت` : `${st.pending} waiting to send`) : '', last].filter(Boolean).join(' · ') || (ar ? 'متربط بالشيت' : 'Linked')}</span>`;
+    return `<span class="sy ok">${[st.pending ? (ar ? `${st.pending} مستني يتبعت` : `${st.pending} waiting to send`) : '', last].filter(Boolean).join(' · ') || (ar ? BKW('متربط بالشيت') : 'Linked')}</span>`;
   }
   // keep the last errors so they can be sent from the settings screen
   const HARMLESS = /cancel(l)?ed|AbortError|ResizeObserver loop|^Script error\.?/i;
   function logErr(m) { try { m = String(m); if (HARMLESS.test(m)) return; S.errs = (S.errs || []).concat([{ t: Date.now(), m: m.slice(0, 400), v: V.v + '/' + (V.tab || '') + '/' + S.ui.mode }]).slice(-30); save(); } catch (e) { } }
   window.addEventListener('error', e => { const m = (e.message || 'error') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; if (HARMLESS.test(m)) return; logErr(m); toast('حصلت مشكلة. اتسجلت في الإعدادات.'); });
   window.addEventListener('unhandledrejection', e => { logErr('promise: ' + (e.reason && e.reason.message || e.reason)); });
-  // what admx.js (the network, the KML, the tabs) uses of the app
-  window.APPX = { get S() { return S; }, get V() { return V; }, get WELLS() { return WELLS; }, get WBY() { return WBY; }, SEED, L, esc, ic, top, tabs, modal, closeModal, toast, confirmBox, render, go, save, mark,
-    put: k => { if (window.SYNC) SYNC.mark(k); }, stampBy, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, rebuildWells, rAfter, setEdit, me,
+  // what admx.js (the network, the KML, the tabs) uses of the app. mark = a person's change of a record (a stop goes through the hook of the injectors);
+  // put = the app's own write (the injectors' stops: no hook); stampBy / audit = the repository's. BKW = the backend's name in a text (admx.js wraps its one text that names the backend).
+  // admx.js writes S.cfg.tabs, D.cv[k] and S.cfg.wfx itself: a known exception to the layers, see docs/migration/ADMX-EXCEPTION.md
+  window.APPX = { get S() { return S; }, get V() { return V; }, get WELLS() { return WELLS; }, get WBY() { return WBY; }, SEED, L, esc, ic, top, tabs, modal, closeModal, toast, confirmBox, render, go, save,
+    mark: REPO.mark, put: REPO.put, stampBy: REPO.stamp, BKW, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, rebuildWells, rAfter, setEdit, me, shareFile, cmpImage, pressCounts, avList, avDirty: () => { AVLIST = null; }, wellAsks,
+    version: VERSION, avDay, dayOut, saveFiles, canSave: () => !!(Cap && Cap.Filesystem),   // (handover.js: the file of readings; dayfiles.js: the day's files)
     shareText: (text, title) => { if (Cap && Cap.Share) return Cap.Share.share({ text, dialogTitle: title }).catch(() => { }); if (navigator.share) return navigator.share({ text }).catch(() => { }); copyText(text); } };
+  /* the wells the engineer asked to hide and shut (SEED.shut): the seed hides them; the stop is written once, from the admin's own device and after it has heard
+     from the server, on the ones with no stop. The stop's id is the well's, so two devices do not write two. */
+  function shutOnce() {
+    const q = SEED.shut; if (!q || !isAdmin() || S.ui.shutv === q.v) return;
+    for (const id of q.w) { const w = WBY[id], k = `sh${q.v}~${id}`; if (w && w.hid && !L.openEvent(S.dt, id) && !S.dt.some(e => e.id === k)) REPO.field.addStop({ id: k, w: id, s: Date.now(), e: null, r: 'SI', o: '', src: 'hid' }, { ref: id, refn: w.n, f: 'داون تايم', a: '', b: 'مخفي ومقفول', day: curDay() }); }
+    S.ui.shutv = q.v; save();
+  }
+  /* what the engineer asked for between two versions (SEED.once): tg: { well: [the injection target as it was, the new one] }, dn: { well: [when it was shut, the cause] }.
+     Written once, like a change he makes himself, and only where nobody has changed it since */
+  function onceNow() {
+    const q = SEED.once; if (!q || !isAdmin() || S.ui.oncev === q.v) return; S.ui.oncev = q.v;
+    for (const id in q.tg || {}) if (WBY[id] && (WBY[id].tg || 0) === q.tg[id][0]) setEdit(id, 'tg', q.tg[id][1]);
+    for (const id in q.dn || {}) { const [s, r] = q.dn[id], w = WBY[id]; if (w && !S.dt.some(e => e.w === id && (e.e == null || e.e > s))) REPO.field.addStop({ id: `on${q.v}~${id}`, w: id, s, e: null, r, o: '', src: 'tech' }, { ref: id, refn: w.n, f: 'داون تايم', a: '', b: `${r} من ${L.stamp(s)}`, day: curDay() }); }
+    save();
+  }
+  // the quiet update of the screens (live.js): what it may know of the app. idle = no form, no box, nobody writing, nothing on its way
+  if (window.LIVE) LIVE.init({ esc, toast, confirm: confirmBox, admin: () => !!me() && isAdmin(), home: () => V.v === 'home', place: () => JSON.stringify(V),
+    idle: () => !FM && modalEl.hidden && !UPD.st && !SYNC.status().running && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) });
   (async function init() {
     const st = await loadState(); if (st && st.v === 1) S = Object.assign(fresh(), st, { cfg: Object.assign(fresh().cfg, st.cfg || {}), ui: Object.assign(fresh().ui, st.ui || {}) });
     S.ui.mode = 'type'; // the app opens on the list by type
@@ -2926,17 +3046,17 @@
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
     if (!S.ui.here) S.ui.here = Object.keys(S.users);
     for (const m of ['ucode', 'ureq', 'uprof', 'reps']) if (!S[m] || typeof S[m] !== 'object') S[m] = {};
-    for (const d in S.days) for (const id in (S.days[d].r || {})) { const x = S.days[d].r[id]; if (x && x.v) L.srpFix(x.v); }   // v0.6.37: SPM is the pump speed
+    REPO.field.srpFixAll();   // v0.6.37: SPM is the pump speed
     for (const d in S.reps) if (d < L.addDays(curDay(), -60)) delete S.reps[d];
     delete S.admin; seedAdmin();
-    SYNC.init({ getS: () => S, save, meta: syncMeta, onDone: syncDone, onGone, seedPart, onSeed, cutDay: () => L.addDays(curDay(), -60), version: VERSION, bgOn: () => !!BG(), before: bgTake });
+    SYNC.init({ getS: () => S, save, meta: syncMeta, onDone: syncDone, onGone, seedPart, onSeed, cutDay: () => L.addDays(curDay(), -60), version: VERSION, bgOn: () => !!BG(), before: bgTake, hold: () => WAITING });
     // the web version: the person already logged in on the first screen (the sheet gave this computer its card)
     if (window.CONFIG && CONFIG.web && Array.isArray(CONFIG.syncUsers) && CONFIG.syncUsers.length && !S.me && S.sync.tok === CONFIG.syncTok) { putUsers(CONFIG.syncUsers); S.me = CONFIG.syncUsers[0].u; S.ui.here = [...new Set([...(S.ui.here || []), S.me])]; save(); }
-    for (const h of GONE0) if (!(S.gone && S.gone[h]) && !(S.freed && S.freed[h])) { const x = Object.keys(S.users).find(u => L.uhash(u) === h); if (x) { scrubUser(x); save(); } else { S.gone = S.gone || {}; S.gone[h] = 1; } } // a phone that never had the person only remembers the hash
+    for (const h of GONE0) if (!(S.gone && S.gone[h]) && !(S.freed && S.freed[h])) { const x = Object.keys(S.users).find(u => L.uhash(u) === h); if (x) { scrubUser(x); save(); } else { REPO.accounts.rememberGone(h); } } // a phone that never had the person only remembers the hash
     // forget "seen" marks of plan items older than a few days
     { const keep = new Set(); for (let i = 0; i < 4; i++) for (const a of SEED.areas) for (const x of planItems(L.addDays(curDay(), -i), a.id)) keep.add(x.it.id);
       for (const m of ['seen', 'alerted']) if (S.ui[m]) for (const id in S.ui[m]) if (!keep.has(id)) delete S.ui[m][id]; }
-    rebuildWells(); render(); setTimeout(checkAlerts, 1500); setTimeout(pushInit, 2500);
+    rebuildWells(); render(); if (window.LIVE) LIVE.ready(VERSION); setTimeout(checkAlerts, 1500); setTimeout(pushInit, 2500);
     setTimeout(() => { const B = BG(); if (B && !updOn()) try { const p = typeof B.updClean === 'function' && B.updClean(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }, 4000);   // the update is installed: its file goes
     if (me() && (isAdmin() || me().role === 'eng')) publishSeed();
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installEvt = e; if (V.v === 'home' && !FM) render(); });

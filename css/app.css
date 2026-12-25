@@ -7,6 +7,10 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,'Noto Sans Arabic','Segoe UI',Tahoma,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip;padding-bottom:96px;-webkit-tap-highlight-color:transparent}
 body.lock{overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
+/* typing: a number box goes left to right (in a right-to-left box the caret and the erase key run backwards); a text box takes its direction from
+   what is written in it, line by line: Arabic from the right, English from the left, and an empty one waits on the right */
+input[inputmode=decimal],input[inputmode=numeric],input[inputmode=tel],input[type=password],input[type=date]{direction:ltr}
+textarea,input:not([type]):not([inputmode]):not([dir]){unicode-bidi:plaintext;text-align:start}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--pen);outline-offset:2px}
 .wrap{max-width:760px;margin:0 auto;padding:0 14px}
@@ -637,3 +641,7 @@ b.op{color:#1e7e34}b.cl{color:#c62828}
 .acc[open]>summary .chev{transform:rotate(180deg)}
 .accb{padding:12px 14px 14px}
 .accb>.stabs{margin-top:0}
+/* the readings file (handover.js) and the day's files (dayfiles.js) */
+.hfile+.hfile{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule)}
+.hfile h3{overflow-wrap:anywhere}.hfile p{margin:6px 0}.hfile .lab{margin:10px 0 0}.hfile .chips{margin:6px 0}
+.hwho{font-weight:600}

@@ -27,7 +27,7 @@
   const xesc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const dserial = d => { const [y, m, dd] = d.split('-').map(Number); return (Date.UTC(y, m - 1, dd) - Date.UTC(1899, 11, 30)) / 864e5; };
   const XH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  // cell: string | number | {date:'YYYY-MM-DD'} | {time:'HH:MM'} | {v, warn:true} | {v, fill:'y'|'r'|'c'|'o'}
+  // cell: string | number | {date:'YYYY-MM-DD'} | {date, sys: 1} (written as that computer writes a date: a cell that is copied into another program) | {time:'HH:MM'} | {v, warn:true} | {v, fill:'y'|'r'|'c'|'o'}
   // o: { head: the header row's index (0), freeze: { r, c } (the rows above / columns left of the scroll), filter: false }
   function sheetXml(rows, widths, rtl, o) {
     o = o || {}; const head = o.head || 0, fr = o.freeze || { r: head + 1, c: 0 };
@@ -43,7 +43,7 @@
         let s = 0, v = c;
         if (c && typeof c === 'object' && 'v' in c) { v = c.v; if (c.warn) s = 3; if (c.fill === 'y') s = 4; if (c.fill === 'r') s = 5; if (c.fill === 'c') s = 6; if (c.fill === 'o') s = 7; if (v == null || v === '') { if (s) x += `<c r="${ref}" s="${s}"/>`; return; } }
         if (ri === head) x += `<c r="${ref}" t="inlineStr" s="1"><is><t>${xesc(v)}</t></is></c>`;
-        else if (v && typeof v === 'object' && v.date) x += `<c r="${ref}" s="2"><v>${dserial(v.date)}</v></c>`;
+        else if (v && typeof v === 'object' && v.date) x += `<c r="${ref}" s="${v.sys ? 8 : 2}"><v>${dserial(v.date)}</v></c>`;
         else if (typeof v === 'number' && isFinite(v)) x += `<c r="${ref}"${s ? ` s="${s}"` : ''}><v>${v}</v></c>`;
         else x += `<c r="${ref}" t="inlineStr"${s ? ` s="${s}"` : ''}><is><t xml:space="preserve">${xesc(v)}</t></is></c>`;
       });
@@ -55,7 +55,7 @@
     '<fonts count="3"><font><sz val="11"/><name val="Arial"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF8F4D00"/><name val="Arial"/><family val="2"/></font></fonts>' +
     '<fills count="8"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1B3DB8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF1DA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFEB84"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFF9C9C"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF9DC3E6"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF4B183"/><bgColor indexed="64"/></patternFill></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="5" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="6" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="7" borderId="0" xfId="0" applyFill="1"/></cellXfs>' +
+    '<cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="5" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="6" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="7" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   function buildXlsx(sheets) {
     const enc = new TextEncoder(), n = sheets.length, R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

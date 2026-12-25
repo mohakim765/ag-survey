@@ -18,7 +18,8 @@
   const findEv = (dt, id) => { for (let i = dt.length - 1; i >= 0; i--) if (dt[i] && dt[i].id === id) return i; return -1; };
 
   // ================= the water-flood network =================
-  const netNow = () => WF().net(X().SEED.wf, X().S.cfg.wfx);
+  const isW = id => !!X().WBY[id];   // a well of the app (a deleted one can stay in the saved network: it is passed over)
+  const netNow = () => WF().net(X().SEED.wf, X().S.cfg.wfx, isW);
   function wfxSet(fn, what, b) {
     const A = X(), S = A.S, x = clone(S.cfg.wfx); fn(x);
     for (const k of ['d', 's', 'f', 'ns', 'g']) if (x[k] && !Object.keys(x[k]).length) delete x[k];
@@ -69,7 +70,7 @@
     wfxSet(x => {
       if (isNew) { x.ns = x.ns || {}; x.ns[id] = cap || 0; }
       if (!tie) return;
-      x.g = x.g || {}; const n0 = WF().net(X().SEED.wf, x);
+      x.g = x.g || {}; const n0 = WF().net(X().SEED.wf, x, isW);
       const old = n0.group(id); if (old) { const G = x.g[old]; G.m = G.m.filter(y => y !== id); const r = (Array.isArray(G.r) ? G.r : [G.a]).filter(q => G.m.includes(q)); G.r = r.length ? r : G.m.slice(0, 1); G.a = G.r[0]; if (G.m.length < 2) delete x.g[old]; }
       const gk = n0.group(tie) || 'g' + A.uid();
       if (!x.g[gk]) x.g[gk] = { m: [tie], r: [tie], a: tie };
@@ -152,7 +153,7 @@
   function srcBanner(a, d) {
     const A = X(); if (!WF() || d !== A.curDay() || !A.editable()) return '';
     // in the injectors' area and in the source's (the one who ran it again knows about the samples)
-    const ids = new Set(A.WELLS.filter(w => w.a === a.id && !w.hid).map(w => w.id)), ws = WF().waiting(A.S.dt).filter(q => ids.has(q.e.w) || ids.has(q.x.w)); if (!ws.length) return '';
+    const ids = new Set(A.WELLS.filter(w => w.a === a.id && !w.hid).map(w => w.id)), ws = WF().waiting(A.S.dt).filter(q => isW(q.e.w) && (ids.has(q.e.w) || ids.has(q.x.w))); if (!ws.length) return '';
     const by = new Map(); for (const q of ws) { if (!by.has(q.x.id)) by.set(q.x.id, { x: q.x, ue: q.ue, s: q.e.s, o: q.e.o, l: [] }); by.get(q.x.id).l.push(q.e); }
     return [...by.values()].map(({ x, ue, s, o, l }) => `<div class="banner info nsb"><p style="margin:0 0 8px">${String(o || '').includes(' / ') ? `المصادر <b dir="ltr">${esc(o)}</b> رجعت تشتغل` : `<b dir="ltr">${esc(o || nm(x.w))}</b> رجع اشتغل`} ${A.hmA(ue)} بعد وقفة ${A.durTxt(ue - s)}. آبار الحقن دي لسه واقفة لحد ما عينات الـ turbidity تبقى accepted. لما الحقن يرجع في بير دوس عليه:</p>
       <div class="btns">${l.map(e => `<button class="btn sm pen" data-act="jup" data-w="${esc(e.w)}"><bdi dir="ltr">${esc(nm(e.w))}</bdi> · الحقن رجع</button>`).join('')}</div></div>`).join('');
@@ -163,12 +164,16 @@
   const FS = [['staff', 'الأفراد'], ['maint', 'صيانات اليوم'], ['work', 'شغل على الآبار'], ['tasks', 'مهام مطلوبة'], ['need', 'محتاج يتقفل النهارده'], ['stopped', 'الآبار الواقفة'], ['back', 'وقفت ورجعت تشتغل النهارده'],
     ['downs', 'الواقفة من يوم وأكتر والمتقطعة'], ['today', 'وقفات النهارده (المهندس)'], ['hours', 'ساعات التشغيل (المهندس)']];
   const TB = () => X().S.cfg.tabs || {};
+  // the app's own area tabs: the four of every area, and those of one area: the methanol points (meoh.js). (pbox.js's pressures are inside their manifold's card, not here)
+  // [key, name, area]: the tabs of one area only
+  const MH = () => (root.MEOH && root.MEOH.area() ? [['meoh', 'الميثانول', root.MEOH.area()]] : []);
+  const areaAT = aid => AT.concat(MH().filter(x => x[2] === aid)).map(x => x[0]);
   const cdefs = () => (TB().c || []).filter(t => t && t.id && Array.isArray(t.it));
   const cdef = id => cdefs().find(t => t.id === id);
   const customs = aid => cdefs().filter(t => !(t.ar || []).length || t.ar.includes(aid));
   function sorted(keys, conf) { const o = (conf && conf.o) || []; const pos = k => { const i = o.indexOf(k); return i < 0 ? 1000 + keys.indexOf(k) : i; }; return keys.slice().sort((x, y) => pos(x) - pos(y)); }
   function shown(keys, conf, fixed) { const hd = new Set(((conf && conf.h) || []).filter(k => k !== fixed)); return sorted(keys, conf).filter(k => !hd.has(k)); }
-  const areaKeys = aid => shown(AT.map(x => x[0]).concat(customs(aid).map(t => 'c:' + t.id)), TB().a, 'wells');
+  const areaKeys = aid => shown(areaAT(aid).concat(customs(aid).map(t => 'c:' + t.id)), TB().a, 'wells');
   const tabOk = (aid, k) => k === 'dt' || areaKeys(aid).includes(k) ? k : 'wells';
   const cvKey = (aid, tid, iid) => `${aid}~${tid}~${iid}`;
   function cvals(d, aid, t) { const D = X().S.days[d], cv = (D && D.cv) || {}, o = {}; for (const i of t.it) { const x = cv[cvKey(aid, t.id, i.id)]; if (x && x.v != null && x.v !== '') o[i.id] = x.v; } return o; }
@@ -184,7 +189,7 @@
     const A = X(), t = cdef(tid); if (!t) return '<p class="empty">التابة دي اتمسحت</p>';
     const v = cvals(d, a.id, t), ro = A.editable() ? '' : 'disabled';
     let h = `<section class="sec"><h3>${esc(t.n)} <small>${esc(A.arDay(d))}</small></h3>`;
-    h += t.it.length ? t.it.map(i => `<div class="irow"><span class="nm">${esc(i.n)}${i.u ? `<small dir="ltr">${esc(i.u)}</small>` : ''}</span><input class="in cvin" data-cv="${esc(t.id)}" data-ci="${esc(i.id)}" data-a="${esc(a.id)}" value="${esc(v[i.id] ?? '')}" ${ro} dir="auto" autocomplete="off"></div>`).join('') : '<p class="empty">مفيش خانات في التابة دي</p>';
+    h += t.it.length ? t.it.map(i => `<div class="irow"><span class="nm">${esc(i.n)}${i.u ? `<small dir="ltr">${esc(i.u)}</small>` : ''}</span><input class="in cvin" data-cv="${esc(t.id)}" data-ci="${esc(i.id)}" data-a="${esc(a.id)}" value="${esc(v[i.id] ?? '')}" ${ro} autocomplete="off"></div>`).join('') : '<p class="empty">مفيش خانات في التابة دي</p>';
     return h + `</section><button class="btn wa wide" style="margin-top:10px" data-act="xcshare" data-t="${esc(t.id)}" data-a="${esc(a.id)}">${A.ic('share')} ابعت ${esc(t.n)}</button>`;
   }
   function cvSave(el) {
@@ -204,19 +209,26 @@
   // the follow-up: parts = [[key, html]] in the app's order -> the admin's order, without the hidden ones
   const orderSecs = parts => { const m = new Map(parts); return shown(parts.map(p => p[0]), TB().f).map(k => m.get(k)).join(''); };
 
+  // The server refuses a `tb` record whose JSON.stringify(d) is over 48,990 characters (core/keys.ts capOf, Code.gs capOf_) and the phone is never told (sync.js clears `dirty` for a
+  // denied record too), so a record over the cap would stay on the admin's phone only. `tb` goes on the wire as `d` unchanged and the server only ever removes characters from it,
+  // so this length is >= the server's: 48,000 leaves 990 under the cap. A change that makes the record bigger AND ends over TB_CAP is refused; one that does not make it bigger always
+  // goes (an admin already over the cap can still delete a tab, shrink one, un-hide or reset). The second change to main's file here (docs/migration/ADMX-EXCEPTION.md).
+  const TB_CAP = 48000;
   function tbSet(fn, what) {
-    const A = X(), S = A.S, x = clone(S.cfg.tabs); fn(x);
-    S.cfg.tabs = Object.assign(x, A.stampBy(), { at: Date.now() }); A.mark('tb');
+    const A = X(), S = A.S, x = clone(S.cfg.tabs), was = JSON.stringify(x).length; fn(x);
+    const grew = JSON.stringify(x).length > was, nx = Object.assign(x, A.stampBy(), { at: Date.now() });   // (grew is measured before the stamp: a longer name in byn is not growth)
+    if (grew && JSON.stringify(nx).length > TB_CAP) return A.toast('التابات كتير ومش هتتحفظ. امسح تابة أو قلّل الخانات');   // (the box stays open: nothing below runs)
+    S.cfg.tabs = nx; A.mark('tb');
     A.audit('tabs', 'التابات والأقسام', what, '', '', A.curDay()); A.save(); A.closeModal(); A.render();
   }
   function vTabs() {
     const A = X(); if (!A.isAdmin()) return A.top('التابات والأقسام', '', 'admin') + '<main class="wrap"><p class="empty">للأدمن بس</p></main>' + A.tabs('settings');
-    const tb = TB(), cs = cdefs(), lab = k => k.startsWith('c:') ? esc((cdef(k.slice(2)) || {}).n || '') : esc((AT.concat(FS).find(x => x[0] === k) || [, k])[1]);
+    const tb = TB(), cs = cdefs(), lab = k => k.startsWith('c:') ? esc((cdef(k.slice(2)) || {}).n || '') : esc((AT.concat(MH(), FS).find(x => x[0] === k) || [, k])[1]);
     const list = (kind, keys, conf, fixed) => keys.map((k, i) => { const hid = ((conf || {}).h || []).includes(k) && k !== fixed;
-      return `<div class="tbrow${hid ? ' off' : ''}"><span class="nm">${lab(k)}${k.startsWith('c:') ? ' <span class="tag">جديدة</span>' : ''}</span>
+      return `<div class="tbrow${hid ? ' off' : ''}"><span class="nm">${lab(k)}${k.startsWith('c:') ? ' <span class="tag">جديدة</span>' : MH().some(x => x[0] === k) ? ` <span class="tag">${esc((A.areaOf(MH().find(x => x[0] === k)[2]) || {}).n || '')} بس</span>` : ''}</span>
         <button class="ib3" data-act="xtmv" data-k="${kind}" data-v="${esc(k)}" data-d="-1" ${i ? '' : 'disabled'} aria-label="لفوق">↑</button><button class="ib3" data-act="xtmv" data-k="${kind}" data-v="${esc(k)}" data-d="1" ${i < keys.length - 1 ? '' : 'disabled'} aria-label="لتحت">↓</button>
         ${k === fixed ? '<span class="tag">دايمًا ظاهرة</span>' : `<button class="btn sm${hid ? '' : ' pen'}" data-act="xthide" data-k="${kind}" data-v="${esc(k)}">${hid ? 'مخفية' : 'ظاهرة'}</button>`}</div>`; }).join('');
-    const ak = sorted(AT.map(x => x[0]).concat(cs.map(t => 'c:' + t.id)), tb.a), fk = sorted(FS.map(x => x[0]), tb.f);
+    const ak = sorted(AT.concat(MH()).map(x => x[0]).concat(cs.map(t => 'c:' + t.id)), tb.a), fk = sorted(FS.map(x => x[0]), tb.f);
     let h = A.top('التابات والأقسام', 'الأدمن', 'admin') + '<main class="wrap">';
     h += `<section class="sec"><h3>تابات المنطقة <small>بالترتيب ده عند الكل</small></h3>${list('a', ak, tb.a, 'wells')}</section>`;
     h += `<section class="sec"><h3>أقسام المتابعة <small>في «المتابعة» بتاعة كل منطقة</small></h3>${list('f', fk, tb.f, '')}<p class="mute" style="margin:8px 0 0">آخر قسمين بيظهروا للمهندس والأدمن بس.</p></section>`;
@@ -227,7 +239,7 @@
     return h + '</main>' + A.tabs('settings');
   }
   function tabMove(kind, k, dir) {
-    const tb = TB(), keys = kind === 'a' ? sorted(AT.map(x => x[0]).concat(cdefs().map(t => 'c:' + t.id)), tb.a) : sorted(FS.map(x => x[0]), tb.f);
+    const tb = TB(), keys = kind === 'a' ? sorted(AT.concat(MH()).map(x => x[0]).concat(cdefs().map(t => 'c:' + t.id)), tb.a) : sorted(FS.map(x => x[0]), tb.f);
     const i = keys.indexOf(k), j = i + dir; if (i < 0 || j < 0 || j >= keys.length) return;
     [keys[i], keys[j]] = [keys[j], keys[i]];
     tbSet(x => { x[kind] = x[kind] || {}; x[kind].o = keys; }, 'ترتيب ' + (kind === 'a' ? 'تابات المنطقة' : 'أقسام المتابعة'));
@@ -239,7 +251,7 @@
   function ctBox(id) {
     const A = X(), t = id ? cdef(id) : null;
     A.modal(`<h3>${t ? 'تعديل تابة' : 'تابة جديدة'}</h3><label class="lab">اسم التابة</label><input class="in" id="ctn" value="${esc(t ? t.n : '')}" placeholder="مثلًا: الكيميكال اليومي" maxlength="40">
-      <label class="lab" style="margin-top:10px">الخانات <em class="mute">كل خانة في سطر: الاسم | الوحدة</em></label><textarea class="in" id="cti" rows="6" dir="auto" placeholder="Corrosion inhibitor | L&#10;Scale inhibitor | L">${esc(t ? t.it.map(i => i.n + (i.u ? ' | ' + i.u : '')).join('\n') : '')}</textarea>
+      <label class="lab" style="margin-top:10px">الخانات <em class="mute">كل خانة في سطر: الاسم | الوحدة</em></label><textarea class="in" id="cti" rows="6" placeholder="Corrosion inhibitor | L&#10;Scale inhibitor | L">${esc(t ? t.it.map(i => i.n + (i.u ? ' | ' + i.u : '')).join('\n') : '')}</textarea>
       <label class="lab" style="margin-top:10px">المناطق <em class="mute">من غير اختيار: كل المناطق</em></label><div class="ctar">${A.SEED.areas.map(a => `<label class="ctak"><input type="checkbox" data-ca="${esc(a.id)}" ${t && (t.ar || []).includes(a.id) ? 'checked' : ''}> ${esc(a.n)}</label>`).join('')}</div>
       <div class="btns" style="margin-top:14px">${t ? `<button class="btn danger" data-act="xctdel" data-t="${esc(t.id)}">امسح</button>` : ''}<button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="xctok" data-t="${esc(t ? t.id : '')}">حفظ</button></div>`);
   }
@@ -258,7 +270,8 @@
   }
   function ctDel(id) {
     const A = X(), t = cdef(id); if (!t) return; A.closeModal();
-    A.confirmBox(`تمسح تابة «${t.n}»؟ اللي اتكتب فيها قبل كدا بيفضل في الشيت.`, 'امسح', () => tbSet(x => { x.c = (x.c || []).filter(q => q.id !== id); if (x.a) { x.a.o = (x.a.o || []).filter(k => k !== 'c:' + id); x.a.h = (x.a.h || []).filter(k => k !== 'c:' + id); } }, 'مسح تابة ' + t.n));
+    // (one of the two changes to main's file in the merge into migration/supabase: the backend's name goes through the app's BKW, a Supabase app says «السيرفر»; the other is TB_CAP in tbSet)
+    A.confirmBox(`تمسح تابة «${t.n}»؟ ${A.BKW('اللي اتكتب فيها قبل كدا بيفضل في الشيت.')}`, 'امسح', () => tbSet(x => { x.c = (x.c || []).filter(q => q.id !== id); if (x.a) { x.a.o = (x.a.o || []).filter(k => k !== 'c:' + id); x.a.h = (x.a.h || []).filter(k => k !== 'c:' + id); } }, 'مسح تابة ' + t.n));
   }
 
   // ================= the wells' places from KML / KMZ / GPX =================
@@ -346,5 +359,5 @@
     if (KM && t.dataset.kmt != null) { KM.ft[+t.dataset.kmt] = t.value; return; }
   });
 
-  root.ADMX = { has: v => !!VIEWS[v], view: v => VIEWS[v](), evMarked, srcBanner, areaTabs, tabOk, customTab, orderSecs, adminCard, _net: netNow };
+  root.ADMX = { has: v => !!VIEWS[v], view: v => VIEWS[v](), evMarked, srcBanner, areaTabs, tabOk, customTab, orderSecs, adminCard, tbSet, _net: netNow };
 })(typeof self !== 'undefined' ? self : this);
