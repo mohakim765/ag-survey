@@ -27,7 +27,8 @@
       const l = byLoose.get(loose(n)); return l && l.size === 1 ? [...l][0] : null;   // a name spelled with one letter doubled or not, only when one well fits
     };
   }
-  const HEAD = [['st', /^status$/], ['hrs', /hrs\.?\s*online|operation\s*hrs/], ['cause', /downtime\s*cause/], ['req', /req\.?\s*inj/], ['act', /actual\s*inj/], ['k', /^factor$/], ['opt', /opt\.?\s*inj/], ['lg', /lift\s*gas/], ['def', /defer'?r?e?d\s*prod/], ['eop', /est\.?\s*oil\s*prod/]];
+  // (the hours' title of WELL DATA is a formula: it says CHECK HRS when a well is SI with hours on it)
+  const HEAD = [['st', /^status$/], ['hrs', /hrs\.?\s*online|operation\s*hrs|^check\s*hrs$/], ['cause', /downtime\s*cause/], ['req', /req\.?\s*inj/], ['act', /actual\s*inj/], ['k', /^factor$/], ['opt', /opt\.?\s*inj/], ['lg', /lift\s*gas/], ['def', /defer'?r?e?d\s*prod/], ['eop', /est\.?\s*oil\s*prod/]];
   // under "LAST WELL TEST": DATE, BFPD, BS&W %, MMSCFD, BOPD
   const SUB = [['td', /^date$/], ['tbf', /^bfpd$/], ['twc', /^bs\s*&\s*w/], ['tgas', /^mmscfd$/], ['tbo', /^bopd$/]];
   const txt = v => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
@@ -151,26 +152,31 @@
   const STOP = /^(S\.?\s*\/?\s*I|SHUT[\s-]*IN|P\s*&\s*A|T\.?A\.?|P\.?A\.?)$/i;
   const TYPE = { 'G/L': 'GL', 'GL': 'GL', 'ESP': 'ESP', 'SRP': 'SRP', 'NF': 'NF', 'N.F': 'NF', 'INJ': 'WIW', 'WSW': 'WSW', 'PL': 'PL', 'P.L': 'PL' };
   const num = v => typeof v === 'number' ? v : v == null || v === '' ? null : isNaN(+String(v).replace(/,/g, '')) ? null : +String(v).replace(/,/g, '');
-  /* what to do with the files read (o: { files, wells, alias, dt, day, L, h, now, today, ty }):
+  /* what the files read say, and what the engineer took of it (o: { files, wells, alias, dt, day, L, h, now, today, ty, hs, nw, tp }).
+     Nothing of a well changes by itself: every difference in the hours, the state or the target stays as the app has it until he takes the report's.
+     A report belongs to one production day (the day before its date) and changes that day only; what the well does now is a question of its own.
      A row counts for a well only when its table fits the well's type: the Gas Lift sheet for Gas Lift wells, the water tables
      for WIW / WSW, the oil wells' tables for the rest. The same name can be an old well in one sheet and a new one in another.
-     ask    - the engineer says whether the type changed: the well is only in tables of another type (then nothing is done
+     ask    - the engineer says whether the type changed: the well is only in tables of another type (then nothing is asked
               from them until he says it changed), or the status says another lift type. o.ty = { wellId: new type }
      dup    - the same well twice in tables of its type, one stopped and one running, or with two targets: nothing is done
-     xs     - the production and the engineering reports (same day) disagree whether the well is stopped (on a rig counts
-              as stopped): nothing is closed until the engineer says "close it" (o.xs = { wellId: 'close' })
-     xd     - other differences between the two: hours, lift gas, lift type, a well only in the engineering report
+     hrs    - the wells whose hours of that day differ by an hour or more from the app's (its downtime in whole hours, or the hours an earlier approval
+              set: o.hfix), a row each: { w, r, app, rep, ask, cf, v, now }.
+              o.hs = { wellId: 'rep' (take the report's hours) | a number (his own) }: v is the hours he took, null = the app's stay.
+              ask: 'down' = the report has the well down at the end of its day and the app has it running now; 'up' = the report has it running and the
+              app has it down since before that day ended. Then, with v, he is asked: still down, or back (o.nw = { wellId: 'down' | 'up' }: now).
+              No such question from a report of an older day (it says nothing about now), nor when the app has the well back after that day (it is newer).
+              cf: the production and the engineering reports (same day) disagree whether it is stopped (on a rig counts as stopped): what the other one says
+     need   - the rows he took and did not answer that question on: nothing can be approved before he does
+     what the answers come to (the stops, then the day's hours when the stops alone do not give them):
+     close  - a stop that is still open, from the hour that gives the day the hours he took (from)
+     running- the app's open stop ends at that hour (at)
+     fix    - the hours of that day alone: { w, r, app, rep, v }
+     xd     - other differences between the two reports: hours, lift gas, lift type, a well only in the engineering report
      xdate  - the two reports are not of the same day: they are not compared
-     close  - stopped in the report, running in the app, shown to the technicians: they get a stop from the start of the report's
-              day, or from the end of the well's last stop in that day (from)
-     keep   - stopped in the report, but the app has the well running again after the report's day ended (newer): not closed
-     (an older report still closes: a well that ran again since then is set running by whoever sees it; stale only warns)
-     running- running in the report (hours > 0), stopped in the app since before the report's day ended: the stop ends (at), at
-              the start of the report's day (or when it stopped) plus the hours the report says it was down
+     open   - the report's day has not ended yet: its hours are not compared
      hidRun - running in the report, hidden from the technicians (the engineer is asked about each one: avl.js)
-     hrs    - hours online in the report and in the app differ by an hour or more (that day; the app's downtime in whole
-              hours, or the hours an earlier approval set: o.hfix)
-     tg     - target changes. WIW: REQ INJ QTY of the production report, unless the engineer typed a target on that day or after it (tgd). Gas Lift: INJ. GAS of the newest engineering report's "Updated Well Test
+     tg     - target changes, taken one by one (on: o.tp = { wellId: 1 }). WIW: REQ INJ QTY of the production report, unless the engineer typed a target on that day or after it (tgd). Gas Lift: INJ. GAS of the newest engineering report's "Updated Well Test
               Data", the well's newest test (tgs: { d: its day, miss: the app's gas lift wells with no target there, they keep theirs, or
               old: the day of the newer report the app already has (o.engD), then no gas target changes }). The factor is the engineers' own
               (typed on the well): no sheet changes it, and nothing is taken from the gas lift sheet's Opt. INJ. GAS
@@ -190,7 +196,7 @@
     return s && !WATER(s) ? s : num(r.lg) > 0 ? 'GL' : null;
   };
   function plan(o) {
-    const L = o.L, ty = o.ty || {}, xs = o.xs || {}, [s0, e0] = L.dayWindow(o.day, o.h), stale = o.day < L.addDays(o.today, -1);
+    const L = o.L, ty = o.ty || {}, hs = o.hs || {}, nw = o.nw || {}, tp = o.tp || {}, [s0, e0] = L.dayWindow(o.day, o.h), stale = o.day < L.addDays(o.today, -1);
     const wells = o.wells.map(w => ty[w.id] && ty[w.id] !== w.t ? Object.assign({}, w, { t: ty[w.id], t0: w.t }) : w);
     const mt = matcher(wells, o.alias);
     o.files.forEach((f, i) => f.rows.forEach(r => { r.fk = f.kind; r.fi = i; }));
@@ -221,7 +227,7 @@
     const miss = [], by = group(src, miss);
     let gasSkip = 0; if (!(oil.length && engs.length && sameDay)) for (const f of oil) for (const r of f.rows) { const w = hasSt(r) && mt(r.n); if (w && G.has(w.id) && STOP.test(stOf(r))) gasSkip++; }
     if (oil.length && engs.length && sameDay) for (const [id, g] of group(engs, null, true)) by.set(id, g);   // the gas wells' status, from the engineering report
-    const P = { day: o.day, stale, ask: [], dup: [], xs: [], xd: [], xdate: null, tests: [], defm: {}, eng: null, gasSkip, gas: G.size, close: [], keep: [], running: [], hidRun: [], hrs: [], tg: [], miss, absent: [], hidStop: 0, nSt: by.size };
+    const P = { day: o.day, stale, open: e0 > o.now, ask: [], dup: [], xd: [], xdate: null, tests: [], defm: {}, eng: null, gasSkip, gas: G.size, hrs: [], need: [], close: [], running: [], fix: [], hidRun: [], tg: [], miss, absent: [], nSt: by.size };
     const st = new Map();
     for (const { w, rows } of by.values()) {
       const t0 = w.t0 || w.t, set = ty[w.id] && ty[w.id] !== t0 ? ty[w.id] : null, fit0 = rows.filter(r => fitsT(t0, r));
@@ -235,8 +241,8 @@
       if (stops.some(Boolean) && !stops.every(Boolean)) { if (!w.hid) P.dup.push({ w, rows: use }); continue; }
       st.set(w.id, { w, r: use.find(r => num(r.hrs) != null) || use[0] });
     }
-    /* the production report against the engineering report (same day only): the status they disagree on is asked
-       (o.xs = { wellId: 'close' }; until then nothing is closed from either), the rest is listed */
+    /* the production report against the engineering report (same day only): the wells they disagree on (stopped or running) are told in the well's own row
+       below, the rest is listed */
     const xsm = new Map(), oD = oil.map(f => f.date).filter(Boolean).sort().pop(), eD = engs.map(f => f.date).filter(Boolean).sort().pop();
     if (oil.length && engs.length && oD && eD && oD !== eD) P.xdate = { oil: oD, eng: eD };
     else if (oil.length && engs.length) {
@@ -248,7 +254,7 @@
         if (!rp && by.has(w.id)) continue;   // in the production report, but its rows wait for a question
         const sp = rp ? isStop(rp) : false, se = isStop(re);
         if (!rp && !se) { P.xd.push({ w, x: 'في تقرير الهندسية بس: ' + desc(re) }); continue; }
-        if (sp !== se) { const c = { w, rp, re, prodStop: sp, set: xs[w.id] === 'close' ? 'close' : null }; P.xs.push(c); xsm.set(w.id, c); continue; }
+        if (sp !== se) { xsm.set(w.id, { w, rp, re }); continue; }
         const d = [];
         if (!sp) {
           const hp = num(rp.hrs), he = num(re.hrs); if (hp != null && he != null && Math.abs(hp - he) >= 1) d.push(`الساعات: الإنتاج ${hp} · الهندسية ${he}`);
@@ -258,21 +264,35 @@
         if (d.length) P.xd.push({ w, x: d.join(' · ') });
       }
     }
-    const closeOrKeep = (w, r) => {
-      if (w.hid) { P.hidStop++; return; }
-      const later = o.dt.filter(e => e.w === w.id && e.e != null && e.e > s0).sort((a, b) => b.e - a.e)[0];
-      if (later && later.e > e0) P.keep.push({ w, r, e: later }); else P.close.push({ w, r, from: later ? later.e : s0 });
+    /* the wells whose day is not the app's, and what he took of it. A stopped row with no hours is 0 hours */
+    const H1 = 3600000, hOf = r => { const h = num(r.hrs); return h == null ? (isStop(r) ? 0 : null) : Math.max(0, Math.min(24, h)); };
+    const upOf = (dt, id) => L.uptime(dt, id, o.day, o.h, o.now, (o.hfix || {})[id]).up;
+    const both = c => P.xd.push({ w: c.w, x: `الإنتاج: ${c.rp ? desc(c.rp) : 'مش موجود'} · الهندسية: ${desc(c.re)}` });
+    const day1 = (w, r, c) => {
+      const app = upOf(o.dt, w.id), dif = x => { const h = x && hOf(x); return h != null && Math.abs(app - h) >= 1; };
+      const use = c ? (dif(c.rp) ? c.rp : dif(c.re) ? c.re : null) : dif(r) ? r : null; if (!use) { if (c) both(c); return; }
+      const cf = c ? (use === c.rp ? `الهندسية: ${desc(c.re)}` : `الإنتاج: ${c.rp ? desc(c.rp) : 'مش موجود'}`) : '';
+      const rep = hOf(use), evs = o.dt.filter(e => e.w === w.id), open = L.openEvent(o.dt, w.id), down = isStop(use) || rep === 0;
+      const ask = stale ? null : down ? (!open && !evs.some(e => e.e > e0) ? 'down' : null) : open && open.s < e0 ? 'up' : null;
+      const p = hs[w.id], v = p === 'rep' ? rep : typeof p === 'number' ? Math.max(0, Math.min(24, p)) : null, now = ask && v != null ? nw[w.id] || null : null;
+      const q = { w, r: use, app, rep, ask, cf, v, now }; P.hrs.push(q);
+      if (v == null) return; if (ask && !now) { P.need.push(q); return; }
+      const off = v <= 0 ? e0 - s0 : (24 - v) * H1; let dt = o.dt;   // the time it was down that day
+      if (ask === 'down' && now === 'down') {   // from the hour that leaves the day these hours, after the stops the app has that day
+        const last = evs.reduce((m, e) => e.e != null && e.s < e0 && e.e > m ? e.e : m, s0), from = Math.min(e0, Math.max(last, e0 - Math.max(0, off - L.downMs(o.dt, w.id, s0, e0))));
+        P.close.push({ w, r: use, from }); dt = dt.concat({ w: w.id, s: from, e: null });
+      }
+      if (ask === 'up' && now === 'up') {
+        const a0 = Math.max(open.s, s0), at = Math.max(open.s, Math.min(e0, o.now, a0 + Math.max(0, off - L.downMs(o.dt.filter(e => e !== open), w.id, s0, a0))));
+        P.running.push({ w, r: use, e: open, at }); dt = dt.map(e => e === open ? Object.assign({}, e, { e: at }) : e);
+      }
+      if (Math.abs(upOf(dt, w.id) - v) > 1e-9) P.fix.push({ w, r: use, app, rep, v });
     };
     for (const { w, r } of st.values()) {
-      const c = xsm.get(w.id), stop = c ? c.set === 'close' : isStop(r), hrs = num(r.hrs), open = L.openEvent(o.dt, w.id);
-      if (stop && !open) closeOrKeep(w, c && !c.prodStop ? c.re : r);
-      else if (!stop && hrs > 0) {
-        if (open && open.s < e0 && !w.hid) { const at = Math.min(e0, o.now, Math.max(open.s, s0) + Math.max(0, 24 - Math.min(hrs, 24)) * 3600000); P.running.push({ w, r, e: open, at: Math.max(at, open.s) }); }
-        if (w.hid && !w.int) P.hidRun.push({ w, r });   // (the intermittent wells turn over by themselves: a report changes nothing in them)
-      }
+      if (w.hid) { if (!isStop(r) && num(r.hrs) > 0 && !w.int) P.hidRun.push({ w, r }); continue; }   // (the intermittent wells turn over by themselves: a report changes nothing in them)
+      if (P.open) { const c = xsm.get(w.id); if (c) both(c); } else day1(w, r, xsm.get(w.id));
     }
-    // stopped only in the engineering report (on a rig), not in the production report: closed when the engineer says so
-    for (const c of P.xs) if (!c.rp && c.set === 'close' && !L.openEvent(o.dt, c.w.id)) closeOrKeep(c.w, c.re);
+    for (const c of xsm.values()) if (!c.rp) { if (P.open) both(c); else day1(c.w, null, c); }   // stopped in the engineering report (on a rig) and not in the production report
     /* each oil well's newest test (the engineering report's when both have the same date); kept when newer than the one
        the app has. Same date with another BOPD is listed. */
     const tc = new Map(), tOf = w => tc.get(w.id) || tc.set(w.id, { w }).get(w.id);
@@ -303,12 +323,6 @@
         drill: a.drill.map(x => Object.assign({}, x)), dnext: a.dnext.slice(),
         rigless: a.rigless.map(x => Object.assign({}, x, { ws: x.n.split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean).map(n => ({ n, i: id(n) })) })) };
     }
-    // hours online on the report's day, with the stops that are about to be added
-    if (e0 <= o.now) {
-      const ends = new Map(P.running.map(x => [x.e, x.at]));
-      const dt = o.dt.map(e => ends.has(e) ? Object.assign({}, e, { e: ends.get(e) }) : e).concat(P.close.map(x => ({ w: x.w.id, s: x.from || s0, e: null })));
-      for (const { w, r } of st.values()) { if (w.hid) continue; const hrs = num(r.hrs); if (hrs == null) continue; const app = L.uptime(dt, w.id, o.day, o.h, o.now, (o.hfix || {})[w.id]).up; if (Math.abs(app - hrs) >= 1) P.hrs.push({ w, r, app, rep: hrs }); }
-    }
     // targets, only from tables of the well's type; two different values for one well change nothing
     const cand = new Map(), add = (w, f, a, b) => { const k = w.id + '|' + f, c = cand.get(k) || cand.set(k, { w, f, a, v: [] }).get(k); if (!c.v.includes(b)) c.v.push(b); };
     for (const f of o.files) for (const r of f.rows) {
@@ -326,7 +340,7 @@
     }
     for (const c of cand.values()) {
       if (c.v.length > 1) { if (!c.w.hid && !P.dup.some(d => d.w.id === c.w.id && d.f === c.f)) P.dup.push({ w: c.w, f: c.f, v: c.v }); continue; }
-      const b = c.v[0]; if (Math.abs((c.a ?? 0) - (b ?? 0)) > 1e-9) P.tg.push({ w: c.w, f: c.f, a: c.a ?? null, b });
+      const b = c.v[0]; if (Math.abs((c.a ?? 0) - (b ?? 0)) > 1e-9) P.tg.push({ w: c.w, f: c.f, a: c.a ?? null, b, on: !!tp[c.w.id] });
     }
     if (oil.length) P.absent = wells.filter(w => !w.hid && !by.has(w.id));
     /* each well's hours and downtime cause as the reports have them (what Avocet's Flow Time and Downtime type take): by app

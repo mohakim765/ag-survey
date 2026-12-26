@@ -8,7 +8,7 @@
   const R = root.REPO, K = root.KEYS || (typeof require === 'function' ? require('./keys.js') : null);
   const Lib = () => root.L || (typeof require === 'function' ? require('../lib.js') : null);   // the pure logic (looked up when used)
   const Wf = () => root.WF || (typeof require === 'function' ? require('../wf.js') : null);      // the injection network (pure)
-  const CFG = 'الإعدادات';
+  const CFG = 'الإعدادات', REC_MAX = 48000;   // (the server refuses a report's record above 48,990 characters)
 
   // ---- settings (record kind cs: one record for all of them)
   // which fields a type asks for: `nx` is the new list for type `t`; `a`/`b` are the old and new list as words
@@ -130,9 +130,25 @@
   }
 
   // ---- the daily reports (kinds wt, en, hf, rp, and the stops a report closes or ends)
+  /* What is there before a report is approved, kept in the report itself (rec.un), so all of it can be put back (repUndo). It changes nothing. P = the report's
+     result (REP.plan), ids = one new id per P.close. A day approved twice keeps what was there before the first time.
+     ev: { id of a stop it makes: [its start, its cause] }; up: { id of a stop it ends: the end it writes }; hf: { well: [the day's hours record before (0: none), the hours it sets] };
+     ty / tg: { well: [before, after] }; wt: { well: 0 (no test) or [d, bopd, bfpd, wc, gas, src, day, gw] }; en: { the engineers' sheet's day: [the sheet before (0: none, 1: it could not be kept), when it was written] } */
+  function repBefore(P, ids) {
+    const S = R.S(), old = (((S.reps || {})[P.day] || {}).un) || {}, un = { ev: Object.assign({}, old.ev), up: Object.assign({}, old.up), hf: Object.assign({}, old.hf), ty: Object.assign({}, old.ty), tg: Object.assign({}, old.tg), wt: Object.assign({}, old.wt), en: Object.assign({}, old.en) };
+    const two = (M, id, a, b) => { M[id] = [M[id] ? M[id][0] : a, b]; };
+    P.close.forEach((c, i) => { un.ev[ids[i]] = [c.from, c.r.cause || 'SI']; });
+    for (const { e, at } of P.running) un.up[e.id] = Math.max(at, e.s);
+    for (const c of P.fix) two(un.hf, c.w.id, ((S.hfix || {})[P.day] || {})[c.w.id] || 0, c.v);
+    for (const a of P.ask) if (a.set) two(un.ty, a.w.id, a.from, a.set);
+    for (const c of P.tg) if (c.on) two(un.tg, c.w.id, c.a || 0, c.b || 0);
+    for (const x of P.tests) if (!(x.w.id in un.wt)) { const t = (S.tests || {})[x.w.id]; un.wt[x.w.id] = t ? [t.d, t.bopd, t.bfpd, t.wc, t.gas, t.src, t.day || '', t.gw ? 1 : 0] : 0; }
+    if (P.eng) un.en[P.eng.d] = [un.en[P.eng.d] ? un.en[P.eng.d][0] : (S.eng || {})[P.eng.d] || 0, 0];
+    if (old.cut) un.cut = 1;
+    return un;
+  }
   // The two halves of "approve": the screen changes a well's type between them (and after them), so it is two calls.
-  // P = the report's result (REP.plan), `by` = {by, byn, t} of the approval,
-  // o = { lab: the report's date, s0: start of the report's day, ids: one new id per P.close, today: the production day now }
+  // `by` = {by, byn, t} of the approval, o = { lab: the report's date, s0: start of the report's day, ids: one new id per P.close, today: the production day now }
   function repResults(P, by, o) {
     const S = R.S(), L = Lib();
     S.tests = S.tests || {};
@@ -147,22 +163,51 @@
       x.e = Math.max(at, x.s); x.up = Object.assign({}, by); R.mark(K.e(x.id)); R.audit(w.id, w.n, 'رجع اشتغل', x.r, 'شغال في تقرير ' + o.lab + ' · ' + L.hhmm(x.e), o.today);
     }
   }
-  // the second half: the hours the engineer picked (kind hf) and the report itself (kind rp).
-  // o = { lab, picks: hrsPick of each P.hrs (null = keep the app's hours), ordFile: the name of the production report's file }
+  // the second half: the hours the engineer took for the report's day (kind hf) and the report itself (kind rp).
+  // o = { lab, un: repBefore's, ordFile: the name of the production report's file }
   function repSave(P, rec, by, o) {
     const S = R.S();
-    P.hrs.forEach((c, i) => {
-      const v = o.picks[i]; if (v == null) return;
+    for (const c of P.fix) {
       S.hfix = S.hfix || {}; const day = S.hfix[P.day] || (S.hfix[P.day] = {}), was = day[c.w.id];
-      day[c.w.id] = Object.assign({ h: v, rep: c.rep, app: c.app, c: c.r.cause || '', rd: o.lab }, by); R.mark(K.hf(P.day, c.w.id));
-      R.audit(c.w.id, c.w.n, 'ساعات التشغيل', was ? String(was.h) : String(c.app), String(v) + ' (من مقارنة تقرير ' + o.lab + ')', P.day);
-    });
+      day[c.w.id] = Object.assign({ h: c.v, rep: c.rep, app: c.app, c: c.r.cause || '', rd: o.lab }, by); R.mark(K.hf(P.day, c.w.id));
+      R.audit(c.w.id, c.w.n, 'ساعات التشغيل', was ? String(was.h) : String(c.app), String(c.v) + ' (من مقارنة تقرير ' + o.lab + ')', P.day);
+    }
     // hours and causes for Avocet: kept from an earlier approval of the same day unless this one has them from as good a source
     // (the gas tab before the production report before the engineering tests tab)
     const old = (S.reps || {})[P.day], rank = x => ({ g: 3, p: 2, e: 1 })[x && x[2]] || 0, merge = (a, b) => { const o = Object.assign({}, a || {}); for (const k in b || {}) if (rank(b[k]) >= rank(o[k])) o[k] = b[k]; return o; };
     rec.wh = merge(old && old.wh, P.wh); rec.whn = merge(old && old.whn, P.whn);
     if (P.ord && (P.ord.wd || []).length) rec.ord = Object.assign({ file: o.ordFile }, P.ord); else if (old && old.ord) rec.ord = old.ord;
+    if (o.un) {   // (a record the server takes is at most 48,990 characters: the sheet, then the tests, are left out of what can be put back rather than the report being refused)
+      rec.un = o.un; if (P.eng && rec.un.en[P.eng.d]) rec.un.en[P.eng.d][1] = by.t; const big = () => JSON.stringify(rec).length > REC_MAX;
+      for (const d of Object.keys(rec.un.en)) if (big() && rec.un.en[d][0]) rec.un.en[d][0] = 1; if (big()) { rec.un.wt = {}; rec.un.cut = 1; } if (big()) delete rec.un;
+    }
     rec.t = Date.now(); S.reps = S.reps || {}; S.reps[P.day] = rec; R.mark(K.rp(P.day)); S.ui.rpSeen = rec.t;
+  }
+  /* everything an approved report changed, back as it was (rec.un), and the report itself goes. What somebody changed since stays: left = those wells' ids.
+     o = { today: the production day now, name: a well's name by its id }.
+     The types and the targets are edits of the wells: the screen puts them back itself, first. -> { left, cut: the tests could not be kept }, null when there is nothing to put back */
+  function repUndo(day, o) {
+    const S = R.S(), rec = (S.reps || {})[day], un = rec && rec.un; if (!un) return null; const left = [], sp = R.stamp(), lab = 'رجوع في تقرير ' + (rec.date || day);
+    for (const id of Object.keys(un.hf || {})) {
+      const [was, set] = un.hf[id], D = (S.hfix || {})[day] || {}, now = D[id]; if (!now || now.h !== set) { left.push(id); continue; }
+      if (was) D[id] = Object.assign({}, was, { t: sp.t }); else { delete D[id]; if (!Object.keys(D).length) delete S.hfix[day]; }
+      R.mark(K.hf(day, id)); R.audit(id, o.name(id), 'ساعات التشغيل', String(set), was ? String(was.h) : 'زي وقفات البرنامج', day, lab);
+    }
+    for (const id of Object.keys(un.ev || {})) {   // the stops it made: only those nobody touched (ended, or written again)
+      const e = S.dt.find(x => x.id === id), [s, r] = un.ev[id]; if (!e) continue; if (e.e != null || e.s !== s || e.r !== r) { left.push(e.w); continue; }
+      S.dt = S.dt.filter(x => x.id !== id); R.mark(K.e(id)); R.audit(e.w, o.name(e.w), 'داون تايم', e.r, 'اتمسحت الوقفة', o.today, lab);
+    }
+    for (const id of Object.keys(un.up || {})) {   // the stops it ended: open again, unless the well has another one since
+      const e = S.dt.find(x => x.id === id); if (!e) continue; if (e.e !== un.up[id] || S.dt.some(x => x.w === e.w && x.id !== id && (x.e == null || x.e > e.e))) { left.push(e.w); continue; }
+      e.e = null; delete e.up; R.mark(K.e(id)); R.audit(e.w, o.name(e.w), 'رجع اشتغل', Lib().hhmm(un.up[id]), 'لسه واقف', o.today, lab);
+    }
+    for (const id of Object.keys(un.wt || {})) {   // the tests: only those still this report's
+      const now = (S.tests || {})[id], t = un.wt[id]; if (!now || now.day !== day) continue;
+      if (t) S.tests[id] = Object.assign({ d: t[0], bopd: t[1], bfpd: t[2], wc: t[3], gas: t[4], src: t[5], day: t[6] }, t[7] ? { gw: 1 } : {}, sp); else delete S.tests[id]; R.mark(K.wt(id));
+    }
+    for (const d of Object.keys(un.en || {})) { const [was, t] = un.en[d]; if (was === 1 || ((S.eng || {})[d] || {}).t !== t) continue; if (was) S.eng[d] = Object.assign({}, was, { t: sp.t }); else delete S.eng[d]; R.mark(K.en(d)); }
+    delete S.reps[day]; R.mark(K.rp(day)); R.audit('', 'التقارير', 'رجوع في تقرير', '', 'يوم ' + day, o.today);
+    return { left: [...new Set(left)], cut: !!un.cut };
   }
   // the admin deletes saved reports; `del` = their days
   function delReports(del, day) {
@@ -208,7 +253,7 @@
 
   R.config = Object.assign(R.config || {}, {
     setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeohUnit, setPumpChem, saveSettings, setIrot, setMtk, setWfx,
-    setEdit, addWell, delWell, saveAvocet, repResults, repSave, delReports,
+    setEdit, addWell, delWell, saveAvocet, repBefore, repResults, repSave, repUndo, delReports,
     approveManifold, requestManifold, decideManifold, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours,
   });
   if (typeof module !== 'undefined' && module.exports) module.exports = R.config;

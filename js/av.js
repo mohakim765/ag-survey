@@ -331,11 +331,19 @@
   const RSTAT = { GL: 'G/L', NF: 'NF', PL: 'LIFT', ESP: 'ESP', SRP: 'SRP', WIW: 'INJ', WSW: 'WSW' };
   const RNEED = { NF: ['WH'], PL: ['WH'], GL: ['WH', 'GAS'], ESP: ['WH', 'AMP', 'HZ'], SRP: ['WH', 'RUN', 'FILL'], WIW: ['WH', 'INJ'], WSW: ['WH', 'AMP', 'HZ'] };
   const STOPST = /^(s\.?\s*i|w\.?\s*o|t\s*&\s*a|p\s*&\s*a|shut)/i;
+  // Avocet's words for a cause -> the report's own list: the same words, the same letters in another order (the list has "Workvoer"), or the one it uses instead; '' when it has none
+  const lets = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''), SAMEC = [[/^source well down$/i, /^facility constraint$/i], [/^no flow \(gas lift\)$/i, /^no production$/i]];
+  function causeIn(list, c) {
+    const k = lets(c), abc = x => x.split('').sort().join(''), s = abc(k); if (!k) return ''; const x = list.find(v => lets(v) === k) || list.find(v => abc(lets(v)) === s); if (x) return x;
+    const m = SAMEC.find(([a]) => a.test(String(c).trim())); return (m && list.find(v => m[1].test(v))) || '';
+  }
   function report(o) {
     const { S, A, L, wells, day } = o, ord = o.ord || {};
     const { byId, repDays, reading, srcOf, mfdReading, hours, causeOf, HOLD } = kit(o);
     const rev = [], st = { y: 0, r: 0, rows: 0 };
     const add = (tab, n, col, v, src, d, why, fill) => { rev.push({ tab, n, col, v, src, d, why, fill }); if (fill === 'y') st.y++; if (fill === 'r') st.r++; };
+    // the app's well of a row: by its id, or (a well added in the app, on the rows kept with the app) by its name; never a water well for an oil row that has its old name
+    const names = new Map(); for (const w of wells) if (w.add) names.set(key(w.n), w); const wellOf = (id, n, fits) => { const w = (id && byId.get(id)) || names.get(key(n)); return w && fits(w.t) ? w : null; };
     // a well's Avocet row: its old workbook values, its hours when the app has none
     const avBy = new Map(), avName = new Map();
     for (const t of A.tabs) for (const r of t.rows) { const x = { t, r }; if (r.w && !avBy.has(r.w)) avBy.set(r.w, x); avName.set(t.id + '|' + key(r.n), x); }
@@ -364,7 +372,8 @@
         else if (!k) { if (h > 0) { out[cols.c] = { v: '', fill: 'r' }; add(tab, n, letter(cols.c), '', hv.src, hv.d, 'البير وقف جزء من اليوم ومفيش سبب', 'r'); } }
         else if (k.y) { /* the report leaves the cause of a well shut in for long blank: so does this */ }
         else out[cols.c] = k.c;
-        const l = A.lists && (A.lists.dtr || A.lists.dt), cz = out[cols.c] && typeof out[cols.c] === 'object' ? out[cols.c].v : out[cols.c];
+        const l = o.causes || (A.lists && (A.lists.dtr || A.lists.dt)); let cz = out[cols.c] && typeof out[cols.c] === 'object' ? out[cols.c].v : out[cols.c];
+        if (cz && l && causeIn(l, cz)) { cz = causeIn(l, cz); out[cols.c] = cz; }
         if (cz && l && !l.includes(cz)) { out[cols.c] = { v: cz, fill: 'r' }; add(tab, n, letter(cols.c), cz, '', '', 'سبب مش في ليستة التقرير: المهندس يختار السبب', 'r'); }
       }
       return { hv, shut, h, out };
@@ -377,16 +386,16 @@
     // WELL DATA: B name, D status, E hours, G cause, H lift gas, I choke, J WHFP, K F/LINE, L casing, S-U SAM, AD-AE amps, Hz
     const wd = [];
     put(wd, 0, 0, { date: day }); put(wd, 0, 1, `قرايات البرنامج: يوم الإنتاج ${day} (6 الصبح لـ 6 الصبح)، لتقرير يوم ${L.addDays(day, 1)}`);
-    head(wd, 1, [[1, 'WELL NAME'], [3, 'STATUS'], [4, 'HRS ONLINE'], [6, 'DOWNTIME CAUSE'], [7, 'LIFT GAS MMSCF/D'], [8, 'CHOKE 64"'], [9, 'WHFP PSI'], [10, 'F/LINE PSI'], [11, 'CASING PSI'], [18, 'DAILY SAM DATA'], [29, 'ESP']]);
+    head(wd, 1, [[1, 'WELL NAME'], [3, 'STATUS'], [4, 'HRS ONLINE'], [6, 'DOWNTIME CAUSE'], [7, 'LIFT GAS MMSCF/D'], [9, 'WHFP PSI'], [10, 'F/LINE PSI'], [11, 'CASING PSI'], [18, 'DAILY SAM DATA'], [29, 'ESP']]);
     head(wd, 2, [[18, 'RUNTIME %'], [19, 'INF PROD'], [20, 'PUMP FILLAGE%'], [29, 'AMPS'], [30, 'Hz']]);
     for (const [ro, n, wid, rst] of ord.wd || []) {
-      const w = wid ? byId.get(wid) || null : null, x = avOf(wid, n, OILT), T = 'WELL DATA', r = ro - 1; st.rows++;
+      const w = wellOf(wid, n, t => t !== 'WIW' && t !== 'WSW' && t !== 'WTU'), x = avOf(w ? w.id : wid, n, OILT), T = 'WELL DATA', r = ro - 1; st.rows++;
       put(wd, r, 1, n); if (!w && !x) continue;   // a row the app and Avocet do not have (an old well): left as the report has it
       const s = stat(T, n, w, x, rst, { st: 3, h: 4, c: 6 }); if (!(w && gasTab(w.id))) for (const c in s.out || {}) put(wd, r, +c, s.out[c]);
       if (!w) continue;
       const v = (c, F) => put(wd, r, c, val(T, n, letter(c), w, x, F, s.shut));
       if (w.t === 'GL') { v(7, 'GAS'); v(9, 'WH'); v(10, 'FLP'); v(11, 'DS'); }
-      else { v(8, 'CHK'); v(9, 'WH'); v(10, 'FLP'); v(11, 'CSGP'); }
+      else { v(9, 'WH'); v(10, 'FLP'); v(11, 'CSGP'); }   // (the choke is the report's own list of words: never written)
       if (w.t === 'SRP') { v(18, 'RUN'); v(19, 'INFO'); v(20, 'FILL'); }
       if (w.t === 'ESP') { v(29, 'AMP'); v(30, 'HZ'); }
     }
@@ -398,32 +407,32 @@
     head(wf, 1, [[1, 'WELL NAME'], [3, 'STATUS'], [4, 'HRS ONLINE'], [5, 'DOWNTIME CAUSE'], [7, 'ACTUAL INJ QTY bbl'], [10, 'WHIP PSI'], [11, 'CSG PSI']]);
     const injVol = (x, w, h) => { if (h === 0) return 0; const y = w ? reading(w, 'INJ') : null, b = x && x.r.b && x.r.b.P, rate = y ? y.v : b && typeof b[0] === 'number' ? b[0] : null; return rate == null || h == null ? null : r2(rate * h / 24); };
     for (const [ro, n, wid, rst] of ord.wi || []) {
-      const w = wid ? byId.get(wid) || null : null, x = avOf(wid, n, ['INJ']), T = 'WATER FLOOD', r = ro - 1; st.rows++;
+      const w = wellOf(wid, n, t => t === 'WIW'), x = avOf(w ? w.id : wid, n, ['INJ']), T = 'WATER FLOOD', r = ro - 1; st.rows++;
       put(wf, r, 1, n); if (!w && !x) continue;
       const s = stat(T, n, w, x, rst, { st: 3, h: 4, c: 5 }); for (const c in s.out || {}) put(wf, r, +c, s.out[c]);
       if (w || x) { const h = s.hv ? s.h : null; vol.set(key(n), injVol(x, w, h)); if (x) vol.set(key(x.r.n), vol.get(key(n))); if (w) volW.set(w.id, vol.get(key(n))); }
       if (!w) continue;
       const h = s.hv ? s.h : 24;
-      put(wf, r, 7, val(T, n, 'H', w, x, 'INJ', s.shut, v => r2(v * h / 24)));
+      put(wf, r, 7, val(T, n, 'H', w, x, 'INJ', s.shut, v => Math.round(v * h / 24)));
       put(wf, r, 10, val(T, n, 'K', w, x, 'WH', s.shut)); put(wf, r, 11, val(T, n, 'L', w, x, 'CSGP', s.shut));
     }
     const ws = ord.ws || [];
     if (ws.length) {
       const h0 = ws[0][0] - 1;   // the report's source table: its title 3 rows above the first well
       head(wf, h0 - 3, [[1, 'SOURCE WELL STATUS']]);
-      head(wf, h0 - 2, [[1, 'WELL NAME'], [3, 'STATUS'], [5, 'WHP PSI'], [6, 'FLINE PSI'], [7, 'CASING PSI'], [8, 'AMPS'], [11, 'Hz'], [13, 'HRS ONLINE'], [14, 'BWPD'], [17, 'DOWNTIME CAUSE']]);
+      head(wf, h0 - 2, [[1, 'WELL NAME'], [3, 'STATUS'], [5, 'WHP PSI'], [6, 'FLINE PSI'], [7, 'CASING PSI'], [8, 'AMPS'], [11, 'Hz'], [13, 'HRS ONLINE'], [17, 'DOWNTIME CAUSE']]);
       head(wf, h0 - 1, [[8, '1'], [9, '2'], [10, '3']]);
     }
     for (const [ro, n, wid, rst] of ws) {
-      const w = wid ? byId.get(wid) || null : null, x = avOf(wid, n, ['Source']), T = 'WATER FLOOD', r = ro - 1; st.rows++;
+      const w = wellOf(wid, n, t => t === 'WSW'), x = avOf(w ? w.id : wid, n, ['Source']), T = 'WATER FLOOD', r = ro - 1; st.rows++;
       put(wf, r, 1, n); if (!w && !x) continue;   // (an old source well)
       const s = stat(T, n, w, x, rst, { st: 3, h: 13, c: 17 }); for (const c in s.out || {}) put(wf, r, +c, s.out[c]);
       if (!w) continue;
       put(wf, r, 5, val(T, n, 'F', w, x, 'WH', s.shut)); put(wf, r, 6, val(T, n, 'G', w, x, 'FLP', s.shut)); put(wf, r, 7, val(T, n, 'H', w, x, 'CSGP', s.shut));
       const amp = val(T, n, 'I', w, x, 'AMP', s.shut); put(wf, r, 8, amp); put(wf, r, 9, amp); put(wf, r, 10, amp);
       put(wf, r, 11, val(T, n, 'L', w, x, 'HZ', s.shut));
-      // its water, as in Avocet's sheet: the injectors on it, each for the hours it injected, less the water unit's beside it
-      const q = feed({ n, sum: x && x.r.sum || [] }, w, s.shut, volOf, volW); put(wf, r, 14, q.fill ? { v: q.v, fill: q.fill } : q.v); if (q.why) add(T, n, 'O', q.v, q.src, q.d, q.why, q.fill);
+      // its water is a formula of the report (column O): not written over; what Avocet's sheet has for it is told in the last tab when there is something to say
+      const q = feed({ n, sum: x && x.r.sum || [] }, w, s.shut, volOf, volW); if (q.why) add(T, n, 'O', q.v, q.src, q.d, q.why, q.fill);
     }
     sheets.push({ name: 'WATER FLOOD WELLS', rows: wf, rtl: false, head: 1, freeze: { r: 2, c: 2 }, filter: false, widths: [12, 18, 4, 9, 9, 24, 8, 12, 8, 8, 10, 9, 6, 10, 10, 6, 6, 24] });
     // MANIFOLDS: rows 4 on, D the pressure (the Avocet manifold list is the report's, in its order)
@@ -493,6 +502,6 @@
     }
     return out;
   }
-  const api = { build, report, key, wfDash, wfRows };
+  const api = { build, report, key, wfDash, wfRows, kit, RSTAT, STOPST, RUNNING, lets, causeIn };   // (kit … RUNNING: repfill.js, the readings on the report's own file)
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AV = api;
 })(typeof self !== 'undefined' ? self : this);
