@@ -4,7 +4,8 @@
    The pure part: no screen, no storage, no network (the screens are in avpage.js, the sheet is made in av.js).
    The changes: S.cfg.avx, a record for each row (kind cw, `av~<tab>~<name>`: no new kind on the backend):
      { add: 1 } a row he added, { del: 1 } taken out, w: the app's well ('' = none), st: the running status, k: { column: fixed value }, h: [hours, cause] of a
-     well nobody reads (an injector's target is not kept there: the row shows the app's); and his answers: `?n~<well>` { no: 1 } not in Avocet for now, `?t~<well>` { tab, t } still in its old tab there.
+     well nobody reads (an injector's target is not kept there: the row shows the app's); and his answers: `?n~<well>` { no: 1 } not in Avocet for now (d: the
+     day whose sheet he was making when he said so: the sheet of a later day asks again), { no: 2 } never; `?t~<well>` { tab, t } still in its old tab there.
    His answers on the hidden wells: S.cfg.hq, `hq~<well>` { seen: what was written on it before this time was looked at, keep: do not offer to hide it before 30 days }. */
 (function (root) {
   'use strict';
@@ -128,6 +129,12 @@
   /* the last stop of a well that somebody ended after t0 (up: who ended it; without it, who wrote it), null when none. A stop the app put by itself on an injector and
      ended with its water source says nothing about the well. skip(user): these people's do not count */
   function opened(dt, wid, t0, skip) { let x = null; for (const e of dt || []) if (e && e.w === wid && e.e != null && e.e > t0 && !(e.src === 'wsrc' && !e.own) && !(skip && skip((e.up || e).by)) && (!x || e.e > x.e)) x = e; return x; }
+  /* the wells the technicians see that are in no tab of Avocet, for the sheet of `day` (avpage.js asks about them before the sheet is made): not the ones he answered on while making
+     the sheet of that day or a later one, nor the ones that will never be there */
+  function fresh(o) {
+    const A = o.A, avx = o.avx || {}, no = new Set(A.no || []), on = new Set(); for (const t of A.tabs) for (const r of t.rows) if (r.w) on.add(r.w);
+    return (o.wells || []).filter(w => !w.hid && w.t !== 'WTU' && !on.has(w.id) && !no.has(w.id) && (a => !(a.no === 2 || a.no && a.d && a.d >= o.day))(avx['?n~' + w.id] || {})).map(w => ({ w, tab: tabFor(w) }));
+  }
   /* o = { A: the list (list()), avx, hq, t0: nothing older than this is asked about a hidden well he never answered on, S, L, wells, day: today's production day, now,
            rot: { a, b, on } , eng(user): is he an engineer }
      -> [{ q, w: the well, d: a day, ... }], the ones about Avocet first:
@@ -171,6 +178,6 @@
     return out;
   }
 
-  const api = { TYPES, TABS, TABAR, ST, FIX, HIDE_DAYS, ROT_H, TARGET, key, letter, cmp, list, tab, rowOf, find, tabFor, place, steady, defaults, readExport, toRows, compare, opened, asks };
+  const api = { TYPES, TABS, TABAR, ST, FIX, HIDE_DAYS, ROT_H, TARGET, key, letter, cmp, list, tab, rowOf, find, tabFor, place, steady, defaults, readExport, toRows, compare, opened, fresh, asks };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AVL = api;
 })(typeof self !== 'undefined' ? self : this);

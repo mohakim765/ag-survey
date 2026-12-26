@@ -14,9 +14,12 @@
   const strip = d => { if (!d || typeof d !== 'object' || Array.isArray(d)) return d; const o = {}; for (const k in d) if (k[0] !== '_') o[k] = d[k]; return o; };
   const DAY_KEYS = { r: 'r', d: 'd', p: 'p', c: 'c', cv: 'cv' };   // cv: a box of the admin's own tabs (cv|day|area~tab~box)
   const PLAN = { pm: 'maint', pw: 'work', pt: 'tasks' };
-  // two lists of the engineer's that travel as records of the wells (kind cw, so the backend needs nothing new): what he changed in Avocet's list («av~<tab>~<name>»),
-  // and what he answered on the hidden wells («hq~<well>»). A well's own id never starts like that.
-  const CWX = { 'av~': 'avx', 'hq~': 'hq' }, cwx = a => CWX[String(a).slice(0, 3)] || '';
+  // the engineer's lists that travel as records of the wells (kind cw, so the backend needs nothing new): what he changed in Avocet's list («av~<tab>~<name>»),
+  // what he answered on the hidden wells («hq~<well>»), the last uploaded production report in its parts («rb~<part>», repday.js) and what he answered on the wells it has no row for
+  // («rn~<well>»). A well's own id never starts like that.
+  const CWX = { 'av~': 'avx', 'hq~': 'hq', 'rb~': 'rbs', 'rn~': 'rnw' }, cwx = a => CWX[String(a).slice(0, 3)] || '';
+  // a version that did not know one of these lists kept its records among the wells' changes: put where they belong once this one opens
+  function regroup(state) { const c = state.cfg; for (const id of Object.keys(c.edits || {})) { const m = cwx(id); if (m) { (c[m] = c[m] || {})[id.slice(3)] = c.edits[id]; delete c.edits[id]; } } }
   const UMAP = { uc: 'ucode', ur: 'ureq', uq: 'uprof' };   // codes from the admin, password requests, requests to change a name / number
 
   function planObj(day, aid) { const s = S(); s.plan = s.plan || {}; return s.plan[day + '|' + aid] || (s.plan[day + '|' + aid] = { staff: [], maint: [], work: [], tasks: [] }); }
@@ -136,6 +139,6 @@
     for (const x of s.audit) { if (!x.id) x.id = 'a' + x.ts.toString(36) + Math.random().toString(36).slice(2, 6); put(root.KEYS.a(x.id), x.ts); }
   }
   const init = ctx => { C = ctx; };
-  root.RECORDS = { init, get, set, eachKey, strip, DAY_KEYS, PLAN, UMAP };
+  root.RECORDS = { init, get, set, eachKey, regroup, strip, DAY_KEYS, PLAN, UMAP };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.RECORDS;
 })(typeof window !== 'undefined' ? window : globalThis);

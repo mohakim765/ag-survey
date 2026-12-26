@@ -8,7 +8,9 @@
      technicians and the ones changed here and not yet in Avocet: as Avocet has them, or what the engineer answered for that day. The ones the app does not have: the
      newest approved report that has them, else Avocet's. The downtime cause: the stop's; when it has none (the stops a report makes for the wells
      it leaves without a cause), the last cause the reports or Avocet gave the well.
-   - yellow: a value from an earlier day; orange: a reading far from the one before, or a zero on a running well; red: a value missing where it is needed, or not in
+   - the last sheets that were made (S.avs) are its floor: the server lets go of the days older than two months, and a value whose day is gone from this phone is still taken from
+     the newest sheet that had it (snap.k: every reading of the app the sheet stands on, with its age in days); a stop with no cause anywhere takes the cause it had in the last sheet.
+   - yellow: a value from an earlier day, on a well the technicians read (what nobody reads stands as it is: no color, but it is in the review); orange: a reading far from the one before, or a zero on a running well; red: a value missing where it is needed, or not in
      Avocet's lists. The "مراجعة" tab lists every one of them with where it came from and its date. */
 (function (root) {
   'use strict';
@@ -170,6 +172,11 @@
     const ODDK = { WH: ['WHP', 'WHIP'], GAS: ['GINJ', 'DIFF', 'DS'], SPM: ['PSPD', 'SPM'] };
 
     const sheets = [], injP = new Map(), injW = new Map(), feed = feeds(o);
+    // the floor: the newest sheet that kept its readings, and the last sheet of an earlier day (its causes)
+    const avs = S.avs || {}, avD = Object.keys(avs).sort().reverse(), kD = avD.find(d => avs[d] && avs[d].k), rD = avD.find(d => d < day && avs[d] && avs[d].r), keep = {}, held = Object.keys(S.days || {}).sort()[0] || '9';
+    const floor = (rk, c) => { const q = kD && avs[kD].k[rk], x = q && q[c]; if (!Array.isArray(x)) return null; const d = L.addDays(kD, -x[1]); return d < held && d <= day ? { v: x[0], d, f: 1 } : null; };   // (a day this phone still has speaks for itself: what was taken out of it is not brought back)
+    const note = (rk, c, x) => { if (x && typeof x.v === 'number' && !x.ref) (keep[rk] = keep[rk] || {})[c] = [x.v, ageOf(x.d, day)]; };
+    const FLOOR = 'آخر شيت أفوسيت طلع';
     for (const t of A.tabs) {
       const hdr = t.hdr.slice(), W = hdr.length, out = [[{ date: day }, `Production day ${day} (06:00 to 06:00)`], hdr];
       const lc = hdr.map(h => LISTCOL[String(h).trim()] || null);
@@ -178,7 +185,7 @@
         const w = row.w ? byId.get(row.w) || null : null, rw = row.mis ? null : w; st.rows++; if (!w) st.untied++;
         const hv = blank(rw, row) ? null : hours(row, w), hrs = hv ? Math.max(0, Math.min(24, hv.h)) : null, shut = hrs === 0;
         if (hv) st.hrs[hv.src] = (st.hrs[hv.src] || 0) + 1; if (hrs != null && hrs < 24) st.down++;
-        const cells = new Array(W).fill(''), vk = {};
+        const cells = new Array(W).fill(''), vk = {}, rk = t.id + '|' + row.n, Y = rw && !rw.hid ? 'y' : '';   // Y: the color of a value from an earlier day (none on a well nobody reads)
         cells[0] = row.n;
         if (!w) add(t.id, row.n, 'A', '', 'الأفوسيت', A.v, 'البير مش في البرنامج: قراياته آخر قيم كانت في الأفوسيت');
         else if (row.mis) add(t.id, row.n, 'A', '', 'الأفوسيت', A.v, `نوعه في البرنامج ${w.t} ولسه في التابة دي في الأفوسيت: سايبينه زي ما هو هناك لحد ما يتنقل`);
@@ -187,17 +194,19 @@
         // one value of the row: from the app (the day's or an older one), else the old workbook; yellow when from an earlier day.
         // The injector's water is the day's volume: its rate for the hours it injected (rate x hours / 24, as the old sheet).
         const val = (c, F) => {
+          const y = rw ? reading(rw, F, shut) : null, down = F === 'WH' && shut, f = y || !rw ? null : floor(rk, down ? c + '0' : c);
+          if (rw) { note(rk, down ? c + '0' : c, y || f); if (F === 'WH') { const c2 = down ? c : c + '0'; note(rk, c2, reading(rw, F, !shut) || floor(rk, c2)); } }   // (K: its running pressure, K0: its shut in one)
           if (shut && RUNNING.has(F)) return { v: 0 };
           const fx = F === 'INJ' && hrs != null && hrs < 24 ? v => r2(v * hrs / 24) : v => v, why = v => F === 'INJ' && hrs != null && hrs < 24 ? `المعدل ${v} × ${hrs} ساعة ÷ 24` : '';
-          const b = row.b && row.b[c], y = rw ? reading(rw, F, shut) : null, x = y && b && typeof b[0] === 'number' && b[1] > y.d ? null : y;   // (Avocet's own last value when it is newer)
-          if (x) { const v = fx(x.v); if (x.d < day) { add(t.id, row.n, c, v, srcOf(x), x.d, why(x.v), 'y'); return { v, fill: 'y', d: x.d, r: x.r }; }
+          const b0 = row.b && row.b[c], bn = b0 && typeof b0[0] === 'number', x = y && bn && b0[1] > y.d ? null : y, b = !x && f && !(bn && b0[1] >= f.d) ? [f.v, f.d, FLOOR] : b0;   // (Avocet's own last value when it is newer)
+          if (x) { const v = fx(x.v); if (x.d < day) { add(t.id, row.n, c, v, srcOf(x), x.d, why(x.v), Y); return { v, fill: Y, d: x.d, r: x.r }; }
             if (x.r && !x.ref && !x.sip) {   // far from the well's reading before: orange, and whether the writer said «متأكد»
               const od = oddOf(w, x.r, x.d), k = (ODDK[F] || [F]).find(q => od[q]);
               if (k) { add(t.id, row.n, c, v, 'قراية اليوم', x.d, L.devTxt(k, od[k]) + (L.devOk(x.r, k) ? ' · اللي كتبها اتأكد منها' : ' · محدش أكّدها'), 'o'); return { v, fill: 'o', d: x.d, r: x.r }; }
             }
             return { v, d: x.d, r: x.r }; }
           if (b) {
-            if (typeof b[0] === 'number') { const v = fx(b[0]), late = b[1] < day; if (late) add(t.id, row.n, c, v, 'الأفوسيت', b[1], why(b[0]), 'y'); return late ? { v, fill: 'y', d: b[1] } : { v, d: b[1] }; }
+            if (typeof b[0] === 'number') { const v = fx(b[0]), late = b[1] < day; if (late) add(t.id, row.n, c, v, b[2] || 'الأفوسيت', b[1], why(b[0]), Y); return late ? { v, fill: Y, d: b[1] } : { v, d: b[1] }; }
             add(t.id, row.n, c, '', 'الأفوسيت', b[1], `آخر قيمة كانت كلام: ${b[0]}`);
           }
           if ((NEEDED[t.id] || []).includes(F) && !shut) { add(t.id, row.n, c, '', '', '', 'مفيش قراية خالص', 'r'); return { v: '', fill: 'r' }; }
@@ -214,7 +223,9 @@
           else if (role === 'cause') {
             if (hrs == null || hrs >= 24) cell = '';
             else {
-              const k = causeOf(row, w, hv); if (k) k.c = AVCAUSE(k.c);
+              let k = causeOf(row, w, hv); const was = !k && rD ? avs[rD].r[rk] : null;
+              if (Array.isArray(was) && +was[0] < 24 && was[2]) k = { c: was[2], src: FLOOR, d: rD, y: 1 };
+              if (k) k.c = AVCAUSE(k.c);
               if (!k) { cell = { v: '', fill: 'r' }; add(t.id, row.n, c, '', hv.src, hv.d, 'البير وقف ومفيش سبب', 'r'); }
               else if (lists.dt && !lists.dt.includes(k.c)) { cell = { v: '', fill: 'r' }; add(t.id, row.n, c, k.c, k.src || hv.src, k.d || hv.d, 'السبب ده مش في قايمة الأفوسيت: سيبناه فاضي، اختار السبب بنفسك', 'r'); }
               else if (k.y) { cell = { v: k.c, fill: 'y' }; add(t.id, row.n, c, k.c, k.src, k.d, 'التقرير مكتبش سبب: آخر سبب معروف للبير', 'y'); }
@@ -224,13 +235,13 @@
           }
           else if (role === 'csg') {
             const k = row.k[c] || '', x0 = rw ? reading(rw, 'CSG') : null, x = x0 && A.v > x0.d && k ? null : x0;
-            if (x) { const fam = x.v, v = k && CSGFAM[k] === fam ? k : CSGDEF[fam]; cell = x.d < day ? { v, fill: 'y' } : v; if (x.d < day) add(t.id, row.n, c, v, 'آخر قراية في البرنامج', x.d, '', 'y'); }
+            if (x) { const fam = x.v, v = k && CSGFAM[k] === fam ? k : CSGDEF[fam]; cell = x.d < day ? { v, fill: Y } : v; if (x.d < day) add(t.id, row.n, c, v, 'آخر قراية في البرنامج', x.d, '', Y); }
             else cell = k;
           }
           else if (role.startsWith('r:')) { const x = val(c, role.slice(2)); vk[c] = x; cell = x.fill ? { v: x.v, fill: x.fill } : x.v; }
           else if (role === 'fw') {   // the injector's flowing line: its own reading, else the injection pressure (as the old sheet)
             const x = rw ? reading(rw, 'FLP') : null;
-            if (x && x.d >= A.v) { cell = x.d < day ? { v: x.v, fill: 'y' } : x.v; if (x.d < day) add(t.id, row.n, c, x.v, 'آخر قراية في البرنامج', x.d, '', 'y'); }
+            if (x && x.d >= A.v) { cell = x.d < day ? { v: x.v, fill: Y } : x.v; if (x.d < day) add(t.id, row.n, c, x.v, 'آخر قراية في البرنامج', x.d, '', Y); }
             else cell = '=K';
           }
           else if (role === 'mb') {
@@ -266,7 +277,7 @@
         // what changed since the last sheet of this day
         const hk = Object.keys(t.roles).find(c => t.roles[c] === 'hrs'), sk = Object.keys(t.roles).find(c => t.roles[c] === 'st'), ck = Object.keys(t.roles).find(c => t.roles[c] === 'cause');
         const cv = c => { const x = cells[colIdx(c)]; return x && typeof x === 'object' ? (x.v == null ? '' : x.v) : x == null ? '' : x; };
-        const now3 = [cv(hk), cv(sk), cv(ck)], rk = t.id + '|' + row.n; snap[rk] = now3;
+        const now3 = [cv(hk), cv(sk), cv(ck)]; snap[rk] = now3;
         const was = prev && prev.r && prev.r[rk];
         if (was) [hk, sk, ck].forEach((c, j) => {
           if (String(was[j]) === String(now3[j])) return; const i = colIdx(c), x = cells[i];
@@ -284,8 +295,9 @@
       for (const r of m.rows) {
         st.rows++;
         let c = '';
-        const x0 = r.p ? mfdReading(r.p, r.l) : null, x = x0 && r.b && typeof r.b[0] === 'number' && r.b[1] > x0.d ? null : x0;
-        if (x) { c = x.d < day ? { v: x.v, fill: 'y' } : x.v; if (x.d < day) add('MFD', r.n, 'C', x.v, 'آخر قراية في البرنامج', x.d, '', 'y'); else if (x.a) add('MFD', r.n, 'C', x.v, 'خط A', x.d, 'الخط ده ملوش قراية: واخد قراية خط A زي الشيت القديم'); }
+        const x0 = (r.p ? mfdReading(r.p, r.l) : null) || floor('MFD|' + r.n, 'C'), x = x0 && r.b && typeof r.b[0] === 'number' && r.b[1] > x0.d ? null : x0;
+        note('MFD|' + r.n, 'C', x0);
+        if (x) { c = x.d < day ? { v: x.v, fill: 'y' } : x.v; if (x.d < day) add('MFD', r.n, 'C', x.v, x.f ? FLOOR : 'آخر قراية في البرنامج', x.d, '', 'y'); else if (x.a) add('MFD', r.n, 'C', x.v, 'خط A', x.d, 'الخط ده ملوش قراية: واخد قراية خط A زي الشيت القديم'); }
         else if (r.b && typeof r.b[0] === 'number') { c = { v: r.b[0], fill: 'y' }; add('MFD', r.n, 'C', r.b[0], 'شيت السيرفاي', r.b[1], r.p ? '' : 'الخط ده مش مربوط بمانيفولد في البرنامج', 'y'); }
         else { add('MFD', r.n, 'C', '', 'شيت السيرفاي', r.b ? r.b[1] : '', r.b ? `آخر قيمة كانت كلام: ${r.b[0]}` : 'مفيش قراية'); }
         let s = r.k.B || ''; if (s && lists.ms && !lists.ms.includes(s)) { s = { v: s, fill: 'r' }; add('MFD', r.n, 'B', r.k.B, '', '', 'مش في قايمة Avocet (Manifold Status)', 'r'); }
@@ -309,17 +321,17 @@
       ['آبار مش في البرنامج (قراياتها آخر قيم في الأفوسيت)', st.untied],
       ...Object.entries(st.hrs).map(([k, v]) => ['الساعات من ' + k, v]),
       ['من فين القراية', 'قراية اليوم، وإلا الأحدث من آخر قراية للبير في البرنامج وآخر قيمة في الأفوسيت. البير الواقف طول اليوم الأمبير والهيرتز والرن تايم والجاز والحقن بتاعه صفر، وضغطه بيبقى Shut In Pressure.'],
-      ['النسخ لـ Avocet', 'زرار COPY في ملف الماكرو، أو بإيدك: من عمود Flow Time لحد آخر عمود، لحد قبل سطر Items، والصق في Avocet بنفس ترتيب الآبار.']];
+      ['النسخ لـ Avocet', 'زرار COPY فوق كل تابة (avbook.js)']];
     rev.sort((a, b) => tabOrder.indexOf(a.tab) - tabOrder.indexOf(b.tab));
     const revRows = [['التابة', 'البير', 'العمود', 'القيمة', 'جت منين', 'تاريخها', 'من كام يوم', 'ملاحظة']].concat(rev.map(x => [TABAR[x.tab] || x.tab, x.n, x.col, x.fill ? { v: x.v === '' ? '' : x.v, fill: x.fill } : x.v, x.src, x.d ? { date: x.d } : '', x.d ? ageOf(x.d, day) : '', x.why]));
     sheets.unshift({ name: 'ملخص', rows: sum, widths: [44, 90] });
     sheets.push({ name: 'مراجعة', rows: revRows, widths: [16, 24, 8, 12, 22, 12, 10, 50] });
-    // the changes since the last sheet of this day: a tab of them, the cells in blue
+    // the changes since the last sheet of this day: a tab of them, the cells in violet
     if (prev) {
-      sum.splice(2, 0, ['آخر مرة اتطلع الشيت ده', `${L.stamp(prev.t)}${prev.byn ? ' (' + prev.byn + ')' : ''}: اتغير ${chg.length} خانة، بالأزرق في التابات وفي تابة «اللي اتغير»`]);
+      sum.splice(2, 0, ['آخر مرة اتطلع الشيت ده', `${L.stamp(prev.t)}${prev.byn ? ' (' + prev.byn + ')' : ''}: اتغير ${chg.length} خانة، بالبنفسجي في التابات وفي تابة «اللي اتغير»`]);
       sheets.splice(1, 0, { name: 'اللي اتغير', rows: [['التابة', 'البير', 'العمود', 'كان', 'بقى']].concat(chg.length ? chg : [['مفيش حاجة اتغيرت من آخر مرة']]), widths: [16, 24, 22, 32, 32] });
     }
-    return { sheets, stats: st, review: rev, over, snap: { t: o.now, r: snap }, changes: chg };
+    return { sheets, stats: st, review: rev, over, snap: { t: o.now, r: snap, k: keep }, changes: chg };
   }
 
   /* the production report's readings from the app, on the report's own rows and columns (its newest approved copy's order,
@@ -502,6 +514,6 @@
     }
     return out;
   }
-  const api = { build, report, key, wfDash, wfRows, kit, RSTAT, STOPST, RUNNING, lets, causeIn };   // (kit … RUNNING: repfill.js, the readings on the report's own file)
+  const api = { build, report, key, LISTCOL, TABAR, wfDash, wfRows, kit, RSTAT, STOPST, RUNNING, lets, causeIn };   // (kit … RUNNING: repfill.js, the readings on the report's own file)
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AV = api;
 })(typeof self !== 'undefined' ? self : this);

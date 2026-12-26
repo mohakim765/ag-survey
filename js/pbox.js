@@ -2,6 +2,7 @@
    themselves and these two.
    «الضغط في المعالجة»: what the gauges read at the oil process, where the manifold's lines end: a box for each line.
    «ضغط بامب الكيميكال»: the one chemical pump; the engineer says what it pumps, the technician writes its pressure.
+   Both go out in the manifold's own picture, under its lines: the pump always, the oil process when something of it was written that day.
    The technician never sees yesterday's numbers on the screen; the picture he sends has them beside today's.
    The lines: SEED.pbox = { a: the area, m: the manifold (a point's id), proc: [[id, name], ...] } (private data, in seed.js). A value is a box of the day, cv|day|<area>~proc~<line> and
    cv|day|<area>~cpump~p (the sync and the rights of the admin's own tabs); what the pump pumps is S.cfg.cp (the `cs` record), and a pressure keeps the one it was written with. */
@@ -42,16 +43,19 @@
     const A = X(); if (!A.canWells() || !A.L.CHEM_N[c] || c === chem()) return false;
     root.REPO.config.setPumpChem(c, chemAr(chem()), chemAr(c), A.curDay()); A.save(); return true;
   }
-  // the picture: [[name, today, yesterday]]
   const rows = (k, d) => { const y = X().L.addDays(d, -1); return items(k).map(i => [i.n, val(d, k, i.id), val(y, k, i.id)]); };
-  function share(k) {
-    const A = X(), d = A.viewDay(), a = A.areaOf(area()), c = chemOf(d), by = new Set(); for (const i of items(k)) { const x = cell(d, k, i.id); if (x && x.byn) by.add(x.byn); }
-    const en = k === 'proc' ? { title: 'Oil Process Pressures', sub: a.full, cols: ['Line'] } : { title: 'Chemical Pump Pressure', sub: a.full, cols: ['Chemical'] }, ar = k === 'proc' ? { title: NAME.proc, sub: a.n, cols: ['الخط'] } : { title: NAME.cpump, sub: a.n, cols: ['الكيميكال'] };
-    const rs = rows(k, d); if (k === 'cpump') rs[0][0] = (A.canWells() ? A.L.CHEM_N[c] : chemAr(c)) || '—';
-    return A.cmpImage({ name: k === 'proc' ? 'oil_process' : 'chemical_pump', by, rows: rs, en, ar }, d);
+  // what they add to the manifold's picture: [name, today, yesterday] under a title of their own (one: the picture is of this manifold alone), or [the title, name, today, yesterday] among
+  // the area's manifolds; the names of who wrote them go in `by`
+  function extra(d, en, one, by) {
+    const A = X(), c = chemOf(d), out = [], T = en ? { proc: 'Oil Process', cpump: 'Chemical Pump' } : { proc: 'المعالجة', cpump: 'بامب الكيميكال' };
+    for (const k of ['cpump', 'proc']) {
+      if (k === 'proc' && !count(k, d).f) continue; const rs = rows(k, d); if (k === 'cpump') rs[0][0] = (en ? A.L.CHEM_N[c] : chemAr(c)) || (en ? 'Pressure' : 'الضغط');
+      for (const i of items(k)) { const x = cell(d, k, i.id); if (x && x.byn) by.add(x.byn); }
+      if (one) out.push(T[k], ...rs); else out.push(...rs.map(r => [T[k]].concat(r)));
+    }
+    return out;
   }
   if (root.document && document.addEventListener) {
-    document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-act=pbshare]'); if (b && X() && NAME[b.dataset.k]) share(b.dataset.k); });
     document.addEventListener('change', e => {
       const t = e.target; if (!t || !X()) return;
       if (t.id === 'pbch') { if (setChem(t.value)) { X().toast('اتحفظ'); X().render(); } return; }
@@ -59,6 +63,6 @@
       t.value = val(X().viewDay(), k, t.dataset.pi); if (X().pressCounts) X().pressCounts();
     });
   }
-  root.PBOX = { NAME, area, host, on, all, strip, view, count, save, setChem, rows, chemOf };
+  root.PBOX = { NAME, area, host, on, all, strip, view, count, save, setChem, rows, extra, chemOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.PBOX;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.60';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.62';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -729,14 +729,13 @@
     for (const k of kinds) {
       h += `<section class="sec"><h3>${esc(k)}</h3>`;
       for (const p of ps.filter(x => x.kind === k)) {
-        const each = window.PBOX && PBOX.area() === a.id;   // this area's manifolds go out one by one too
-        const box = each && PBOX.host() === p.id, sel = box && PBOX.on(a.id, V.mt) ? V.mt : '', ln = linesN(p, d);   // the two pressures of pbox.js are tabs inside their manifold; what is sent is what is on the screen
-        if (each) h += `<div class="mfh"><b dir="ltr">${esc(p.n)}</b><button class="btn sm wa2" ${sel ? `data-act="pbshare" data-k="${sel}" aria-label="ابعت ${PBOX.NAME[sel]}"` : `data-act="pimg" data-p="${esc(p.id)}" aria-label="ابعت ${esc(p.n)}"`}>${ic('share')} ابعته</button></div>`;
+        const box = !!window.PBOX && PBOX.area() === a.id && PBOX.host() === p.id, sel = box && PBOX.on(a.id, V.mt) ? V.mt : '', ln = linesN(p, d);   // the two pressures of pbox.js are tabs inside their manifold, and go out in its picture
+        h += `<div class="mfh"><b dir="ltr">${esc(p.n)}</b><button class="btn sm wa2" data-act="pimg" data-p="${esc(p.id)}" aria-label="ابعت ${esc(p.n)}">${ic('share')} ابعته</button></div>`;
         if (box) h += PBOX.strip(sel, d, `${ln.f}/${ln.n}`);
         if (sel) { h += PBOX.view(sel, d); continue; }
         for (const hd of p.h) {
         const x = D.p[p.id], v = x && x.h[hd || '-'];
-        h += `<div class="irow"><span class="nm">${ptAr(hd) ? `${esc(ptAr(hd))} <small dir="ltr">${esc(p.n)}</small>` : each ? (hd ? `Header ${esc(hd)}` : 'الضغط') : `${esc(p.n)}${hd ? ` <small>Header ${esc(hd)}</small>` : ''}`}</span><input inputmode="decimal" data-pt="${p.id}" data-h="${esc(hd || '-')}" value="${esc(v ?? '')}" ${ro}><span class="u">psi</span></div>`;
+        h += `<div class="irow"><span class="nm">${ptAr(hd) ? esc(ptAr(hd)) : hd ? `Header ${esc(hd)}` : 'الضغط'}</span><input inputmode="decimal" data-pt="${p.id}" data-h="${esc(hd || '-')}" value="${esc(v ?? '')}" ${ro}><span class="u">psi</span></div>`;
         }
       }
       h += '</section>';
@@ -1603,13 +1602,13 @@
       <button class="btn wide" style="margin-top:8px" data-act="xlsx">${ic('dl')} طلّع ملف Excel</button></div>
       <p class="mute">الـ PDF فيه صفحة لكل منطقة (صفحتين لو الكومنتات كتير): جدول لكل نوع بير وجنب كل بير نسبة الديزل، والمانيفولد، والكيميكال، ووقفات اليوم، والكومنتات. الآبار المقفولة من قبل اليوم مش بتظهر، وورقة الديزل لوحدها بتتبعت من تابة الديزل. الصور نفس الصفحات بس كل صفحة صورة، أسهل تتفتح على الموبايل. لما تدوس، اختار واتساب من القايمة اللي هتظهر.</p>
       <p class="mute">الـ Excel فيه تابة لكل نوع بير، وتابة للديزل بنفس شكل ورقة الديزل، والكيميكال، والداون تايم وساعات التشغيل، والعينات${isAdmin() ? '، وسجل التعديلات' : ''}.</p>`;
-    if (canPlan() && SEED.avocet) h += `<div class="card"><h3 style="margin:0 0 6px">الأفوسيت وقرايات التقرير</h3>
+    if (canPlan() && SEED.avocet) h += `<div class="card"><h3 style="margin:0 0 6px">الأفوسيت وتقرير الإنتاج</h3>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="avd" value="${avDay()}" max="${d}">
       <p class="avs" id="avs">${avStatus(avDay())}</p>
       <button class="btn pen wide" data-act="avocet">${ic('share')} ابعت شيت الأفوسيت</button>
-      <div class="btns" style="margin-top:8px"><button class="btn hasb" data-act="go" data-v="avw">آبار الأفوسيت${avAskN() ? ` <b class="nbdg">${avAskN()}</b>` : ''}</button><button class="btn" data-act="repread">قرايات التقرير</button></div>
-      <p class="mute">شيت الأفوسيت: نفس تابات الأفوسيت وأعمدته وترتيب آباره، ومعاه المانيفولدات. ابعته لميل الشركة وافتحه من ملف الماكرو <bdi dir="ltr">Avocet_Copy.xlsm</bdi>، ودوس COPY لكل تابة. البير اللي ملوش قراية في اليوم ده بياخد آخر قراية ليه وبتبقى صفرا، والخانة الحمرا ناقصة لازم تتراجع، وتابة «مراجعة» فيها كل خانة وجت منين. لو طلّعته لنفس اليوم تاني (الصبح مثلا)، اللي اتغير من آخر مرة بيبقى أزرق.</p>
-      <p class="mute" style="margin-bottom:0">قرايات التقرير: بتختار ملف تقرير الإنتاج اللي شغال عليه، والقرايات بتطلع على صفوفه تلزقها في مكانها.</p></div>`;
+      <div class="btns" style="margin-top:8px"><button class="btn hasb" data-act="go" data-v="avw">آبار الأفوسيت${avAskN() ? ` <b class="nbdg">${avAskN()}</b>` : ''}</button><button class="btn" data-act="repread">تقرير الإنتاج</button></div>
+      <p class="mute">نفس شكل تابات السيرفاي القديم بالأزرق، وفوق كل تابة زرار COPY. بيطلع ملف مضغوط (ZIP): ابعته لميل الشركة، فك الضغط، وافتح الملف (لو الإكسل سأل عن الماكرو اختار Enable). اللي مدخلش النهارده بياخد آخر قراية للبير وبيبقى أصفر، والأحمر ناقص، والبرتقاني بعيد عن اللي قبله، وتابة «مراجعة» فيها كل خانة منهم وتاريخها. لو طلّعته لنفس اليوم تاني، اللي اتغير بيبقى بنفسجي.</p>
+      <p class="mute" style="margin-bottom:0">تقرير الإنتاج: بيطلع جاهز بنفس شكل آخر تقرير اترفع، بقرايات اليوم والداون تايم والكومنتات، وتنقله في التقرير بزرار واحد.</p></div>`;
     if (canPlan() && window.PMAIL && SEED.wf) h += `<div class="card"><h3 style="margin:0 0 6px">ميل الإنتاج اليومي</h3>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="pmd" value="${pmDay()}" max="${d}">
       <p class="avs" id="pms">${pmStatus(pmDay())}</p>
@@ -1625,28 +1624,31 @@
     const [a, b] = L.dayWindow(d, H()), down = new Set(S.dt.filter(e => WBY[e.w] && !WBY[e.w].hid && e.s < b && (e.e == null || e.e > a)).map(e => e.w)).size;
     let s = `ساعات التشغيل وأسباب الوقفات من وقفات البرنامج: <b>${down}</b> بير ${down === 1 ? 'وقف' : 'وقفوا'} في اليوم ده.`;
     if (d >= curDay()) s += '<br><b class="warn">اليوم ده لسه مخلصش</b>: البير الواقف دلوقتي محسوب واقف لحد ' + H() + ' الصبح، والشغال شغال. لو حصل تغيير بالليل طلّع الشيت تاني الصبح.';
-    const p = (S.avs || {})[d]; if (p && p.t) s += `<br>آخر مرة طلّعت شيت Avocet لليوم ده: <b>${new Date(p.t).toDateString() === new Date().toDateString() ? hm(p.t) : L.stamp(p.t)}</b>${p.byn && p.by !== S.me ? ' (' + esc(p.byn) + ')' : ''}. اللي اتغير من ساعتها هيبقى أزرق.`;
+    const p = (S.avs || {})[d]; if (p && p.t) s += `<br>آخر مرة طلّعت شيت Avocet لليوم ده: <b>${new Date(p.t).toDateString() === new Date().toDateString() ? hm(p.t) : L.stamp(p.t)}</b>${p.byn && p.by !== S.me ? ' (' + esc(p.byn) + ')' : ''}. اللي اتغير من ساعتها هيبقى بنفسجي.`;
     return s;
   }
-  async function doAvocet() {
-    const d = ($('#avd') && $('#avd').value) || avDay();
+  async function doAvocet(done) {
+    const d = done || ($('#avd') && $('#avd').value) || avDay();
     if (!/^\d{4}-\d\d-\d\d$/.test(d) || d > curDay()) return toast('راجع اليوم');
-    let res;
+    if (!BAG && !done && window.AVP && AVP.ask(d, () => doAvocet(d))) return;   // a well that is in no tab: the engineer is asked first, then the sheet is made
+    let res, f;
     const prev = (S.avs || {})[d] || null;
-    try { res = AV.build({ S, A: avList(), L, wells: WELLS, day: d, H: H(), now: Date.now(), prev, ref: SEED.ref, rot: rotNow(), net: wfNet() }); }
+    try { res = AV.build({ S, A: avList(), L, wells: WELLS, day: d, H: H(), now: Date.now(), prev, ref: SEED.ref, rot: rotNow(), net: wfNet() }); f = AVBOOK.file(res, avList(), d, window.AVP ? AVP.out(d) : []); }
     catch (e) { return toast('حصلت مشكلة في شيت Avocet: ' + (e.message || e)); }
-    const r = await shareFile(`Avocet_${d}.xlsx`, XLSX.buildXlsx(res.sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    if (!BAG) f = AVBOOK.zipped(f);   // (the day's files: dayfiles.js puts it in a .zip itself)
+    const r = await shareFile(f.name, f.bytes, f.mime);
     if (r !== 'ok') return;
-    // what this sheet had: the next sheet of the same day shows what changed since
-    REPO.config.saveAvocet(d, res.snap.r, L.addDays(curDay(), -30));
+    // what this sheet had: the next sheet of the same day shows what changed since, and what it stands on is not lost for the next ones
+    REPO.config.saveAvocet(d, res.snap.r, L.addDays(curDay(), -30), res.snap.k);
     save(); const s = $('#avs'); if (s) s.innerHTML = avStatus(avDay());
-    const msg = [prev ? (res.changes.length ? `اتغير ${res.changes.length} من آخر مرة (أزرق)` : 'مفيش حاجة اتغيرت من آخر مرة') : '', res.stats.r ? `${res.stats.r} خانة حمرا` : ''].filter(Boolean).join('، ');
+    const msg = [prev ? (res.changes.length ? `اتغير ${res.changes.length} من آخر مرة (بنفسجي)` : 'مفيش حاجة اتغيرت من آخر مرة') : '', res.stats.r ? `${res.stats.r} خانة حمرا` : ''].filter(Boolean).join('، ');
     if (msg) toast(msg);
   }
-  // the readings for the production report among the day's files (dayfiles.js), with no report at hand: on the rows of the newest report the app knows. (On the report he works on: reports.js)
+  // the production report among the day's files (dayfiles.js): the one its own page makes (reports.js); before the report's look is on this device, the readings on the rows of the newest report the app knows
   async function doRepRead() {
     const d = ($('#avd') && $('#avd').value) || avDay();
     if (!/^\d{4}-\d\d-\d\d$/.test(d) || d > curDay()) return toast('راجع اليوم');
+    if (SEED.repday) { const f = REPORTS.dayFile(d); return f.err ? toast(f.err) : shareFile(f.name, f.bytes, f.mime); }   // (dayfiles.js puts it in a .zip)
     const rd = Object.keys(S.reps || {}).filter(k => S.reps[k].ord && (S.reps[k].ord.wd || []).length).sort().pop(), ord = rd && !(SEED.repord && SEED.repord.v > L.addDays(rd, 1)) ? S.reps[rd].ord : SEED.repord;
     if (!ord) return toast('اعمد تقرير إنتاج الأول عشان البرنامج يعرف ترتيب صفوفه');
     let res;
@@ -1679,11 +1681,11 @@
     } catch (e) { toast('حصلت مشكلة في الـ PDF: ' + (e.message || e)); }
   }
   // a picture of pressures, today first and yesterday beside it (yesterday is only in the picture, never on the technician's screen); in Arabic from a technician, in English from an engineer or the admin
-  // o = { name: the file, ar / en: { title, sub, cols: the first columns }, rows: [[the first boxes..., today, yesterday]], by: a Set of names }
+  // o = { name: the file, ar / en: { title, sub, cols: the first columns }, rows: [[the first boxes..., today, yesterday], or a text: a title over the rows under it], by: a Set of names }
   async function cmpImage(o, d) {
     toast('بيجهز الصورة…'); const en = canWells(), T = en ? o.en : o.ar, [y, m, dd] = d.split('-').map(Number), n = T.cols.length;
     const day = new Date(y, m - 1, dd, 12).toLocaleDateString(en ? 'en-GB' : 'ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), txt = v => v == null || v === '' ? '—' : String(v);
-    const rows = o.rows.map(r => { const a = L.toNum(r[n]), b = L.toNum(r[n + 1]), df = a == null || b == null ? null : Math.round((a - b) * 100) / 100; return r.slice(0, n).concat([txt(r[n]), txt(r[n + 1]), df == null ? '—' : df > 0 ? '+' + df : String(df)]); });
+    const rows = o.rows.map(r => { if (typeof r === 'string') return r; const a = L.toNum(r[n]), b = L.toNum(r[n + 1]), df = a == null || b == null ? null : Math.round((a - b) * 100) / 100; return r.slice(0, n).concat([txt(r[n]), txt(r[n + 1]), df == null ? '—' : df > 0 ? '+' + df : String(df)]); });
     try {
       const jpeg = await PDF.gridImage({ rtl: !en, title: T.title, sub: `${T.sub} · ${day}`, cols: T.cols.map((h, i) => i ? { h, c: 1 } : { h }).concat((en ? ['Today', 'Yesterday', 'Change'] : ['النهارده', 'امبارح', 'الفرق']).map((h, i) => ({ h: i < 2 ? h + ' (psi)' : h, c: 1, b: i === 0 }))), rows, foot: o.by.size ? [en ? 'By:' : 'بواسطة:', [...o.by].join(' · ')] : null });
       await shareFile(`${o.name}_${d}.jpg`, jpeg, 'image/jpeg');
@@ -1694,7 +1696,7 @@
     const a = areaOf(aid), ps = SEED.points.filter(p => p.a === aid && (!pid || p.id === pid)).sort((x, y) => x.o - y.o); if (!ps.length) return;
     const D = dayGet(d), Y = dayGet(L.addDays(d, -1)), g = (Q, p, hd) => { const x = (Q.p || {})[p.id]; return x ? x.h[hd || '-'] ?? '' : ''; }, by = new Set(), en = canWells(); for (const p of ps) { const x = D.p[p.id]; if (x && x.byn) by.add(x.byn); }
     const hn = hd => !hd ? (en ? 'Pressure' : 'الضغط') : en ? (/^[A-Z]$/.test(hd) ? 'Header ' + hd : hd) : ptAr(hd) || 'Header ' + hd;
-    const rows = ps.flatMap(p => p.h.map(hd => (pid ? [hn(hd)] : [p.n, hd ? hn(hd).replace('Header ', '') : '—']).concat([g(D, p, hd), g(Y, p, hd)])));
+    const rows = ps.flatMap(p => p.h.map(hd => (pid ? [hn(hd)] : [p.n, hd ? hn(hd).replace('Header ', '') : '—']).concat([g(D, p, hd), g(Y, p, hd)])).concat(window.PBOX && PBOX.area() === aid && PBOX.host() === p.id ? PBOX.extra(d, en, !!pid, by) : []));   // (the chemical pump and the oil process, in the picture of their manifold)
     return cmpImage({ name: pid ? pid.replace(/^p-/, '') : 'manifold_' + aid, by, rows, en: { title: pid ? ps[0].n : 'Manifolds & Lines', sub: a.full, cols: pid ? ['Header'] : ['Point', 'Header'] }, ar: { title: pid ? ps[0].n : 'المانيفولدات والخطوط', sub: a.n, cols: pid ? ['الهيدر'] : ['المانيفولد', 'الهيدر'] } }, d);
   }
   // the diesel sheet of an area: every tank, those of no well too (a power house, a station); in Arabic from a technician, in English from an engineer or the admin
@@ -2150,7 +2152,7 @@
   function askText(title, ph, cb) { MCB = () => { const v = ($('#mt').value || '').trim(); if (!v) return toast('اكتب السبب'); closeModal(); cb(v); }; modal(`<h3>${esc(title)}</h3><input class="in" id="mt" placeholder="${esc(ph)}"><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mok">تمام</button></div>`); }
 
   // ---------------- render + events ----------------
-  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
+  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'repw' && canPlan() ? REPORTS.wellsPage() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
   // the list under a search box, drawn again without touching the box: the keyboard stays, and a word it is still writing is not cut
   function drawUnder(t) {
     const box = t.closest('.search'), d = document.createElement('div'); d.innerHTML = viewHtml(V.v); const n = d.querySelector('#' + t.id), nb = n && n.closest('.search'); if (!box || !nb) return;
@@ -2290,7 +2292,7 @@
       case 'wedit': return canWells() ? wellBox(b.dataset.w) : null;
       case 'weditok': return canWells() ? wellEditOk() : null;
       case 'wdel': return canWells() ? wellDel() : null;
-      case 'repfile': case 'repok': case 'repclear': case 'repshare': case 'repdel': case 'repundo': case 'rpty': case 'rphs': case 'rpnw': case 'rptp': case 'rpall': case 'rpjump': case 'rfpick': case 'rfsend': return REPORTS.act(b);   // the reports' page (reports.js)
+      case 'repfile': case 'repok': case 'repclear': case 'repshare': case 'repdel': case 'repundo': case 'rpty': case 'rphs': case 'rpnw': case 'rptp': case 'rpall': case 'rpjump': case 'rfpick': case 'rfsend': case 'rnyes': case 'rnno': case 'rnask': return REPORTS.act(b);   // the reports' page (reports.js)
       case 'tg2': { const g = b.closest('.tg2'), box = g && g.querySelector('input'); if (!box) return; const v = b.dataset.v === '1';
         g.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
         if (box.checked !== v) { box.checked = v; box.dispatchEvent(new Event('change', { bubbles: true })); } return; }
@@ -2579,7 +2581,7 @@
     if (V.v === 'pmail') return go('export', { pmd: V.pmd });
     if (V.v === 'settings' && V.st) return go('settings');
     if (V.v === 'users' && V.u && isAdmin()) return USERS.back();
-    if (V.v === 'avw' || V.v === 'repf') return go('export');
+    if (V.v === 'repw') return go('repf'); if (V.v === 'avw' || V.v === 'repf') return go('export');
     if (window.ADMX && ADMX.has(V.v)) return go('admin');
     if (V.v !== 'home' && !isPending(me())) return go(['admin', 'audit', 'users', 'rep'].includes(V.v) ? 'settings' : ['staff', 'downs', 'rig'].includes(V.v) ? 'follow' : 'home'); Cap.App.exitApp(); });
   // a new production day starts while the app is open
@@ -2842,6 +2844,7 @@
     idle: () => !FM && modalEl.hidden && !UPD.st && !SYNC.status().running && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) });
   (async function init() {
     const st = await loadState(); if (st && st.v === 1) S = Object.assign(fresh(), st, { cfg: Object.assign(fresh().cfg, st.cfg || {}), ui: Object.assign(fresh().ui, st.ui || {}) });
+    REPO.regroup(S);
     S.ui.mode = 'type'; // the app opens on the list by type
     if (S.ui.errv !== VERSION) { S.errs = []; S.ui.errv = VERSION; } // a new version starts with an empty error log
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }

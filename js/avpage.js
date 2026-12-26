@@ -3,6 +3,8 @@
      says was opened; a well shut for a month. An answer is kept and the question goes away on every phone.
    - «آبار الأفوسيت»: Avocet's list, tab by tab, as the daily sheet will write it: add a well, take one out, move it to another tab, link it to the app's well, change
      its fixed data. A well goes in Avocet's own place by its name.
+   - before the daily sheet is made (app.js doAvocet): a well of the app that is in no tab of Avocet is asked about first (ask()): in which tab, not there yet (asked again with the
+     next day's sheet), or never.
    What he changes is a record for each row (REPO.config.setAvx), his answers on the hidden wells setHq and setHours. The app gives X (window.APPX). */
 (function (root) {
   'use strict';
@@ -62,6 +64,28 @@
   // a hidden well is shut in the app too: a stop on it when it has none. shown again while a report has it running: its old stop ends at the start of that day
   function shutIt(w) { const A = X(); if (!A.L.openEvent(A.S.dt, w.id)) root.REPO.field.addStop({ id: A.uid(), w: w.id, s: Date.now(), e: null, r: 'SI', o: '', src: 'hid' }, { ref: w.id, refn: w.n, f: 'داون تايم', a: '', b: 'مخفي ومقفول', day: A.curDay() }); }
   function openIt(w, q) { const A = X(), e = A.L.openEvent(A.S.dt, w.id); if (e) root.REPO.field.endStop(w.id, Math.max(e.s + 6e4, A.L.dayWindow(q.d, A.S.cfg.prodDayStart)[0]), '', { ref: w.id, refn: w.n, f: 'رجع اشتغل', a: e.r, b: 'شغال في تقرير ' + A.L.addDays(q.d, 1), day: A.curDay() }); }
+
+  // ---------------- a new well, asked about while the sheet of a day is being made ----------------
+  let GO = null;   // { day, make }: the sheet that waits for the answers
+  const fresh = d => can() ? V_().fresh({ A: X().avList(), avx: X().S.cfg.avx, wells: X().WELLS, day: d }) : [];
+  // the wells the technicians see that are not in the sheet, whatever he answered (but never): their names are written on its first page
+  const out = d => can() ? V_().fresh({ A: X().avList(), avx: Object.fromEntries(Object.entries(X().S.cfg.avx || {}).filter(([, v]) => v && v.no !== 1)), wells: X().WELLS, day: d }).map(x => x.w.n) : [];
+  // -> true: there is a question, and make() is called when the last one is answered. false: nothing to ask
+  function ask(d, make) {
+    const A = X(), l = fresh(d); GO = null; if (!l.length) return false; GO = { day: d, make };
+    const b = (a, x, t, pen) => `<button class="btn ${pen ? 'pen' : ''}" data-act="avnew" data-a="${a}" data-w="${esc(x.w.id)}">${t}</button>`, one = l.length === 1;
+    A.modal(`<h3>${one ? 'بير جديد' : 'آبار جديدة'} مش في الأفوسيت</h3><p class="mute" style="margin:0">في البرنامج ومش في أي تابة، فمش هينزل${one ? '' : 'وا'} في شيت ${esc(day(d))}. «لسه»: هسألك تاني مع شيت اليوم اللي بعده.</p>
+      ${l.map(x => `<div class="rask avq"><p>${ltr(x.w.n)} <b>${esc(TYPE_W[x.w.t] || x.w.t)}</b>${A.areaOf(x.w.a) ? ' · ' + esc(A.areaOf(x.w.a).n) : ''}</p><div class="btns">${b('add', x, `ضيفه في ${x.tab || 'الأفوسيت'}`, 1)}${b('yet', x, 'لسه')}${b('never', x, 'مش هيدخل')}</div></div>`).join('')}
+      <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button>${one ? '' : '<button class="btn" data-act="avnew" data-a="all">كلهم لسه، طلّع الملف</button>'}</div>`);
+    return true;
+  }
+  const next = g => ask(g.day, g.make) ? null : g.make();
+  function said(b) {
+    const A = X(), g = GO, a = b.dataset.a, l = g ? fresh(g.day).filter(x => a === 'all' || x.w.id === b.dataset.w) : []; if (!l.length) return A.closeModal();
+    if (a === 'add') { rowBox({ add: 1, w: l[0].w }); BX.go = g; return; }
+    for (const { w } of l) CFG().setAvx('?n~' + w.id, a === 'never' ? { no: 2 } : { no: 1, d: g.day }, { ref: w.id, refn: w.n, f: 'الأفوسيت', a: '', b: a === 'never' ? 'مش هيدخل الأفوسيت' : 'مش في الأفوسيت لسه', day: A.curDay() });
+    done(''); return next(g);
+  }
 
   // ---------------- what follows a change of a well's own data (app.js setEdit) ----------------
   // a part of a row's record that the app writes by itself, over what he has on it; a value that is Avocet's own again is not kept
@@ -170,13 +194,13 @@
     if (src) { const b0 = (A.SEED.avocet.tabs.find(t => t.id === src.tab) || { rows: [] }).rows.some(r => r.n === src.n); CFG().setAvx(src.tab + '~' + src.n, b0 ? { del: 1 } : null, null); }
     CFG().setAvx(x.t + '~' + x.n, Object.keys(rec).length ? rec : null, log(src ? `${src.n} في ${src.tab}` : '', src ? `اتنقل: ${x.n} في ${x.t}` : o.add ? 'اتضاف في ' + x.t : 'اتعدّلت بياناته في ' + x.t));
     if (x.w && (A.S.cfg.avx || {})['?n~' + x.w]) CFG().setAvx('?n~' + x.w, null, null);
-    A.V.at = x.t; BX = null; done(src ? 'اتنقل' : o.add ? 'اتضاف للأفوسيت' : 'اتحفظ');
+    if (!o.go) A.V.at = x.t; BX = null; done(src ? 'اتنقل' : o.add ? 'اتضاف للأفوسيت' : 'اتحفظ'); if (o.go) return next(o.go);
   }
   function del() {
     const A = X(), o = BX; if (!o || o.add || !can()) return; const b0 = (A.SEED.avocet.tabs.find(t => t.id === o.tab) || { rows: [] }).rows.some(r => r.n === o.n), w = o.r.w;
     A.confirmBox(`تشيل ${o.n} من تابة ${o.tab}؟ ملف الأفوسيت هيطلع من غيره.`, 'شيله', () => {
       CFG().setAvx(o.tab + '~' + o.n, b0 ? { del: 1 } : null, { ref: w || '', refn: o.n, f: 'الأفوسيت', a: 'في ' + o.tab, b: 'اتشال', day: A.curDay() });
-      if (w && A.WBY[w]) CFG().setAvx('?n~' + w, { no: 1 }, null);   // (he took it out: he is not asked to add it)
+      if (w && A.WBY[w]) CFG().setAvx('?n~' + w, { no: 2 }, null);   // (he took it out: he is not asked to add it)
       BX = null; done('اتشال من الأفوسيت');
     });
   }
@@ -210,6 +234,7 @@
     document.addEventListener('click', e => {
       const b = e.target.closest && e.target.closest('[data-act]'); if (!b || !can()) return; const A = X(), a = b.dataset.act;
       if (a === 'avq') return answer(b);
+      if (a === 'avnew') return said(b);
       if (a === 'avhide') return A.confirmBox('تخفي الآبار دي كلها عن الفنيين؟ هتفضل في الميل والأفوسيت وتقرير الإنتاج، والبحث بيلاقيها.', 'أخفيهم', () => { hide(A.wellAsks().filter(q => q.q === 'hide').map(q => q.w)); done('اتخفوا'); });
       if (a === 'avtab') { A.V.at = b.dataset.t; A.V.avq = ''; return A.render(); }
       if (a === 'avrow' || a === 'avopen') return rowBox({ tab: b.dataset.t, n: b.dataset.n });
@@ -237,6 +262,6 @@
       BX.tab = tab; now.k = moved || (BX.add && t.id === 'avwn') ? newK(tab, w) : Object.assign({}, BX.r.k, typed.k); BX.r = now; draw();
     });
   }
-  root.AVP = { has: v => VIEWS.includes(v), view: v => !can() ? X().top('للمهندس بس', '', 'home') + '<main class="wrap"><p class="empty">للمهندس والأدمن بس</p></main>' + X().tabs('home') : v === 'asks' ? vAsks() : vList(), banner, count, wellBit, edited, words };
+  root.AVP = { has: v => VIEWS.includes(v), view: v => !can() ? X().top('للمهندس بس', '', 'home') + '<main class="wrap"><p class="empty">للمهندس والأدمن بس</p></main>' + X().tabs('home') : v === 'asks' ? vAsks() : vList(), banner, count, wellBit, edited, words, ask, out };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.AVP;
 })(typeof window !== 'undefined' ? window : globalThis);

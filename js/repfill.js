@@ -1,8 +1,10 @@
-/* The app's readings on the production report the engineer is working on. The file he picks (AG OIL REPORT, usually yesterday's with today's date) gives the rows, the columns
-   and what is written in them now; a cell changes only where the app knows something newer, and every other one comes out as the report has it. So a whole block is pasted at
+/* The app's readings on the production report's own rows. The report (the last one uploaded, or the file he picks: repday.js gives it) has the rows, the columns and what is
+   written in them; a cell changes only where the app knows something newer, and every other one comes out as the report has it. So a whole block is pasted at
    once, with no empty cell over a number, and he sees what changed, what looks wrong and which wells nobody read.
-   Pure: make() reads and decides, book() draws the workbook for xlsx.js; the screen is reports.js. The report of a date is of the production day before it.
+   Pure: make() reads and decides; the first page, the look and the workbook are repday.js. The report of a date is of the production day before it.
    What is never written: the choke, a source well's BWPD (a formula there), and the rows of the wells the app does not follow (hidden ones, gas wells' hours, names it does not have).
+   Beside its mark a cell says where it stands: w the app gave its value, q a reading the technicians enter for this running well, a how many days old the app's newest one is
+   (0 the day's; null none): repday.js colors by them.
    A cell's mark: g the app's reading or hours, o something wrong in the report put right, y the app's older reading in a cell that was empty. */
 (function (root) {
   'use strict';
@@ -51,7 +53,7 @@
   const lets = AV.lets, causeIn = AV.causeIn;
 
   /* o = { sheets: the file's (XL.read), name: the file's name, day: the production day (left out: the day before the report's date), S, A (Avocet's list), L, wells, alias, H, now, rot, gasw: [the gas wells' ids], hz2: [the wells whose
-     hertz the report writes twice] }
+     hertz the report writes twice], prev: the sheets are of the last report, not of this day's: the production day it was of; its hours do not stand for this day, and an app's reading after it is newer than what it has }
      -> { day, date, blocks: [the ranges to paste], tabs: [{ tab, name col, rows, cells: Map 'r,c' -> { was, now, k, why } }], chg, look: [what he should look at], unread, n: { g, o, y }, lost } */
   function make(o) {
     const { S, L, wells } = o, REP = root.REP, sheets = o.sheets, find = re => sheets.find(s => re.test(String(s.name).trim()));
@@ -71,7 +73,7 @@
     }
     const wide = (t, k0) => { const c = t.C[k0], r = t.h.r; if (!c) return; for (const q of [c + 1, c + 2]) if (blank(at(t.sh, r, q)) && num(at(t.sh, r + 1, q)) != null && !t.list.includes(q)) { t.list.push(q); (t.more = t.more || {})[q] = k0; for (const [y] of t.rows) t.cells.set(y + ',' + q, { was: at(t.sh, y, q), now: at(t.sh, y, q) }); } };
     const cell = (t, r, key) => t.C[key] ? t.cells.get(r + ',' + t.C[key]) : null, val = (t, r, key) => { const x = cell(t, r, key); return x ? x.was : undefined; };
-    function put(t, r, c, v, why, kind) { const x = t.cells.get(r + ',' + c); if (!x) return false; if (eq(x.was, v)) { x.now = x.was; x.k = ''; x.why = ''; return false; } x.now = blank(v) ? '' : v; x.k = kind; x.why = why; return true; }
+    function put(t, r, c, v, why, kind) { const x = t.cells.get(r + ',' + c); if (!x) return false; x.w = 1; if (eq(x.was, v)) { x.now = x.was; x.k = ''; x.why = ''; return false; } x.now = blank(v) ? '' : v; x.k = kind; x.why = why; return true; }
     const set = (t, r, key, v, why, kind) => t.C[key] ? put(t, r, t.C[key], v, why, kind) : false, ref = (t, r, ...ks) => ks.filter(q => t.C[q]).map(q => LT(t.C[q]) + r).join(' , ');
 
     /* the hours of a row, its status and the cause: the app's stops of the day when it has any (or the hours an approved report set), the turn of an intermittent well; the report's own
@@ -95,6 +97,7 @@
         if (ran) { note(T, ref(t, r, 'st', 'hrs'), n, `كان مكتوب ${st0 || '—'} و${hrsTxt(own)}، والفني قراه شغال ${dm(day)} ومفيش وقفة ليه في البرنامج`, `بقى ${run} و24 ساعة`, 'رجّعه لو واقف فعلا'); return is(24, '', 'شغال في البرنامج وليه قراية'); }
         note(T, ref(t, r, 'st', 'hrs'), n, 'واقف في التقرير، ومفيش وقفة ليه في البرنامج ولا قراية', 'فضل زي ما هو', 'سجّل وقفته في البرنامج لو لسه واقف'); return own;
       }
+      if (own < 24 && o.prev) return is(24, '', `الـ ${hrsTxt(own)} بتاعت التقرير اللي فات، ومفيش وقفة ليه في البرنامج`);
       if (own < 24) {
         const was = Object.keys(S.reps || {}).filter(d => d < day && d >= L.addDays(day, -7)).sort().reverse().find(d => { const q = (S.reps[d].wh || {})[w.id]; return q && q[2] === 'p' && q[0] === own && String(q[1] || '').trim() === c0; }), left = kp.appHours(w).h === own ? y1 : was;
         if (left) return is(24, '', `الـ ${hrsTxt(own)} بتاعت ${dm(left)}، والبير شغال 24 ساعة`, 'o');
@@ -109,9 +112,9 @@
     function reading(t, r, n, w, key, F, shut, conv, cols) {
       const c = t.C[key]; if (!c) return null; const was = val(t, r, key), all = [c].concat(cols || []);
       if (shut && AV.RUNNING.has(F)) { for (const q of all) if (num((t.cells.get(r + ',' + q) || {}).was)) put(t, r, q, 0, 'البير واقف اليوم كله', 'g'); return null; }
-      const y = k.reading(w, F, shut); if (!y) return null; const d = age(y.d); if (d > 1 && (shut || !blank(was))) return y;
+      const y = k.reading(w, F, shut), d = y ? age(y.d) : null; if (!shut && !(w.hid && !w.int)) for (const q of all) Object.assign(t.cells.get(r + ',' + q) || {}, { q: 1, a: d }); if (!y) return null; const newer = !!o.prev && !shut && y.d > o.prev; if (d > 1 && !newer && (shut || !blank(was))) return y;
       const v = conv ? conv(y.v, num(was)) : r2(y.v), why = d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`, ch = all.map(q => put(t, r, q, v, why, d > 1 ? 'y' : 'g')).some(Boolean);
-      if (ch && d > 1) note(t.tab, LT(c) + r, n, `الخانة كانت فاضية، وآخر قراية ${v} من ${dm(y.d)}`, 'اتحطت', 'اتأكد منها');
+      if (ch && d > 1 && blank(was)) note(t.tab, LT(c) + r, n, `الخانة كانت فاضية، وآخر قراية ${v} من ${dm(y.d)}`, 'اتحطت', 'اتأكد منها');
       const odd = y.r && !y.sip ? k.oddOf(w, y.r, y.d) : {}, f = (ODD[F] || [F]).find(q => odd[q]);
       if (d === 0 && f && !L.devOk(y.r, f) && v === r2(y.v) && (odd[f].typo || odd[f].p == null || Math.abs(odd[f].p) >= 30)) note(t.tab, LT(c) + r, n, `${L.devTxt(f, odd[f])}، والفني مأكدهاش`, `اتحط ${v}`, 'اتأكد منها');
       else if (ch && d === 1 && num(was) > 0 && Math.abs(v - num(was)) > Math.max(50, 0.4 * num(was))) note(t.tab, LT(c) + r, n, `التقرير فيه ${was}، وآخر قراية في البرنامج ${v} (${dm(y1)})`, `اتحط ${v}`, 'رجّع رقم التقرير لو هو الأحدث');
@@ -151,8 +154,8 @@
         const h0 = num(val(I, r, 'hrs')), was = val(I, r, 'vol'), h = hours(I, r, n, w), shut = h === 0;
         if (shut) { if (num(was)) set(I, r, 'vol', 0, 'البير واقف اليوم كله', 'g'); }
         else if (!w.hid && !his.has(r)) {   // the day's water: its rate for the hours it injected
-          const y = k.reading(w, 'INJ', false), d = y ? age(y.d) : 99, full = h === 24 ? '' : ` (${r2(y ? y.v : 0)} × ${hrsTxt(h)})`;
-          if (y && (d <= 1 || blank(was))) { set(I, r, 'vol', Math.round(y.v * h / 24), (d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`) + full, d > 1 ? 'y' : 'g'); if (d === 0 && y.v % 50) vols.set(y.v, (vols.get(y.v) || []).concat([[r, n]])); }
+          const y = k.reading(w, 'INJ', false), d = y ? age(y.d) : 99; Object.assign(cell(I, r, 'vol') || {}, { q: 1, a: d }); const full = h === 24 ? '' : ` (${r2(y ? y.v : 0)} × ${hrsTxt(h)})`;
+          if (y && (d <= 1 || blank(was) || (o.prev && y.d > o.prev))) { set(I, r, 'vol', Math.round(y.v * h / 24), (d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`) + full, d > 1 ? 'y' : 'g'); if (d === 0 && y.v % 50) vols.set(y.v, (vols.get(y.v) || []).concat([[r, n]])); }
           else if (num(was) > 0 && h0 > 0 && h0 !== h) { set(I, r, 'vol', Math.round(num(was) * h / h0), `مفيش قراية: نفس معدل التقرير في ${hrsTxt(h)}`, 'g'); note(I.tab, ref(I, r, 'vol'), n, `مفيش قراية ${dm(day)}، والساعات اتغيرت من ${h0} لـ ${h}`, 'اتحسبت بنفس المعدل', 'اتأكد منها'); }
         }
         const a = reading(I, r, n, w, 'wh', 'WH', shut), b = reading(I, r, n, w, 'cs', 'CSGP', shut);
@@ -178,10 +181,10 @@
     const mf = find(/^manifolds?$/i), h3 = mf && headOf(mf, /^MANIFOLD$/, 1), A = o.A || {};
     if (h3 && A.mfd) {
       const M = table('MANIFOLDS', mf, h3, [['prs', /^PRESS/]]), by = new Map(A.mfd.rows.map(m => [lets(m.n), m]));
-      for (const [r, n] of M.rows) { const m = by.get(lets(n)), x = m && m.p ? k.mfdReading(m.p, m.l) : null; if (!x || age(x.d) > 1) continue; const was = val(M, r, 'prs');
-        if (set(M, r, 'prs', r2(x.v), age(x.d) === 0 ? RD : Y1, 'g') && num(was) > 0 && Math.abs(x.v - num(was)) > Math.max(50, 0.4 * num(was))) note('MANIFOLDS', ref(M, r, 'prs'), n, `كان ${was} وبقى ${r2(x.v)}${age(x.d) ? ` (قراية ${dm(y1)})` : ''}`, 'اتحطت قراية الفني', 'اتأكد منها'); }
+      for (const [r, n] of M.rows) { const m = by.get(lets(n)), x = m && m.p ? k.mfdReading(m.p, m.l) : null, was = val(M, r, 'prs'); if (num(was) || (m && m.p)) Object.assign(cell(M, r, 'prs') || {}, { q: 1, a: x ? age(x.d) : null }); if (!x || (age(x.d) > 1 && !(o.prev && x.d > o.prev))) continue;
+        if (set(M, r, 'prs', r2(x.v), age(x.d) === 0 ? RD : age(x.d) === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(x.d)}`, 'g') && num(was) > 0 && Math.abs(x.v - num(was)) > Math.max(50, 0.4 * num(was))) note('MANIFOLDS', ref(M, r, 'prs'), n, `كان ${was} وبقى ${r2(x.v)}${age(x.d) ? ` (قراية ${dm(y1)})` : ''}`, 'اتحطت قراية الفني', 'اتأكد منها'); }
     }
-    { const none = wells.filter(w => !w.hid && w.t !== 'WTU' && !gas.has(w.id) && !seen.has(w.id)).map(w => w.n); if (none.length) note('', '', none.join(', '), 'في البرنامج ومش في صفوف التقرير', 'مش طالعين هنا', 'ضيفهم في التقرير لو ناقصين'); }
+    const none = wells.filter(w => !w.hid && w.t !== 'WTU' && !gas.has(w.id) && !seen.has(w.id)); { if (none.length) note('', '', none.map(w => w.n).join(', '), 'في البرنامج ومش في صفوف التقرير', 'مش طالعين هنا', 'ضيفهم في التقرير لو ناقصين'); }
 
     // ---- the blocks to paste: the columns that stand beside each other, over all the rows of their table; the source wells' status only when one of them changed
     const chg = [], n = { g: 0, o: 0, y: 0 };
@@ -191,61 +194,11 @@
       for (const [p, q] of g) { const ks = []; for (let c = p; c <= q; c++) if (!ks.includes(key(c))) ks.push(key(c)); if (t.C.amp && !t.C.gas && ks.join() === 'st' && !t.rows.some(([r]) => (cell(t, r, 'st') || {}).k)) continue; blocks.push({ tab: t.tab, r0: a, r1: z, c0: p, c1: q, keys: ks, src: t.C.amp && !t.C.gas ? 1 : 0, inj: t.C.vol ? 1 : 0 }); }
       for (const [r, name] of t.rows) for (const c of cs) { const x = t.cells.get(r + ',' + c); if (!x.k) continue; n[x.k]++; chg.push({ tab: t.tab, n: name, r, c, was: x.was, now: x.now, why: x.why, k: x.k, col: TITLE[key(c)] }); }
     }
-    return { day, date, name: o.name, causes, blocks, tabs, chg, look, unread, n, lost, open: L.dayWindow(day, o.H)[1] > o.now, now: o.now };
+    return { day, date, name: o.name, causes, blocks, tabs, chg, look, unread, n, lost, none, open: L.dayWindow(day, o.H)[1] > o.now, now: o.now };
   }
   // the date inside the report when its name has none: WELL DATA's own (row 1), a day's number
   function inside(sheets) { const sh = sheets.find(s => /^well data$/i.test(String(s.name).trim())), row = sh && sh.cells.get(1), x = row && sorted(row).map(y => y[1]).find(v => typeof v === 'number' && v > 40000 && v < 60000); return x ? root.REP.serialDay(x) : ''; }
 
-  // ================= the workbook =================
-  const G = 'CDEFD3', O = 'FFD9A6', Y = 'FFF3A3', HD = '0F5C57', FILL = { g: G, o: O, y: Y }, hd = v => ({ v, s: { z: 10, b: 1, c: 'FFFFFF', f: HD, h: 'center', w: 1 } });
-  const LABEL = { 'st,hrs': 'الحالة والساعات', 'st,hrs,cause': 'الحالة والساعات والسبب', 'cause,gas': 'سبب الوقفة والجاز', 'wh,fl,cs': 'الضغوط', 'run,inf,fill': 'السام (Runtime و Inf Prod و Fillage)', 'amp,hz': 'الأمبير والهرتز', vol: 'كمية الحقن', 'wh,cs': 'الضغوط', 'wh,fl,cs,amp,hz': 'الضغوط والأمبير والهرتز', hrs: 'الساعات', cause: 'سبب الوقفة', st: 'الحالة', prs: 'الضغوط' };
-  const rng = b => `${LT(b.c0)}${b.r0}:${LT(b.c1)}${b.r1}`, q1 = s => `'${String(s).replace(/'/g, "''")}'`;
-  function book(res, o) {
-    const L = o.L, sheets = [], rd = L.addDays(res.day, 1), base = { z: 10 }, line = { z: 10, bl: 'thin', br: 'thin', bt: 'thin', bb: 'thin', h: 'center' }, ar = { z: 10, h: 'right', w: 1, rl: 1 };
-    const asked = new Set(); for (const x of res.look) if (x.todo) for (const c of String(x.ref).split(' , ')) asked.add(x.tab + '|' + c);
-    const byTab = new Map(); for (const t of res.tabs) (byTab.get(t.tab) || byTab.set(t.tab, []).get(t.tab)).push(t);
-    for (const [tab, ts] of byTab) {
-      const rows = [], bl = res.blocks.filter(b => b.tab === tab), put = (r, c, v) => { while (rows.length < r) rows.push([]); const x = rows[r - 1]; while (x.length < c) x.push(''); x[c - 1] = v; }, W = [], heights = {};
-      for (const t of ts) {
-        put(t.h.r, t.h.c, hd(tab === 'MANIFOLDS' ? 'MANIFOLD' : 'WELL NAME')); heights[t.h.r - 1] = 32; W[t.h.c - 1] = tab === 'MANIFOLDS' ? 38 : 20;
-        for (const b of bl) for (let c = b.c0; c <= b.c1; c++) { const k = Object.keys(t.C).find(q => t.C[q] === c) || (t.more || {})[c]; if (!k) continue; if (t.rows[0] && b.r0 === t.rows[0][0]) put(t.h.r, c, hd(TITLE[k] + ((t.more || {})[c] ? ' ' + (c - t.C.amp + 1) : ''))); W[c - 1] = Math.max(W[c - 1] || 0, k === 'cause' ? 34 : k === 'vol' ? 12 : 10); }
-        for (const [r, n] of t.rows) put(r, t.h.c, { v: n, s: { z: 10, b: 1 } });
-        for (const b of bl) { if (!t.rows[0] || b.r0 !== t.rows[0][0]) continue; const nm = new Set(t.rows.map(x => x[0]));
-          for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) {
-            const x = nm.has(r) ? t.cells.get(r + ',' + c) : null, v = x ? x.now : at(t.sh, r, c), s = Object.assign({}, line, x && x.k ? { f: FILL[x.k] } : {}, asked.has(tab + '|' + LT(c) + r) ? { f: Y } : {});   // (a row with no name inside the block: as the report has it)
-            if (c === b.c0) s.bl = 'medium'; if (c === b.c1) s.br = 'medium'; if (r === b.r0) s.bt = 'medium'; if (r === b.r1) s.bb = 'medium';
-            if (t.C.gas === c) s.n = '0.000'; if (t.C.fill === c && typeof v === 'number' && v > 0 && v <= 1) s.n = '0%'; put(r, c, { v: blank(v) ? '' : v, s });
-          } }
-      }
-      const w = []; for (let i = 0; i < Math.max(...rows.map(r => r.length), 1); i++) w.push(W[i] || 3);
-      const t0 = ts[0]; sheets.push({ name: tab, rows, widths: w, rtl: false, head: -1, filter: false, heights, freeze: { r: t0.rows[0] ? t0.rows[0][0] - 1 : 0, c: t0.h.c } });
-    }
-    // ---- the first tab: what this is, how to paste it, a line for each block that selects it when pressed
-    const f = [], merges = [], links = [], heights = {}, one = (v, s, h, fill) => { f.push([{ v, s: Object.assign({}, ar, s, fill ? { f: fill } : {}) }]); const r = f.length; merges.push(`A${r}:E${r}`); if (h) heights[r - 1] = h; };
-    const t = new Date(res.now), hm = `${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')} ${t.getHours() < 12 ? 'صباحًا' : t.getHours() < 18 ? 'نهارًا' : 'مساءً'}`;
-    one(`داتا تقرير ${String(res.name || '').replace(/\.[a-z]+$/i, '')} (يوم إنتاج ${dm(res.day)}${res.open ? `، لحد الساعة ${hm}` : ''})`, { z: 14, b: 1 }, 28);
-    one('كل خانة هنا في نفس مكانها في التقرير اللي اخترته. الخانة اللي ليها قراية جديدة اتحدّثت، والباقي فيه رقم التقرير زي ما هو، فتقدر تلزق البلوك كله مرة واحدة.', {}, 34);
-    one('الطريقة: دوس على البلوك (بيتحدد لوحده) وبعدها Ctrl+C. في التقرير قف على الخانة المكتوبة، وبعدها Paste Special واختار Values. متعلّمش على Skip blanks، عشان فيه خانات غلط لازم تفضى.', { b: 1 }, 50, Y);
-    f.push([], ['#', 'البلوك (دوس هنا)', 'التابة', 'قف في التقرير على خانة', 'فيه إيه'].map(hd));
-    res.blocks.forEach((b, i) => {
-      const r = rng(b), lab = LABEL[b.keys.join()] || b.keys.map(k => TITLE[k]).join(' و '), s = { z: 10, h: 'center', bb: 'thin' };
-      f.push([{ v: i + 1, s }, { v: r, s: { z: 11, b: 1, c: '0B5394', u: 1, h: 'center', bb: 'thin' } }, { v: b.tab, s }, { v: r.split(':')[0], s }, { v: (b.src ? 'آبار المصدر: ' : b.inj ? 'آبار الحقن: ' : '') + lab, s: Object.assign({ rl: 1 }, s) }]); links.push([`B${f.length}`, `${q1(b.tab)}!${r}`]); heights[f.length - 1] = 20;
-    });
-    f.push([], []);
-    for (const [c, x] of [[G, `أخضر: من البرنامج (${res.n.g} خانة)`], [O, `برتقاني: غلطة كانت في التقرير واتصلحت (${res.n.o} خانة)`], [Y, 'أصفر: محتاج تبص عليه، وتفاصيله في تابة «راجع دول»']]) { f.push([{ v: '', s: { z: 10, f: c } }, { v: x, s: ar }]); merges.push(`B${f.length}:E${f.length}`); }
-    f.push([]); one('مش موجود هنا عن قصد: التشوك زي ما هو في التقرير. وعمود BWPD لآبار المصدر معادلات، بيتحسب لوحده من آبار الحقن.', {}, 34);
-    if (res.open) one(`اليوم لسه مخلصش: البير الواقف دلوقتي محسوب واقف لحد ${o.H} الصبح. لو حاجة اتغيرت بالليل، طلّع الملف تاني.`, {}, 34);
-    if (res.lost.length) one(`أعمدة مش موجودة في الملف، فمش طالعة هنا: ${res.lost.join('، ')}`, { b: 1 }, 34, Y);
-    sheets.unshift({ name: 'ابدأ من هنا', rows: f, widths: [6, 44, 26, 30, 34], head: -1, filter: false, grid: false, freeze: { r: 0, c: 0 }, merges, links, heights });
-    // ---- what to look at, the wells nobody read, what changed
-    const isAr = v => typeof v === 'string' && /[\u0600-\u06ff]/.test(v), cl = (v, fl) => ({ v: v == null ? '' : v, s: Object.assign({ z: 10, w: 1, bb: 'thin' }, isAr(v) ? { h: 'right', rl: 1 } : { h: 'center' }, fl ? { f: fl } : {}) });
-    const list = (name, head, rows, widths) => sheets.push({ name, rows: [head.map(hd), ...rows], widths, head: -1, filter: false, freeze: { r: 1, c: 0 } });
-    list('راجع دول', ['التابة', 'الخانة', 'البير', 'المشكلة', 'اتعمل إيه', 'المطلوب منك'], res.look.map(x => [cl(x.tab), cl(x.ref, x.todo ? Y : ''), cl(x.n), cl(x.what), cl(x.did), cl(x.todo || 'مفيش')]), [22, 24, 28, 56, 34, 44]);
-    list(`مفيش قراية ${dm(res.day)}`, ['البير', 'التابة', 'الصف', 'النوع', 'الضغط اللي في الداتا', 'منين'], res.unread.map(x => [cl(x.n), cl(x.tab), cl(x.r), cl(x.type), cl(x.v), cl(x.from)]), [22, 24, 10, 10, 20, 38]);
-    const w = v => blank(v) ? 'فاضية' : typeof v === 'number' ? rnd(v, 3) : v;
-    list('اللي اتغير', ['التابة', 'البير', 'الخانة', 'العمود', 'كان في التقرير', 'بقى', 'ليه'], res.chg.map(x => [cl(x.tab), cl(x.n), cl(LT(x.c) + x.r), cl(x.col), cl(w(x.was)), cl(w(x.now), FILL[x.k]), cl(x.why)]), [22, 26, 10, 20, 28, 28, 56]);
-    return sheets;
-  }
-  const api = { make, book, causesOf, LT, dm };
+  const api = { make, causesOf, headOf, colsOf, rowsOf, at, WD, WI, WS, LT, dm };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.REPFILL = api;
 })(typeof self !== 'undefined' ? self : this);

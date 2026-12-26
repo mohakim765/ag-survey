@@ -246,7 +246,7 @@
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
     return new Uint8Array(await blob.arrayBuffer());
   }
-  // one small table as a clear picture for WhatsApp. o = { title, sub, cols: [{h, c: centred and as wide as its texts, b: bold}], rows: [[text or { t, warn }...]], notes: [[name, text]], foot: [label, text], rtl: an Arabic table, its first column on the right }
+  // one small table as a clear picture for WhatsApp. o = { title, sub, cols: [{h, c: centred and as wide as its texts, b: bold}], rows: [[text or { t, warn }...], or a text: a title over the rows under it], notes: [[name, text]], foot: [label, text], rtl: an Arabic table, its first column on the right }
   // the centred columns take what their texts need, the open ones (one or two) the rest; what does not fit goes on more lines.
   // An Arabic text is drawn right to left
   async function gridImage(o) {
@@ -254,14 +254,14 @@
     const font = (w, sz) => `${w} ${sz}px system-ui, "Noto Sans Arabic", Arial, sans-serif`;
     const c = document.createElement('canvas'), x = c.getContext('2d');
     const tx0 = q => String(q && typeof q === 'object' ? q.t : q);
-    const need = o.cols.map((k, i) => { x.font = font(800, 30); let w = x.measureText(k.h).width; x.font = font(k.b || !i ? 700 : 400, 32); for (const r of o.rows) w = Math.max(w, x.measureText(tx0(r[i])).width); return Math.ceil(w) + CP * 2; });
+    const need = o.cols.map((k, i) => { x.font = font(800, 30); let w = x.measureText(k.h).width; x.font = font(k.b || !i ? 700 : 400, 32); for (const r of o.rows) if (typeof r !== 'string') w = Math.max(w, x.measureText(tx0(r[i])).width); return Math.ceil(w) + CP * 2; });
     const all = IW - PAD * 2, open = o.cols.map((k, i) => i).filter(i => !o.cols[i].c), fix = need.reduce((n, w, i) => n + (o.cols[i].c ? w : 0), 0), ws = need.slice();
     // the first column keeps its names on one line (up to 29% of the table), the last open one takes the rest
     if (open.length > 1) { ws[open[0]] = Math.min(need[open[0]], all * .29); ws[open[1]] = all - fix - ws[open[0]]; } else ws[open[0]] = all - fix;
     const xs = []; ws.reduce((p, w, i) => (xs[i] = o.rtl ? IW - p - w : p, p + w), PAD);
     const X0 = o.rtl ? IW - PAD : PAD, side = o.rtl ? 'right' : 'left';
     const wrap = (t, w) => { const out = []; let l = ''; for (const q of String(t).split(' ')) { const n = l ? l + ' ' + q : q; if (l && x.measureText(n).width > w) { out.push(l); l = q; } else l = n; } out.push(l); return out; };
-    const cells = o.rows.map(r => r.map((t, i) => { x.font = font(o.cols[i].b || !i ? 700 : 400, 32); return wrap(tx0(t), ws[i] - CP * 2); })), hs = cells.map(r => Math.max(64, Math.max(...r.map(l => l.length)) * LH + 22));
+    const cells = o.rows.map(r => typeof r === 'string' ? [[r]] : r.map((t, i) => { x.font = font(o.cols[i].b || !i ? 700 : 400, 32); return wrap(tx0(t), ws[i] - CP * 2); })), hs = cells.map(r => Math.max(64, Math.max(...r.map(l => l.length)) * LH + 22));
     const notes = (o.notes || []).map(([n, t]) => { x.font = font(700, 28); const nw = x.measureText(n + ':').width + 12; x.font = font(400, 28); return { n: n + ':', nw, l: wrap(t, IW - PAD * 2 - 8 - nw) }; }), NH = notes.length ? 26 + notes.reduce((n, q) => n + q.l.length * 40, 0) : 0;
     const IH = HEAD + TH + hs.reduce((n, h) => n + h, 0) + NH + (o.foot ? 76 : 34);
     c.width = IW; c.height = IH;
@@ -274,6 +274,7 @@
     o.cols.forEach((k, i) => txt(k.h, k.c ? xs[i] + ws[i] / 2 : o.rtl ? xs[i] + ws[i] - CP : xs[i] + CP, y + TH / 2, { w: 800, size: 30, color: '#075e59', align: k.c ? 'center' : side }));
     y += TH;
     cells.forEach((r, ri) => {
+      if (typeof o.rows[ri] === 'string') { x.fillStyle = '#e9f1ec'; x.fillRect(PAD, y, IW - PAD * 2, hs[ri]); txt(o.rows[ri], o.rtl ? X0 - CP : X0 + CP, y + hs[ri] / 2, { w: 800, size: 30, color: '#075e59', align: side }); y += hs[ri]; return; }   // (a title over the rows under it)
       if (ri % 2) { x.fillStyle = '#f3f5f0'; x.fillRect(PAD, y, IW - PAD * 2, hs[ri]); }
       r.forEach((ls, i) => { const k = o.cols[i], wn = !!(o.rows[ri][i] && o.rows[ri][i].warn); if (wn) { x.fillStyle = '#ffedc9'; x.fillRect(xs[i], y, ws[i], hs[ri]); }
         const none = ls.length === 1 && (ls[0] === 'N/A' || ls[0] === '—'), w = none ? 400 : k.b || !i ? 700 : 400; x.font = font(w, 32);

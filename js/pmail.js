@@ -315,6 +315,6 @@
     return hd.join('\r\n') + '\r\n\r\n' + b64(m.html) + '\r\n';
   }
 
-  const api = { build, eml, plain, loose, deferred, jobs, names, rotOn, truckOn, dmy };
+  const api = { build, eml, plain, loose, deferred, jobs, fill, names, nameOf, reasonText, rotOn, truckOn, dmy };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.PMAIL = api;
 })(typeof self !== 'undefined' ? self : this);

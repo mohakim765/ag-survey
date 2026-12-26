@@ -4,8 +4,8 @@
    target stands as the app has it until he takes the report's, one by one or all together. A well that is stopped in one of the two and running in
    the other is a question of its own when he takes the report's hours: still down, or back?
    Approved, it is kept with what was there before it (rec.un), and one button puts all of it back.
-   And «قرايات التقرير»: the app's readings on the report he is working on (repfill.js): he picks the file, sees what came out and what to look at, and sends the workbook.
-   RP: the files being read; RF: the report being filled. The app gives X (window.APPX). */
+   And «تقرير الإنتاج»: the report of the day, built on the last one that was uploaded (repday.js), with its wells and the new ones that have no row in it.
+   RP: the files being read; RF: what he picked for the day's report. The app gives X (window.APPX). */
 (function (root) {
   'use strict';
   const X = () => root.APPX, L = root.L, REP = root.REP, $ = s => document.querySelector(s), esc = s => X().esc(s), ltr = s => `<bdi dir="ltr">${esc(s)}</bdi>`;
@@ -27,7 +27,7 @@
   async function read(list) {
     const fl = [...(list || [])]; if (!fl.length) return; RP = { busy: 1 }; X().render();
     try {
-      const files = []; for (const f of fl) files.push(REP.extract(await root.XL.read(new Uint8Array(await f.arrayBuffer())), f.name));
+      const files = []; for (const f of fl) { const sh = await root.XL.read(new Uint8Array(await f.arrayBuffer())), x = REP.extract(sh, f.name); if (x.kind === 'oil') try { x.base = baseOf(sh, f.name); } catch (e) { X().logErr('report base: ' + (e && e.message || e)); } files.push(x); }
       const ok = files.filter(f => f.kind !== 'other'); if (!ok.length) throw new Error('مفيش فيها جدول آبار (WELL NAME) البرنامج يعرفه');
       const d = ok.filter(f => f.kind === 'oil').concat(ok).map(f => f.date).filter(Boolean)[0];
       start(ok, d ? L.addDays(d, -1) : L.addDays(X().curDay(), -1));   // the report of a morning is of the day before it
@@ -89,6 +89,7 @@
     root.REPO.config.repResults(P, by, { lab, s0: L.dayWindow(P.day, H())[0], ids, today: A.curDay() });   // the tests, the engineers' sheet, the stops closed and ended
     for (const c of P.tg) if (c.on) A.setEdit(c.w.id, c.f, c.b || 0, 1);
     root.REPO.config.repSave(P, rec, by, { lab, un, ordFile: (RP.files.find(f => f.kind === 'oil') || {}).name || '' });   // the hours of the day, the report
+    const oil = RP.files.find(f => f.kind === 'oil' && f.base && !f.base.err); if (oil && keepBase(oil.base, oil.name)) RF = null;   // the next day's report is built on this one
     A.save(); RP = null; A.V.rpd = P.day; A.rebuildWells(); A.render(); root.scrollTo(0, 0); root.SYNC.run(false);
     A.toast(rec.hrt.length || rec.tg.length || rec.close.length || rec.running.length ? 'اتعمد: اتغير اللي اخترته بس' : 'اتحفظ التقرير، ومفيش بير اتغير');
   }
@@ -127,6 +128,7 @@
     if (P.open) h += `<div class="banner" style="margin-top:10px">يوم ${dm(P.day)} لسه مخلصش (بيقفل ${H()} الصبح)، فالساعات متقارنتش. ارفع التقرير تاني بعد ما يقفل.</div>`;
     if (P.stale) h += `<div class="banner" style="margin-top:10px">التقرير ده عن يوم قديم: بيعدّل ساعات اليوم ده بس، ومبيغيرش حالة أي بير دلوقتي.</div>`;
     if (gwarn(P)) h += `<div class="banner" style="margin-top:10px">تقرير الإنتاج بيكتب آبار الغاز SI حتى لو شغالة، والبرنامج لسه معندوش قايمة آبار الغاز. ارفع معاه تقرير الهندسية.</div>`;
+    { const x = RP.files.find(f => f.base && f.base.err); if (x) h += `<div class="banner" style="margin-top:10px">شكل تقرير الإنتاج اتغير عند ${ltr(x.base.err)}، فتقرير بكرة هيتبني على اللي قبله لحد ما شكله يتظبط في البرنامج.</div>`; }
     if (P.xdate) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية بتاريخ ${esc(dm(P.xdate.eng))} وتقرير الإنتاج بتاريخ ${esc(dm(P.xdate.oil))}: مش نفس اليوم، فمتقارنوش ببعض.</div>`;
     if (P.tgs && P.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(dm(P.tgs.d))}، والبرنامج عنده الأحدث منه (${esc(dm(P.tgs.old))})، فتارجت الـ Gas Lift مش معروض.</div>`;
     h += `<div class="rchips">${chip(P.hrs.length, 'فرق في الساعات أو الحالة', 'w')}${chip(P.tg.length, 'فرق في التارجت', 'w')}${chip(P.ask.length, 'نوعه مختلف', 'w')}${P.open || P.hrs.length ? '' : '<span class="chip up">الساعات والحالة زي البرنامج</span>'}</div></div>`;
@@ -217,42 +219,89 @@
     return `مقارنة تقرير الإنتاج مع AG Survey\nيوم ${rec.day}${rec.date ? ' · تقرير ' + rec.date : ''}` + (rec.xdate ? `\n\nتقرير الهندسية (${rec.xdate.eng}) مش نفس يوم تقرير الإنتاج (${rec.xdate.oil})، فمتقارنوش.` : '') + LISTS.map(([k, t]) => sec(t, rec[k])).join('') + (rec.hidStop ? `\n\nو${rec.hidStop} بير مخفي واقف في التقرير.` : '');
   }
 
-  // ================= «قرايات التقرير»: the app's readings on the report he is working on =================
-  let RF = null;   // { busy } | { err } | { name, sheets, day (his own), res }
-  // worked out again each time it is drawn or sent: the readings come in while he looks at it
-  function work() { const A = X(); RF.res = root.REPFILL.make({ sheets: RF.sheets, name: RF.name, day: RF.day, S: A.S, A: A.avList(), L, wells: A.WELLS, alias: A.SEED.alias, H: H(), now: Date.now(), rot: A.rotNow(), gasw: gasWells(), hz2: (A.SEED.repx || {}).hz2 }); return RF.res; }
-  async function fillRead(list) {
-    const f = [...(list || [])][0]; if (!f) return; RF = { busy: 1 }; X().render();
-    try { RF = { name: f.name, sheets: await root.XL.read(new Uint8Array(await f.arrayBuffer())) }; const r = work(); if (r.err && !(r.day || r.date)) throw new Error(r.err); }
-    catch (e) { RF = { err: 'مقدرتش أقرا الملف: ' + (e && e.message || e) }; X().logErr('report fill: ' + (e && e.message || e)); }
-    X().render();
+  // ================= «تقرير الإنتاج»: the day's report, ready on the last one that was uploaded (repday.js) =================
+  let RF = null;   // { busy } | { err } | { name, base (of the file he picked), day (his own) }
+  const DAY = () => root.REPDAY, seedDay = () => X().SEED.repday || null, FILES = '.xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12';
+  // the last uploaded report: the file he picked just now, the one everybody has, or the one that came with the app; the newest of them
+  function lastBase() { const s = seedDay(), a = DAY().join(X().S.cfg.rbs), l = [RF && RF.base, a, s && s.base].filter(Boolean); return RF && RF.base ? RF.base : l.sort((x, y) => x.d < y.d ? 1 : -1)[0] || null; }
+  // the production day of the next report: the one after the last uploaded; an older or a newer one when he picks it
+  function repDay(b) { const A = X(), t = A.curDay(); if (RF && RF.day) return RF.day; const d = b ? b.d : A.avDay(); return d > t ? t : d < L.addDays(t, -1) ? A.avDay() : d; }
+  const answers = () => X().S.cfg.rnw || {};
+  function work(day) {
+    const A = X(), S = A.S, s = seedDay(), base = lastBase(), d = day || repDay(base); if (!s || !base) return { err: 'لسه مفيش تقرير مرفوع يتبني عليه' };
+    const has = new Set(DAY().rowsIn(base).map(r => r.n.trim().toUpperCase())), add = Object.entries(answers()).filter(([id, x]) => x.a && A.WBY[id] && !has.has(A.WBY[id].n.toUpperCase())).map(([id, x]) => ({ k: x.k, n: A.WBY[id].n, after: x.after }));
+    const o = { base, look: s.look, names: s.names, add, S, A: A.avList(), L, AV: root.AV, wells: A.WELLS, alias: A.SEED.alias, H: H(), now: Date.now(), rot: A.rotNow(), gasw: gasWells(), hz2: (A.SEED.repx || {}).hz2, causes: (A.SEED.repx || {}).causes, day: d,
+      mtk: S.cfg.mtk || A.SEED.mtk || null, fix: A.SEED.pmfix, pmail: A.SEED.pmail, net: A.wfNet(), testOf: w => (S.tests && S.tests[w.id]) || null };
+    const r = DAY().make(o); if (r.err) return r; r.o = o; r.none = r.asked.filter(w => !answers()[w.id]); return r;
   }
-  const EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  async function fillSend() {
-    const A = X(); if (!RF || !RF.sheets) return; let bytes, d; try { const r = work(); if (r.err) return A.toast(r.err); d = L.addDays(r.day, 1); bytes = root.XLSX.buildXlsx(root.REPFILL.book(r, { L, H: H() })); } catch (e) { A.logErr('report fill: ' + (e.message || e)); return A.toast('حصلت مشكلة في الملف: ' + (e.message || e)); }
-    return A.shareFile(`AG_OIL_REPORT_data_${d.slice(8)}-${EN[+d.slice(5, 7) - 1]}-${d.slice(2, 4)}.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  // the report a file has, as the base of the next one; null when it is not a production report (or its columns moved: err says which)
+  function baseOf(sheets, name) { const s = seedDay(), d = REP.fileDate(name) || REPDATE(sheets); return s && d ? DAY().base(sheets, s.look, d) : null; }
+  const REPDATE = sheets => { const x = REP.extract(sheets, 'x.xls'); return x.date || ''; };
+  // kept for everybody when it is not older than the one they have
+  function keepBase(b, name) { const A = X(), cur = DAY().join(A.S.cfg.rbs), s = seedDay(), old = [cur && cur.d, s && s.base && s.base.d].filter(Boolean).sort().pop() || ''; if (!b || b.err || b.d < old || !A.canPlan()) return false; root.REPO.config.setBase(DAY().split(b), name, A.curDay()); return true; }
+  async function fillRead(list) {
+    const A = X(), f = [...(list || [])][0]; if (!f) return; const day = RF && RF.day; RF = { busy: 1 }; A.render();
+    try {
+      const b = baseOf(await root.XL.read(new Uint8Array(await f.arrayBuffer())), f.name); if (!b) throw new Error('مش عارف تاريخ التقرير من اسمه ولا من جواه'); if (b.err) throw new Error('ده مش تقرير الإنتاج، أو شكله اتغير عند ' + b.err);
+      const kept = keepBase(b, f.name); RF = kept ? (day ? { day } : null) : { base: b, name: f.name, day }; if (kept) { A.save(); root.SYNC.run(false); }
+    } catch (e) { RF = { err: 'مقدرتش أقرا الملف: ' + (e && e.message || e) }; A.logErr('report base: ' + (e && e.message || e)); }
+    A.render();
+  }
+  // the file of a day: { name, bytes, mime }, or { err }
+  function dayFile(day) { const r = work(day); return r.err ? r : DAY().file(r, r.o); }
+  async function fillSend(day) {
+    const A = X(); let f; try { f = dayFile(day); if (!f.err) f = root.AVBOOK.zipped(f); } catch (e) { A.logErr('report day: ' + (e.message || e)); return A.toast('حصلت مشكلة في الملف: ' + (e.message || e)); }
+    return f.err ? A.toast(f.err) : A.shareFile(f.name, f.bytes, f.mime);
+  }
+  const TAB = { wd: 'WELL DATA', wi: 'آبار الحقن', ws: 'آبار المصدر', mf: 'MANIFOLDS' };
+  const fold = (t, small, body) => `<details class="acc rinf"><summary><span class="act"><b>${t}</b>${small ? `<small>${small}</small>` : ''}</span><span class="chev">${X().ic('chev')}</span></summary><div class="accb">${body}</div></details>`;
+  // a well of the app the report has no row for: under which one?
+  function askRow(w, b) {
+    const k = DAY().tableOf(w), at = DAY().placeOf(b, w, L), rows = DAY().rowsIn(b).filter(r => r.k === k);
+    return `<div class="rask" data-rn="${esc(w.id)}"><div class="nm">${ltr(w.n)} <span class="tag">${ltr(root.AV.RSTAT[w.t] || w.t)}</span><small>في البرنامج، وملوش صف في تقرير ${dm(b.d)}. نضيفه؟</small></div>
+      <label class="lab">مكانه بعد</label><select class="in" data-rnat="${esc(w.id)}" dir="ltr">${rows.map(r => `<option${r.n === at ? ' selected' : ''}>${esc(r.n)}</option>`).join('')}</select>
+      <div class="btns" style="margin-top:8px"><button class="btn" data-act="rnno" data-w="${esc(w.id)}">مش في التقرير</button><button class="btn pen" data-act="rnyes" data-w="${esc(w.id)}">ضيفه</button></div></div>`;
   }
   function fill() {
-    const A = X(), busy = RF && RF.busy, pick = '<input type="file" id="rff" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" hidden>';
-    let h = A.top('قرايات التقرير', 'على ملف التقرير اللي شغال عليه', 'export') + '<main class="wrap">', r = null; const end = '</main>' + A.tabs('export');
-    if (RF && RF.sheets) try { r = work(); } catch (e) { RF = { err: 'حصلت مشكلة في الملف: ' + (e && e.message || e) }; A.logErr('report fill: ' + (e && e.message || e)); }   // (never a page that does not open)
-    if (!RF || !RF.sheets) return h + `<div class="card">${pick}<p style="margin:0 0 10px">اختار ملف تقرير الإنتاج ${ltr('AG OIL REPORT')} اللي شغال عليه. القرايات بتطلع على نفس صفوفه وخاناته، والبير اللي ملوش قراية جديدة بيفضل فيه رقم التقرير.</p>
-      <button class="btn pen wide" data-act="rfpick" ${busy ? 'disabled' : ''}>${A.ic('dl')} ${busy ? 'بيقرا الملف…' : 'اختار ملف التقرير'}</button></div>${RF && RF.err ? `<div class="banner">${esc(RF.err)}</div>` : ''}` + end;
-    const chip = (n, t, cls) => n ? `<span class="chip ${cls || ''}"><b>${n}</b> ${t}</span>` : '';
-    h += `<div class="card">${pick}${r.day ? `<h3 style="margin:0 0 4px">تقرير ${esc(A.arDay(L.addDays(r.day, 1)))}</h3><p style="margin:0">قرايات يوم الإنتاج <b>${esc(A.arDay(r.day))}</b>: من ${H()} الصبح لـ ${H()} الصبح اللي بعده.</p>` : ''}
-      <p class="mute" style="margin:4px 0 0">${ltr(RF.name)} <button type="button" class="linkbtn rother" data-act="rfpick">غيّر الملف</button></p>
-      <label class="lab" style="margin-top:10px">يوم الإنتاج <em>(لو غلط غيّره)</em></label><input class="in" type="date" id="rfday" value="${r.day || ''}" max="${A.curDay()}">`;
-    if (r.err) return h + `<div class="banner" style="margin-top:10px">${esc(r.err)}</div></div>` + end;
-    const todo = r.look.filter(x => x.todo);
+    const A = X(), busy = RF && RF.busy, pick = `<input type="file" id="rff" accept="${FILES}" hidden>`;
+    let h = A.top('تقرير الإنتاج', 'جاهز على آخر تقرير اترفع', 'export') + '<main class="wrap">', r = null; const end = '</main>' + A.tabs('export'), err = RF && RF.err;
+    if (!seedDay()) return h + '<div class="banner">شكل التقرير لسه بينزل للنسخة دي. سيب البرنامج مفتوح والنت شغال شوية.</div>' + end;
+    if (!busy) try { r = work(); } catch (e) { r = { err: 'حصلت مشكلة في التقرير: ' + (e && e.message || e) }; A.logErr('report day: ' + (e && e.message || e)); }   // (never a page that does not open)
+    if (busy || r.err) return h + `<div class="card">${pick}<p style="margin:0 0 10px">${busy ? 'بيقرا التقرير…' : esc(r.err)}</p><button class="btn pen wide" data-act="rfpick" ${busy ? 'disabled' : ''}>${A.ic('dl')} اختار ملف التقرير</button></div>` + end;
+    const b = r.o.base, chip = (n, t, cls) => n ? `<span class="chip ${cls || ''}"><b>${n}</b> ${t}</span>` : '', todo = r.look.filter(x => x.todo);
+    h += `<div class="card">${pick}<h3 style="margin:0 0 4px">تقرير ${esc(A.arDay(r.date))}</h3><p style="margin:0">يوم الإنتاج <b>${esc(A.arDay(r.day))}</b>: من ${H()} الصبح لـ ${H()} الصبح اللي بعده.</p>
+      <p class="mute" style="margin:4px 0 0">مبني على ${RF && RF.base ? `الملف ${ltr(RF.name)}` : `تقرير ${esc(A.arDay(b.d))}`} <button type="button" class="linkbtn rother" data-act="rfpick">ابني على ملف تاني</button></p>
+      <label class="lab" style="margin-top:10px">يوم الإنتاج <em>(لو غلط غيّره)</em></label><input class="in" type="date" id="rfday" value="${r.day}" max="${A.curDay()}">`;
+    if (err) h += `<div class="banner" style="margin-top:10px">${esc(err)}</div>`;
+    if (b.d < r.day) h += `<div class="banner" style="margin-top:10px">آخر تقرير اترفع بتاريخ ${dm(b.d)}، والتقرير ده ${dm(r.date)}. ارفع تقرير ${dm(r.day)} من «تحديث من التقارير» عشان يتبني عليه.</div>`;
     if (r.open) h += `<div class="banner" style="margin-top:10px">يوم ${dm(r.day)} لسه مخلصش: البير الواقف دلوقتي محسوب واقف لحد ${H()} الصبح. لو حاجة اتغيرت، طلّع الملف تاني.</div>`;
-    if (r.lost.length) h += `<div class="banner" style="margin-top:10px">أعمدة مش موجودة في الملف، فمش طالعة: ${ltr(r.lost.join(', '))}</div>`;
-    h += `<div class="rchips">${chip(r.n.g + r.n.y, 'خانة من البرنامج', 'up')}${chip(r.n.o, 'غلطة في التقرير اتصلحت')}${chip(todo.length, 'محتاج تبص عليه', 'w')}${chip(r.unread.length, 'من غير قراية')}</div>
-      <button class="btn pen wide" style="margin-top:12px" data-act="rfsend">${A.ic('share')} ابعت ملف الداتا</button>
-      <p class="mute" style="margin:8px 0 0">افتحه على الكمبيوتر جنب التقرير: أول تابة فيه بتقولك تلزق كل بلوك فين.</p></div>`;
+    h += `<div class="rchips">${chip(r.old.length, 'صف لسه متدخلش', 'w')}${chip(todo.length, 'محتاج تبص عليه', 'w')}${chip(r.none.length, 'جديد مش في التقرير', 'w')}${r.old.length || todo.length || r.none.length ? '' : '<span class="chip up">كله مدخل</span>'}</div>
+      <button class="btn pen wide" style="margin-top:12px" data-act="rfsend">${A.ic('share')} طلّع التقرير (إكسل)</button>
+      <button class="btn wide" style="margin-top:8px" data-act="go" data-v="repw">آبار التقرير وترتيبها</button>
+      <p class="mute" style="margin:8px 0 0">اللي متدخلش النهارده بيطلع آخر داتا موجودة بالبرتقالي. بيطلع ملف مضغوط (ZIP): فك الضغط على الكمبيوتر وافتحه جنب التقرير (لو الإكسل سأل عن الماكرو اختار Enable)، ودوس الزرار الأخضر يكتب كله فيه، أو انقل بزراير COPY.</p></div>`;
+    if (r.none.length) h += `<section class="sec rsec w"><h3>آبار جديدة مش في التقرير <small>${r.none.length}</small></h3>${r.none.map(w => askRow(w, b)).join('')}</section>`;
     if (todo.length) h += `<section class="sec rsec w"><h3>بص على دول <small>${todo.length}</small></h3>${todo.map(x => `<div class="rask"><div class="nm" style="margin:0">${ltr(x.n)}${x.ref ? ` <span class="tag">${ltr(x.ref)}</span>` : ''}<small>${esc(x.what)}</small><small>${esc(x.did)} · <b>${esc(x.todo)}</b></small></div></div>`).join('')}</section>`;
-    if (r.unread.length) h += `<details class="acc rinf"><summary><span class="act"><b>من غير قراية يوم ${dm(r.day)} (${r.unread.length})</b><small>طالعين بآخر قراية أو برقم التقرير</small></span><span class="chev">${A.ic('chev')}</span></summary><div class="accb">${r.unread.map(x => `<div class="irow"><span class="nm">${ltr(x.n)}<small>${esc(x.from)}</small></span></div>`).join('')}</div></details>`;
+    const col = (k, c) => { const y = r.o.look[k].hd.filter(q => q[1] === c && q[0] >= r.o.look[k].h && typeof q[2] === 'string' && q[2]).pop(); return y ? y[2].replace(/\s+/g, ' ') : ''; };
+    if (r.old.length) h += fold(`لسه متدخلش يوم ${dm(r.day)} (${r.old.length})`, 'طالعين بآخر داتا، بالبرتقالي', r.old.map(x => `<div class="irow"><span class="nm">${ltr(x.n)}<small>${TAB[x.k]} · ${ltr([...new Set(x.c.map(c => col(x.k, c)))].filter(Boolean).join(', '))}</small></span></div>`).join(''));
     return h + end;
   }
+  // ---- «آبار التقرير»: the report's wells in its own order, with the type it gives each one and the app's
+  function wellsPage() {
+    const A = X(), end = '</main>' + A.tabs('export'); let h = A.top('آبار التقرير', 'الترتيب والنوع في التقرير وفي البرنامج', 'repf') + '<main class="wrap">'; const b = seedDay() && lastBase(); if (!b) return h + '<div class="banner">لسه مفيش تقرير مرفوع.</div>' + end;
+    const mt = REP.matcher(A.WELLS, A.SEED.alias), rows = DAY().rowsIn(b), ans = answers(), gas = new Set(gasWells()), T = { wd: [], wi: [], ws: [], mf: [] }; let odd = 0, out = 0;
+    for (const r of rows) {
+      const w = r.k === 'mf' ? null : mt(r.n), stop = root.AV.STOPST.test(r.st), rt = /^LIFT$/i.test(r.st) ? 'PL' : REP.TYPE[r.st.toUpperCase()], bad = w && !stop && rt && rt !== w.t && !(rt === 'NF' && (w.t === 'PL' || gas.has(w.id))) && !w.hid, no = r.k !== 'mf' && !w; if (bad) odd++; if (no) out++;
+      const inn = `<span class="nm"><span class="mute" dir="ltr">${r.r}</span> ${ltr(r.n)}${w && AN(w.n) !== AN(r.n) ? `<small>في البرنامج: ${ltr(w.n)}</small>` : ''}${no ? '<small>مش في البرنامج</small>' : ''}</span><span>${r.st ? `<span class="tag">${ltr(r.st)}</span>` : ''}${w ? ` <span class="tag ${bad ? 'dn' : ''}">${ltr(root.AV.RSTAT[w.t] || w.t)}${w.hid && !w.int ? ' · مخفي' : ''}</span>` : ''}</span>`;
+      T[r.k].push({ bad: bad || no, h: w ? `<button class="wrow irow" data-act="well" data-w="${esc(w.id)}">${inn}</button>` : `<div class="irow">${inn}</div>` });
+    }
+    h += `<div class="card"><p style="margin:0">من تقرير ${esc(A.arDay(b.d))}. الرقم اللي قبل الاسم هو رقم الصف في التقرير، وبعده نوعه في التقرير ثم في البرنامج.</p><div class="rchips"><span class="chip"><b>${rows.filter(r => r.k !== 'mf').length}</b> بير</span>${odd ? `<span class="chip w"><b>${odd}</b> نوعه مختلف</span>` : ''}${out ? `<span class="chip w"><b>${out}</b> مش في البرنامج</span>` : ''}</div></div>`;
+    const has = new Set(rows.map(r => AN(r.n))), news = A.WELLS.filter(w => ans[w.id] && !has.has(AN(w.n)));
+    if (news.length) h += `<section class="sec rsec"><h3>آبار جديدة جاوبت عليها <small>${news.length}</small></h3>${news.map(w => `<div class="irow"><span class="nm">${ltr(w.n)}<small>${ans[w.id].a ? `بيطلع بعد ${ltr(ans[w.id].after)}` : 'مش بيطلع في التقرير'}</small></span><button class="btn sm" data-act="rnask" data-w="${esc(w.id)}">غيّر</button></div>`).join('')}</section>`;
+    const bad = KEYS4.flatMap(k => T[k].filter(x => x.bad)); if (bad.length) h += `<section class="sec rsec w"><h3>راجع دول <small>${bad.length}</small></h3>${bad.map(x => x.h).join('')}</section>`;
+    for (const k of KEYS4) h += fold(`${TAB[k]} (${T[k].length})`, '', T[k].map(x => x.h).join(''));
+    return h + end;
+  }
+  const KEYS4 = ['wd', 'wi', 'ws', 'mf'], AN = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
   // ================= the presses =================
   const keep = fn => { const y = root.scrollY; fn(); replan(); X().render(); root.scrollTo(0, y); };
@@ -267,6 +316,11 @@
     if (a === 'repdel') return del(d.d);
     if (a === 'rfpick') { const i = $('#rff'); if (i) i.click(); return; }
     if (a === 'rfsend') return A.canPlan() ? fillSend() : null;
+    if (a === 'rnyes' || a === 'rnno' || a === 'rnask') {
+      const x = A.WBY[w]; if (!x || !A.canPlan()) return; const at = by('rnat', w), y = root.scrollY;
+      root.REPO.config.setNewRow(x, a === 'rnask' ? null : a === 'rnno' ? { a: 0 } : { a: 1, k: DAY().tableOf(x), after: at ? at.value : '' }, A.curDay()); A.save(); if (a === 'rnask') A.go('repf'); else { A.render(); root.scrollTo(0, y); } root.SYNC.run(false);
+      return A.toast(a === 'rnyes' ? 'هيطلع في التقرير. ضيف صفه في التقرير الأصلي كمان' : a === 'rnno' ? 'مش هيطلع ولا هيتسأل عليه تاني' : 'اختار مكانه من جديد');
+    }
     if (!RP || !RP.plan || !A.canWells()) return;
     if (a === 'repok') return approve();
     if (a === 'rpjump') return jump(w);
@@ -289,7 +343,7 @@
     const A = X();
     if (t.id === 'rpf') return read(t.files);
     if (t.id === 'rff') return fillRead(t.files);
-    if (t.id === 'rfday') { if (RF && RF.sheets && t.value) { RF.day = t.value; A.render(); } return; }
+    if (t.id === 'rfday') { if (t.value) { RF = Object.assign({}, RF && RF.base ? RF : {}, { day: t.value }); A.render(); } return; }
     if (t.id === 'rpday') { if (RP && RP.files && t.value) { start(RP.files, t.value); A.render(); } return; }   // (another day: the choices were of the first one)
     const id = t.dataset.rphn; if (!id || !RP || !RP.plan || !A.canWells()) return;
     const v = L.normNum(t.value).trim(), x = L.toNum(v), bad = m => { t.classList.add('bad'); RP.hs[id] = 'own'; replan(); A.toast(m); };
@@ -301,5 +355,5 @@
   }
   // a well of the report's list was added to the app: the comparison again
   const again = () => { if (RP && RP.files) replan(); };
-  root.REPORTS = { view, fill, act, change, again, typeOf };
+  root.REPORTS = { view, fill, wellsPage, dayFile, act, change, again, typeOf };
 })(typeof self !== 'undefined' ? self : this);

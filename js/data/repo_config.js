@@ -114,6 +114,18 @@
     const S = R.S(), M = S.cfg.hq = S.cfg.hq || {}, sp = R.stamp();
     M[wid] = Object.assign({}, M[wid] || {}, v, { by: sp.by, byn: sp.byn, at: sp.t }); R.mark(K.cw('hq~' + wid));
   }
+  // the last uploaded production report, in the parts repday.js cut it in (kind cw, rb~<part>): the day's report is built on it
+  function setBase(parts, name, day) {
+    const S = R.S(), M = S.cfg.rbs = S.cfg.rbs || {}, sp = R.stamp(), was = (M.p1 || {}).d || '';
+    for (const id in parts) { M[id] = Object.assign({}, parts[id], { by: sp.by, byn: sp.byn, at: sp.t }); R.mark(K.cw('rb~' + id)); }
+    R.audit('cfg', CFG, 'مرجع تقرير الإنتاج', was, name, day);
+  }
+  // his answer on a well the report has no row for (rn~<well>): { a: 1 add it, k: the table, after: the name it goes under } | { a: 0 } not in the report; null: ask again
+  function setNewRow(w, v, day) {
+    const S = R.S(), M = S.cfg.rnw = S.cfg.rnw || {}, sp = R.stamp();
+    if (v) M[w.id] = Object.assign({}, v, { by: sp.by, byn: sp.byn, at: sp.t }); else delete M[w.id];
+    R.mark(K.cw('rn~' + w.id)); R.audit(w.id, w.n, 'صف في تقرير الإنتاج', '', !v ? 'يتسأل عليه تاني' : v.a ? 'بعد ' + v.after : 'مش في التقرير', day);
+  }
   // the hours of a hidden well on a day a report had it running, as the engineer answered (kind hf, like the hours he picks in the comparison)
   function setHours(day, w, v, o) {
     const S = R.S(), sp = R.stamp(); S.hfix = S.hfix || {}; const D = S.hfix[day] || (S.hfix[day] = {});
@@ -122,11 +134,14 @@
   }
   const L_ = day => Lib().addDays(day, 1);   // the report of a day comes out the next morning
 
-  // ---- Avocet (kind as): what the sheet of a day had, for the next sheet of that day; the days older than `cutoff` go
-  function saveAvocet(d, r, cutoff) {
-    const S = R.S();
-    S.avs = S.avs || {}; S.avs[d] = Object.assign({ r }, R.stamp()); R.mark(K.as(d));
-    for (const k of Object.keys(S.avs)) if (k < cutoff) { delete S.avs[k]; R.mark(K.as(k)); }
+  /* ---- Avocet (kind as): what the sheet of a day had, for the next sheet of that day; the days older than `cutoff` go.
+     k: the readings of the app it stands on (av.js, the floor of the next sheets): on the newest sheet only, and only while the record is of a size the server takes (48,990 letters) */
+  const KEEP_MAX = 44000;
+  function saveAvocet(d, r, cutoff, k) {
+    const S = R.S(), A = S.avs = S.avs || {}, last = Object.keys(A).filter(x => A[x] && A[x].k).sort().pop(), was = A[d] && A[d].k;
+    if (!k || (last && last > d) || JSON.stringify(k).length + JSON.stringify(r).length > KEEP_MAX) k = null;
+    A[d] = Object.assign({ r }, k || (was && last === d) ? { k: k || was } : {}, R.stamp()); R.mark(K.as(d));
+    for (const x of Object.keys(A)) { if (x < cutoff) { delete A[x]; R.mark(K.as(x)); } else if (k && x !== d && A[x].k) { A[x] = Object.assign({}, A[x]); delete A[x].k; R.mark(K.as(x)); } }
   }
 
   // ---- the daily reports (kinds wt, en, hf, rp, and the stops a report closes or ends)
@@ -254,7 +269,7 @@
   R.config = Object.assign(R.config || {}, {
     setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeohUnit, setPumpChem, saveSettings, setIrot, setMtk, setWfx,
     setEdit, addWell, delWell, saveAvocet, repBefore, repResults, repSave, repUndo, delReports,
-    approveManifold, requestManifold, decideManifold, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours,
+    approveManifold, requestManifold, decideManifold, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours, setBase, setNewRow,
   });
   if (typeof module !== 'undefined' && module.exports) module.exports = R.config;
 })(typeof window !== 'undefined' ? window : globalThis);

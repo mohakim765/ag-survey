@@ -60,6 +60,6 @@
   function dayObj(day) { const s = S(), D = s.days[day] || (s.days[day] = blankDay()); if (!D.c) D.c = {}; return D; }
   const dayGet = day => S().days[day] || blankDay();
 
-  root.REPO = Object.assign(root.REPO || {}, { init, S, mark, put, stamp, audit, sessAudit, dayObj, dayGet, AUDIT_MAX });
+  root.REPO = Object.assign(root.REPO || {}, { regroup: s => root.RECORDS.regroup(s), init, S, mark, put, stamp, audit, sessAudit, dayObj, dayGet, AUDIT_MAX });
   if (typeof module !== 'undefined' && module.exports) module.exports = root.REPO;
 })(typeof window !== 'undefined' ? window : globalThis);

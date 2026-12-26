@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // [the function in APPX.dayOut, its name for the person]
-  const KINDS = [['mail', 'ميل الإنتاج'], ['avocet', 'شيت Avocet'], ['report', 'قرايات التقرير'], ['survey', 'ورق السيرفاي PDF'], ['diesel', 'ورق الديزل'], ['excel', 'الإكسل بكل الداتا']];
+  const KINDS = [['mail', 'ميل الإنتاج'], ['avocet', 'شيت Avocet'], ['report', 'تقرير الإنتاج'], ['survey', 'ورق السيرفاي PDF'], ['diesel', 'ورق الديزل'], ['excel', 'الإكسل بكل الداتا']];
   let DAY = null, BUSY = false, LAST = null;   // LAST: { day, files, miss } made last, for the .zip after the folder
   const day = () => DAY || X().avDay();
 
@@ -30,7 +30,8 @@
     try {
       const m = how === 'again' && LAST && LAST.day === d ? LAST : LAST = await make(d); A.closeModal();
       if (!m.files.length) return A.toast('مفيش ملفات طلعت لليوم ده');
-      if (how === 'save') { let at = ''; try { at = await A.saveFiles(m.day, m.files); } catch (e) { return failed(m, e); } return saved(m, at); }
+      if (how === 'save') { let at = ''; try { at = await A.saveFiles(m.day, m.files.map(f => /\.xlsm$/.test(f.name) ? root.AVBOOK.zipped(f) : f)); }   // (a workbook with macros travels in a .zip of its own)
+        catch (e) { return failed(m, e); } return saved(m, at); }
       const z = zipOf(m), r = await A.shareFile(z.name, z.bytes, 'application/zip'); if (r === 'ok' && m.miss.length) A.modal(missTxt(m) + '<div class="btns" style="margin-top:14px"><button class="btn pen" data-act="mclose">تمام</button></div>');
     } catch (e) { A.closeModal(); A.toast('حصلت مشكلة في ملفات اليوم: ' + (e && e.message || e)); } finally { BUSY = false; }
   }
@@ -43,7 +44,7 @@
   }
   function card() {
     const A = X(), app = A.canSave();
-    return `<div class="card"><h3 style="margin:0 0 6px">ملفات اليوم</h3><p class="mute" style="margin:0 0 10px">الميل، شيت Avocet، قرايات التقرير، السيرفاي، الديزل، الإكسل.</p>
+    return `<div class="card"><h3 style="margin:0 0 6px">ملفات اليوم</h3><p class="mute" style="margin:0 0 10px">الميل، شيت Avocet، تقرير الإنتاج، السيرفاي، الديزل، الإكسل.</p>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="dfd" value="${esc(day())}" max="${esc(A.curDay())}">
       ${app ? `<button class="btn pen wide" style="margin-top:10px" data-act="dsave">${A.ic('dl')} احفظهم في فولدر</button>` : ''}
       <button class="btn${app ? '' : ' pen'} wide" style="margin-top:8px" data-act="dsend">${A.ic(app ? 'share' : 'dl')} ${app ? 'ابعتهم' : 'نزّلهم'} ملف واحد مضغوط (ZIP)</button></div>`;
