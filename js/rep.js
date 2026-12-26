@@ -59,7 +59,7 @@
   }
   /* the engineering report's well tests ("Updated Well Test Data", "Gas Wells", "APOLLONIA"): the last test of each well,
      and today's hours, actual production, barrels lost and status (the tests tab has "running well status Today") */
-  const TCOL = [['d', /^date$/], ['ts', /^status$/], ['bfpd', /^bfpd$/], ['wc', /^w\.?\s*c\.?\s*%?$/], ['bopd', /^(bopd|bcpd)$/], ['gas', /^t\.?\s*ass\.?\s*gas/],
+  const TCOL = [['d', /^date$/], ['ts', /^status$/], ['bfpd', /^bfpd$/], ['wc', /^w\.?\s*c\.?\s*%?$/], ['bopd', /^(bopd|bcpd)$/], ['gas', /^t\.?\s*ass\.?\s*gas/], ['tf', /^cl\b.*\bwhft$/],
     ['ig', /^inj\.?\s*gas/], ['hrs', /^oper\.?\s*hrs\.?\s*(td)?$/], ['act', /^(bopd|bcpd)\s*a?c?t?u?al/], ['diff', /^(bbls|bcpd)\s*diff/], ['stT', /running\s*well\s*status\s*today/], ['sy', /^current\s*system/], ['dn', /^down\s*time\s*today/], ['rem', /^remarks?$/]];
   function engTests(sheets) {
     const out = [];
@@ -298,7 +298,7 @@
     const tc = new Map(), tOf = w => tc.get(w.id) || tc.set(w.id, { w }).get(w.id);
     for (const f of engs) for (const t of f.tst || []) {
       if (!t.d || num(t.bopd) == null) continue; const w = mt(t.n); if (!w || WATER(w.t)) continue;
-      const c = tOf(w); if (!c.eng || t.d > c.eng.d) c.eng = { d: t.d, bopd: num(t.bopd), bfpd: num(t.bfpd), wc: num(t.wc), gas: num(t.gas), src: 'eng' };
+      const c = tOf(w); if (!c.eng || t.d > c.eng.d) c.eng = Object.assign({ d: t.d, bopd: num(t.bopd), bfpd: num(t.bfpd), wc: num(t.wc), gas: num(t.gas), src: 'eng' }, num(t.tf) >= 50 && num(t.tf) <= 260 ? { tf: num(t.tf) } : {});
     }
     for (const f of oil) for (const r of f.rows) {
       if (r.tbo == null || typeof r.td !== 'number' || r.td < 30000) continue; const w = mt(r.n); if (!w || WATER(w.t) || G.has(w.id)) continue;
@@ -310,6 +310,7 @@
       const e = c.eng, p = c.prod, pick = !p ? e : !e ? p : e.d >= p.d ? e : p;
       if (e && p && e.d === p.d && Math.abs((e.bopd || 0) - (p.bopd || 0)) > 0.5 && !c.w.hid && !P.xdate) xdAdd(c.w, `التست (${e.d}): الإنتاج ${r2(p.bopd)} · الهندسية ${r2(e.bopd)} برميل`);
       if (G.has(c.w.id)) pick.gw = 1;
+      if (e && e.tf && !pick.tf) pick.tf = e.tf;   // the wellhead temperature is only in the engineering report
       const old = (o.tests || {})[c.w.id];
       if (!old || !old.gw !== !pick.gw || (pick.d >= old.d && (old.d !== pick.d || old.src !== pick.src || Math.abs((old.bopd || 0) - (pick.bopd || 0)) > 1e-6))) P.tests.push(Object.assign({ w: c.w }, pick));
     }

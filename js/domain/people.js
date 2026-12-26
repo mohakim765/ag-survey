@@ -16,10 +16,12 @@
     .replace(/[^a-z0-9\u0620-\u064A]+/g, ' ').trim();
   const flat = s => s.replace(/ /g, '');
   const NUM = /^[\d\s+()-]+$/;
+  // the job number of an account, or ''. Nobody is asked for one since v0.6.64: the sign-up sends the phone number in its place (the server still wants something there)
+  const jobNo = u => { const e = String(u.emp || ''); return /^01\d{9}$/.test(e) ? '' : e; };
   // how well the account u answers the text q: 0 is best, -1 is not at all. An empty text takes everybody.
   function rank(u, q) {
     const raw = latin(q).trim(); if (!raw) return 0;
-    const phone = RU().phoneKey(u.phone), emp = String(u.emp || ''), user = String(u.u || '').toLowerCase();
+    const phone = RU().phoneKey(u.phone), emp = jobNo(u), user = String(u.u || '').toLowerCase();
     const inPhone = d => d.length >= 3 && !!phone && ('2' + phone).includes(d);   // (2010…: as it is saved on many phones)
     if (NUM.test(raw)) {
       const d = raw.replace(/\D/g, '').replace(/^00/, ''); if (!d) return -1;
@@ -74,6 +76,6 @@
     if (d < 30) return 'من ' + many(d, 'يوم', 'يومين', 'أيام', 'يوم'); return 'من ' + many(Math.floor(d / 30), 'شهر', 'شهرين', 'شهور', 'شهر');
   }
 
-  root.PEOPLE = { norm, rank, build, ST, counts, filter, find, groups, ago };
+  root.PEOPLE = { norm, rank, jobNo, build, ST, counts, filter, find, groups, ago };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.PEOPLE;
 })(typeof window !== 'undefined' ? window : globalThis);

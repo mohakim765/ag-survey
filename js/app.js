@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.62';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.67';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -221,16 +221,17 @@
   function vRegister() {
     return `<main class="wrap auth"><img class="logoimg" src="img/icon.webp" alt=""><h1 class="center" style="margin:0">حساب جديد</h1><p class="center mute">سجّل مرة واحدة. اسمك هيتكتب على كل قراية تدخلها. بعد التسجيل الأدمن هيبعتلك كود التفعيل على الواتساب.</p>
     <div class="card"><label class="lab">الاسم بالكامل</label><input class="in" id="rn" autocomplete="name">
-    <div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="re" inputmode="numeric"></div><div><label class="lab">رقم الموبايل <em>(الواتساب)</em></label><input class="in" id="rp" inputmode="tel" dir="ltr" placeholder="01xxxxxxxxx"></div></div>
+    <label class="lab" style="margin-top:10px">رقم الموبايل <em>(الواتساب)</em></label><input class="in" id="rp" inputmode="tel" dir="ltr" placeholder="01xxxxxxxxx">
     <label class="lab" style="margin-top:10px">اسم المستخدم <em>(إنجليزي من غير مسافات)</em></label><input class="in" id="ru" dir="ltr" autocapitalize="off" autocomplete="username">
     <div class="two" style="margin-top:10px"><div><label class="lab">باسورد 4 أرقام</label><input class="in" id="rk" type="password" inputmode="numeric" maxlength="4"></div><div><label class="lab">أكّد الباسورد</label><input class="in" id="rk2" type="password" inputmode="numeric" maxlength="4"></div></div>
-    <button class="btn pen wide" data-act="register">تسجيل</button></div><button class="btn wide" data-act="tolog">عندي حساب، ادخل</button></main>`;
+    <button class="btn pen wide" style="margin-top:14px" data-act="register">تسجيل</button></div><button class="btn wide" data-act="tolog">عندي حساب، ادخل</button></main>`;
   }
+  // nobody is asked for a job number any more (v0.6.64). The server still refuses a sign-up without `emp`, so it gets the phone number there, and no screen shows that
+  // as a job number (PEOPLE.jobNo); the accounts that have a real one keep it
   async function doRegister() {
     const g = id => ($('#' + id).value || '').trim();
-    const name = g('rn').replace(/\s+/g, ' '), emp = L.normNum(g('re')), phone = phoneKey(g('rp')), u = g('ru').toLowerCase(), k = L.normNum(g('rk')), k2 = L.normNum(g('rk2'));
+    const name = g('rn').replace(/\s+/g, ' '), phone = phoneKey(g('rp')), emp = phone, u = g('ru').toLowerCase(), k = L.normNum(g('rk')), k2 = L.normNum(g('rk2'));
     if (name.length < 3) return toast('اكتب الاسم بالكامل');
-    if (!emp) return toast('اكتب الرقم الوظيفي');
     if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
     if (!/^[a-z][a-z0-9._-]{2,19}$/.test(u)) return toast('اسم المستخدم: حروف إنجليزي وأرقام، من 3 لـ 20');
     if (!/^\d{4}$/.test(k)) return toast('الباسورد لازم 4 أرقام');
@@ -419,18 +420,18 @@
     REPO.accounts.setPassword(x, nh, curDay());   // not linked to a sheet: only this phone knows the password
     save(); closeModal(); toast('اتغير الباسورد'); SYNC.run(false);
   }
-  const PROF = [['name', 'الاسم'], ['emp', 'الرقم الوظيفي'], ['phone', 'الموبايل']];
+  const PROF = [['name', 'الاسم'], ['emp', 'الرقم الوظيفي'], ['phone', 'الموبايل']], jobNo = u => window.PEOPLE.jobNo(u);
   function profBox() {
     const u = me(), q = S.uprof[u.u], v = q && q.st === 'wait' ? q : u;
     modal(`<h3>تعديل بياناتك</h3><p class="mute" style="margin-top:0">التعديل بيروح للأدمن، وبيتغير لما يوافق.</p>
       <label class="lab">الاسم بالكامل</label><input class="in" id="qn" value="${esc(v.name)}">
-      <div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="qe" inputmode="numeric" value="${esc(v.emp || '')}"></div><div><label class="lab">رقم الموبايل</label><input class="in" id="qp" inputmode="tel" dir="ltr" value="${esc(v.phone || '')}"></div></div>
+      ${jobNo(v) ? `<div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="qe" inputmode="numeric" value="${esc(jobNo(v))}"></div><div>` : '<div style="margin-top:10px"><div>'}<label class="lab">رقم الموبايل</label><input class="in" id="qp" inputmode="tel" dir="ltr" value="${esc(v.phone || '')}"></div></div>
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button>${q && q.st === 'wait' ? '<button class="btn danger" data-act="profcancel">الغي الطلب</button>' : ''}<button class="btn pen" data-act="profok">ابعت للأدمن</button></div>`);
   }
   function profOk() {
-    const u = me(), name = (($('#qn').value || '').trim()).replace(/\s+/g, ' '), emp = L.normNum(($('#qe').value || '').trim()), phone = phoneKey($('#qp').value);
-    if (name.length < 3) return toast('اكتب الاسم بالكامل'); if (!emp) return toast('اكتب الرقم الوظيفي'); if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
-    if (name === u.name && emp === String(u.emp || '') && phone === phoneKey(u.phone)) return toast('مفيش حاجة اتغيرت');
+    const u = me(), name = (($('#qn').value || '').trim()).replace(/\s+/g, ' '), emp = $('#qe') ? L.normNum($('#qe').value.trim()) : u.emp, phone = phoneKey($('#qp').value);
+    if (name.length < 3) return toast('اكتب الاسم بالكامل'); if ($('#qe') && !emp) return toast('اكتب الرقم الوظيفي'); if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+    if (name === u.name && String(emp || '') === String(u.emp || '') && phone === phoneKey(u.phone)) return toast('مفيش حاجة اتغيرت');
     if (phone !== phoneKey(u.phone) && (findAccounts(phone).some(x => x.u !== u.u) || phone === phoneKey(adminPhone()))) return toast('الرقم ده عليه حساب تاني');
     REPO.accounts.requestProfile(u.u, { name, emp, phone }); save(); closeModal(); render(); SYNC.run(false); toast('اتبعت للأدمن');
   }
@@ -448,12 +449,12 @@
     const u = S.users[id]; if (!u || !isAdmin()) return;
     modal(`<h3>عدّل البيانات</h3>
       <label class="lab">الاسم بالكامل</label><input class="in" id="en" value="${esc(u.name)}">
-      <div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="ee" inputmode="numeric" value="${esc(u.emp || '')}"></div><div><label class="lab">رقم الموبايل</label><input class="in" id="ep" inputmode="tel" dir="ltr" value="${esc(u.phone || '')}"></div></div>
+      ${jobNo(u) ? `<div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="ee" inputmode="numeric" value="${esc(jobNo(u))}"></div><div>` : '<div style="margin-top:10px"><div>'}<label class="lab">رقم الموبايل</label><input class="in" id="ep" inputmode="tel" dir="ltr" value="${esc(u.phone || '')}"></div></div>
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="ueditok" data-u="${esc(u.u)}">حفظ</button></div>`);
   }
   function userEditOk(id) {
     const u = S.users[id]; if (!u || !isAdmin()) return;
-    const name = (($('#en').value || '').trim()).replace(/\s+/g, ' '), emp = L.normNum(($('#ee').value || '').trim()), phone = phoneKey($('#ep').value);
+    const name = (($('#en').value || '').trim()).replace(/\s+/g, ' '), emp = $('#ee') ? L.normNum($('#ee').value.trim()) : u.emp || '', phone = phoneKey($('#ep').value);
     if (name.length < 2) return toast('اكتب الاسم'); if (!/^01\d{9}$/.test(phone)) return toast('رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
     if (findAccounts(phone).some(x => x.u !== id)) return toast('الرقم ده عليه حساب تاني');
     const ch = REPO.accounts.editUser(u, { name, emp, phone }, PROF, null, curDay());
@@ -482,7 +483,7 @@
     }
     h += cardBanner() + updBanner();
     if (isAdmin()) { const ev = secEvents(); if (ev.length) h += `<button class="banner bad wide" data-act="go" data-v="users">تنبيه أمان: ${esc(ev.map(e => e.short).join(' · '))} ← راجع</button>`; }
-    if (isAdmin()) for (const m of SEED.mfd || []) { const n = mfPending(m.id).length; if (n) h += `<button class="banner info wide" data-act="mfopen" data-m="${m.id}">${n === 1 ? 'طلب' : n + ' طلبات'} تغيير بلوف في <bdi dir="ltr">${esc(m.n)}</bdi> ${n === 1 ? 'مستني' : 'مستنيين'} موافقتك ←</button>`; }
+    if (window.MPAGE) h += MPAGE.banner();   // the manifolds' requests (mfpage.js)
     if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${n === 1 ? 'طلب' : n + ' طلبات'} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
     if (canWells() && window.AVP) h += AVP.banner();   // what the app asks about the wells (avpage.js)
     if (canWells()) h += `<div class="card"><label class="lab">اليوم اللي بتشوفه <em>(المهندس والأدمن بس يقدروا يفتحوا أيام فاتت ويعدّلوها)</em></label><input class="in" type="date" id="vday" value="${d}" max="${curDay()}"></div>`;
@@ -723,7 +724,7 @@
   function areaPress(a, d) {
     const D = dayGet(d), ro = editable() ? '' : 'disabled';
     const ps = SEED.points.filter(p => p.a === a.id).sort((x, y) => x.o - y.o);
-    const mb = mfdsOf(a.id).map(m => `<button class="btn wide mfbtn" data-act="mfopen" data-m="${m.id}"><span>رسمة <bdi dir="ltr">${esc(m.n)}</bdi></span><small>${canPlan() ? 'البلوف والسبريتورات' : 'البلوف'}${isAdmin() && mfPending(m.id).length ? ` · <b class="nbdg">${mfPending(m.id).length}</b> طلب` : ''}</small></button>`).join('');
+    const mb = window.MPAGE ? MPAGE.areaBit(a.id) : '';
     if (!ps.length) return mb + '<p class="empty">مفيش نقط ضغط في المنطقة دي</p>';
     let h = mb + `<button class="btn wa2 wide" style="margin-top:12px" data-act="pimg">${ic('share')} ابعت المانيفولد صورة</button>`; const kinds = [...new Set(ps.map(p => p.kind))];
     for (const k of kinds) {
@@ -741,80 +742,6 @@
       h += '</section>';
     }
     return h;
-  }
-  // ---------------- a manifold's drawing: the valves as they really are (the admin approves), and the engineers' try ----------------
-  const mfdsOf = aid => (SEED.mfd || []).filter(m => m.a === aid);
-  const mfOf = id => (SEED.mfd || []).find(m => m.id === id);
-  const mfApproved = m => { const x = S.mfv && S.mfv[m.id]; return { v: MF.full(m, x && x.v), t: x ? x.t : 0, byn: x ? x.byn : '', rq: x ? x.rq : '' }; };
-  const mfPending = id => Object.values(S.mfq || {}).filter(q => q.m === id && q.st === 'p').sort((a, b) => a.t - b.t);
-  const mfTry = m => { const T = (S.ui.mft = S.ui.mft || {}); return MF.full(m, T[m.id] || mfApproved(m).v); };
-  const VST = { OP: 'مفتوح', CL: 'مقفول' };
-  const mfChList = (m, ch) => Object.keys(ch).map(id => `<bdi dir="ltr" class="vch">${esc(id)} ${ch[id] === 'OP' ? '<b class="op">OP</b>' : '<b class="cl">CL</b>'}</bdi>`).join('، ');
-  // a well's oil, water and gas: its newest test (from the reports, or the one that came with the drawing), if it is flowing
-  function mfRate(x) {
-    const w = WBY[x.w], off = why => ({ on: false, why, oil: 0, water: 0, gas: 0 });
-    if (!w) return off('مش في البرنامج');
-    if (w.t === 'WIW' || w.t === 'WSW' || w.t === 'WTU') return off('مش بير زيت');
-    if (w.hid) return off('مقفول (مخفي عن الفنيين)');
-    if (L.openEvent(S.dt, w.id)) return off('واقف دلوقتي');
-    const a = S.tests && S.tests[w.id], b = x.t, t = a && (!b || (a.d || '') >= (b.d || '')) ? a : b;
-    if (!t || !((t.bfpd || 0) > 0 || (t.bopd || 0) > 0)) return off('مفيش تست');
-    const oil = t.src !== 'xl' && t.bopd != null ? t.bopd : (t.bfpd || 0) * (1 - (t.wc || 0) / 100), water = Math.max(0, (t.bfpd || 0) - oil);
-    return { on: true, oil, water, gas: t.gas || 0, t };
-  }
-  const fmtN = (x, dp) => x == null ? '' : Number(x).toLocaleString('en', { minimumFractionDigits: dp || 0, maximumFractionDigits: dp || 0 });
-  function mfResults(m, st, ap) {
-    const A = MF.alloc(m, st, mfRate), B = ap ? MF.alloc(m, ap, mfRate) : null, sn = k => (m.sinks.find(s => s.k === k) || { n: k }).n;
-    const was = (k, f, dp) => { if (!B) return ''; const b = k === '_b' ? B.blocked : B.sinks[k], a = k === '_b' ? A.blocked : A.sinks[k]; return Math.abs(a[f] - b[f]) > 0.005 ? `<small>كان ${fmtN(b[f], dp)}</small>` : ''; };
-    const row = (k, nm, x, cls) => { const g = x.oil + x.water; return `<tr class="${cls || ''}"><th>${nm}</th><td>${fmtN(x.oil)}${was(k, 'oil')}</td><td>${fmtN(x.water)}${was(k, 'water')}</td><td>${g ? fmtN(x.water / g * 100, 1) + '%' : ''}</td><td>${fmtN(x.gas, 3)}${was(k, 'gas', 3)}</td><td>${x.n}</td></tr>`; };
-    const tot = { oil: 0, water: 0, gas: 0, n: 0 }; for (const k in A.sinks) for (const f in tot) tot[f] += A.sinks[k][f];
-    let h = `<section class="sec"><h3>السبريتورات <small>من آخر تست لكل بير</small></h3><div class="mft"><table><thead><tr><th></th><th>BOPD</th><th>BWPD</th><th>W.C</th><th>MMSCFD</th><th>آبار</th></tr></thead><tbody>`;
-    for (const s of m.sinks) h += row(s.k, `<bdi dir="ltr">${esc(s.n)}</bdi>`, A.sinks[s.k]);
-    if (A.blocked.n || (B && B.blocked.n)) h += row('_b', 'مالهاش مخرج', A.blocked, 'bad');
-    h += `<tr class="tot"><th>المجموع</th><td>${fmtN(tot.oil)}</td><td>${fmtN(tot.water)}</td><td>${tot.oil + tot.water ? fmtN(tot.water / (tot.oil + tot.water) * 100, 1) + '%' : ''}</td><td>${fmtN(tot.gas, 3)}</td><td></td></tr></tbody></table></div>`;
-    if (A.blocked.n) h += `<div class="banner bad">${A.blocked.n} ${A.blocked.n === 1 ? 'بير مالوش' : 'آبار مالهاش'} مخرج بالبلوف دي: ${A.wells.filter(x => x.go.k === 'blocked').map(x => esc((WBY[x.x.w] || { n: x.x.w }).n)).join('، ')}</div>`;
-    h += `</section><section class="sec"><h3>الآبار <small>كل بير رايح فين</small></h3><div class="mft"><table><thead><tr><th>البير</th><th>Inlet</th><th>رايح فين</th><th>BOPD</th><th>التست</th></tr></thead><tbody>`;
-    for (const x of A.wells) {
-      const w = WBY[x.x.w] || { n: x.x.w }, g = x.go;
-      const to = g.k === 'flow' ? g.to.map(k => `<bdi dir="ltr">${esc(sn(k))}</bdi>`).join(' + ') + (g.to.length > 1 ? ' <small>(بالتساوي)</small>' : '')
-        : g.k === 'blocked' ? '<b class="cl">مالوش مخرج</b>' : g.k === 'shut' ? `بلف الخط مقفول <small><bdi dir="ltr">${esc(g.why.join(' · '))}</bdi></small>` : `<span class="mute">${esc(g.why)}</span>`;
-      h += `<tr class="${g.k === 'flow' ? '' : 'off'}"><th><bdi dir="ltr">${esc(w.n)}</bdi></th><td>${x.x.in}</td><td>${to}</td><td>${x.f.on ? fmtN(x.f.oil) : ''}</td><td>${x.f.t ? `<small>${esc(x.f.t.d ? x.f.t.d.slice(8, 10) + '/' + x.f.t.d.slice(5, 7) : '')}${x.f.t.src === 'xl' ? ' · الإكسل' : ''}</small>` : ''}</td></tr>`;
-    }
-    return h + '</tbody></table></div></section>';
-  }
-  let MFTAP = null;   // the valve tapped last (two taps on it change it)
-  function mfRedraw() { const w = $('#mfw'), x = w ? w.scrollLeft : 0, y = w ? w.scrollTop : 0, sy = window.scrollY; render(); const w2 = $('#mfw'); if (w2) { w2.scrollLeft = x; w2.scrollTop = y; } window.scrollTo(0, sy); }
-  function vMfd() {
-    const m = mfOf(V.m); if (!m) { V = { v: 'home' }; return vHome(); }
-    const eng = canPlan(), adm = isAdmin(), ap = mfApproved(m), st = eng ? mfTry(m) : ap.v, ch = MF.diff(m, ap.v, st), nch = Object.keys(ch).length;
-    const z = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1);
-    let h = `<header class="top slim"><div class="wrap"><button class="ib" data-act="mfback" aria-label="رجوع">${ic('back')}</button><div class="tt"><h1><bdi dir="ltr">${esc(m.n)}</bdi></h1></div></div></header><main class="wrap mfd">`;
-    h += `<p class="mute" style="margin:10px 2px 6px">البلوف زي ما هي في الموقع: ${ap.t ? `اتعدلت ${esc(L.stamp(ap.t))}${ap.byn ? ' · ' + esc(ap.byn) : ''}` : 'زي شيت الإكسل (3 ديسمبر)'}.${eng ? (adm ? ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام، ولما تعتمد يبقى ده الوضع عند الكل.' : ' دوس على أي بلف يتقفل أو يتفتح وتشوف الأرقام. التغيير على موبايلك بس، ولو عاوزه يتعمل ابعت طلب للأدمن.') : ''}</p>`;
-    h += `<div class="mfzoom"><button class="btn sm" data-act="mfz" data-v="-1" aria-label="صغّر">−</button><button class="btn sm" data-act="mfz" data-v="0">على قد الشاشة</button><button class="btn sm" data-act="mfz" data-v="1" aria-label="كبّر">+</button></div>`;
-    h += `<div class="mfwrap" id="mfw"><div class="mfin" style="width:${Math.round(z * 100)}%">${MF.svg(m, st, { mark: ch, tap: true })}</div></div>`;
-    h += `<p class="mfinfo" id="mfinfo">${eng ? 'دوس مرتين على البلف عشان تقفله أو تفتحه، ودوسة واحدة بتقولك اسمه. كبّر وصغّر بصباعين. اللي عليه دايرة صفرا اتغير عن الموقع.' : 'دوس على أي بلف تعرف اسمه. كبّر وصغّر بصباعين.'}</p>`;
-    if (eng && nch) h += `<div class="card mfch"><b>غيّرت ${nch === 1 ? 'بلف واحد' : nch + ' بلوف'} عن الموقع:</b> ${mfChList(m, ch)}<div class="btns" style="margin-top:10px"><button class="btn" data-act="mfreset">رجّعها زي الموقع</button>${adm ? '<button class="btn pen" data-act="mfok">اعتمد الوضع ده</button>' : '<button class="btn pen" data-act="mfask">اطلب موافقة الأدمن</button>'}</div></div>`;
-    if (eng) {
-      const qs = Object.values(S.mfq || {}).filter(q => q.m === m.id && (q.st === 'p' || Date.now() - (q.dt || q.t) < 7 * 864e5)).sort((a, b) => (b.st === 'p') - (a.st === 'p') || b.t - a.t);
-      if (qs.length) {
-        h += `<section class="sec"><h3>طلبات تغيير البلوف</h3>`;
-        for (const q of qs) {
-          const tg = q.st === 'p' ? '<span class="tag job">مستني الأدمن</span>' : q.st === 'ok' ? '<span class="tag">اتوافق عليه</span>' : q.st === 'no' ? '<span class="tag bad">اترفض</span>' : '<span class="tag">اتسحب</span>';
-          h += `<div class="req"><div class="nm"><b>${esc(q.byn || '')}</b> ${tg}<small>${esc(L.stamp(q.t))} · ${mfChList(m, q.ch || {})}</small>${q.note ? `<small>${esc(q.note)}</small>` : ''}${q.st !== 'p' && q.dbyn ? `<small>${esc(q.dbyn)} · ${esc(L.stamp(q.dt))}</small>` : ''}</div>`;
-          if (q.st === 'p') h += `<div class="btns"><button class="btn sm" data-act="mfqview" data-q="${q.id}">شوف الأرقام</button>${adm ? `<button class="btn sm pen" data-act="mfqok" data-q="${q.id}">وافق</button><button class="btn sm danger" data-act="mfqno" data-q="${q.id}">ارفض</button>` : q.by === S.me ? `<button class="btn sm" data-act="mfqdel" data-q="${q.id}">اسحب الطلب</button>` : ''}</div>`;
-          h += '</div>';
-        }
-        h += '</section>';
-      }
-      h += mfResults(m, st, nch ? ap.v : null);
-    }
-    return h + '</main>';
-  }
-  // the admin: the valves as they really are from now on (from a request, or his own try)
-  function mfApply(m, v, q) {
-    if (!isAdmin()) return; const ap = mfApproved(m), ch = MF.diff(m, ap.v, v);
-    REPO.config.approveManifold(m, MF.full(m, v), q, ap.v, ch, curDay());
-    save(); render(); toast('اتعتمد. البلوف دي بقت الوضع عند الكل');
   }
   const areaTanks = aid => TANKS.filter(t => t.a === aid && (!t.w.length || t.w.some(id => WBY[id] && !WBY[id].hid)));
   function areaDiesel(a, d) {
@@ -1803,18 +1730,17 @@
     let h = top('ميل الإنتاج', `<bdi dir="ltr">${esc(m.subject)}</bdi>`, 'export').replace('data-act="go" data-v="export"', `data-act="pmback"`).replace('<div class="wrap">', `<div class="wrap${desk ? ' pmwide' : ''}">`) + `<main class="wrap${desk ? ' pmwide' : ''}">`;
     h += `<div class="card"><span class="lab">شكل الميل</span><div class="seg" style="margin:0 0 12px">${[['new', 'الجديد'], ['old', 'القديم']].map(([k, l]) => `<button type="button" class="${pmFmt() === k ? 'on' : ''}" aria-pressed="${pmFmt() === k}" data-act="pmfmt" data-v="${k}">${l}</button>`).join('')}</div>
       <p style="margin:0 0 4px">رايح لـ ${m.to.length} في To و${m.cc.length} في Cc، زي آخر ميل.</p>
-      ${n.old ? `<p class="hfx" style="margin:0 0 4px">${n.old} بير في جدول الـ WF ملهمش قراية النهارده: متعلّمين بالأصفر بآخر قراية.</p>` : ''}
-      <p class="mute" style="margin:0 0 10px">${n.jobs ? `${n.jobs} شغل من مهام المهندس فوق الميل.` : 'مفيش مهام للمهندس اليوم ده: أول الميل فاضي تكتبه.'}</p>
+      ${window.PMC ? PMC.bit(m) : ''}
       ${n.loose.length ? `<p class="mute" style="margin:0 0 10px"><b dir="ltr">${esc(n.loose.join(', '))}</b>: ${n.loose.length > 1 ? 'نزلوا' : 'نزل'} في جدول الـ Water Flood لوحد${n.loose.length > 1 ? 'هم، ومش مربوطين' : 'ه، ومش مربوط'} على «شبكة الحقن» لسه.</p>` : ''}
       ${desk ? `<div class="btns pmbtns"><button class="btn pen" data-act="pmsend">${ic('dl')} نزّل الميل وافتحه في Outlook</button><button class="btn" data-act="pmcopy">انسخ الميل</button><button class="btn" data-act="pmsubj">انسخ العنوان</button><button class="btn" data-act="pmgmail">افتحه في الجيميل</button><button class="btn" data-act="pmzip">نزّله ملف مضغوط</button></div>
-      <ol class="pmhow"><li>دوس «نزّل الميل»، وافتح الملف اللي نزل (من تحت في المتصفح، أو من Downloads).</li><li>بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول.</li><li>كمّل اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</li></ol>
+      <ol class="pmhow"><li>دوس «نزّل الميل»، وافتح الملف اللي نزل (من تحت في المتصفح، أو من Downloads).</li><li>بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول.</li><li>بص على اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</li></ol>
       <p class="mute" style="margin-bottom:0">لو الملف فتح في Outlook كميل للقراية بس: دوس «انسخ الميل»، وافتح ميل جديد في Outlook، والزق بـ Ctrl+V، وحط العنوان بـ «انسخ العنوان» والناس. «افتحه في الجيميل» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس جواه Ctrl+V واكتب رايح لمين.</p></div>`
       : `<button class="btn pen wide" data-act="pmzip">${ic('share')} ابعته ملف مضغوط (ZIP)</button>
       <button class="btn wide" style="margin-top:8px" data-act="pmgmail">افتحه في ميل جديد (Gmail)</button>
       <button class="btn wide" style="margin-top:8px" data-act="pmsend">ابعته ملف Outlook من غير ضغط</button>
       ${Cap ? '' : '<button class="btn wide" style="margin-top:8px" data-act="pmcopy">انسخ الميل وألزقه في Outlook</button>'}
       <p class="mute">«افتحه في ميل جديد» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس دوسة طويلة جواه واختار «لصق»، واكتب رايح لمين. لو الجداول اتلخبطت، ابعته ملف مضغوط.</p>
-      <p class="mute" style="margin-bottom:0">الملف المضغوط ابعته لميل الشركة بتاعك، وعلى الكمبيوتر افتحه ودوس دوستين على الملف اللي جواه: بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول. كمّل اللي بالأصفر وعدّل اللي محتاجه ودوس Send.</p></div>`}`;
+      <p class="mute" style="margin-bottom:0">الملف المضغوط ابعته لميل الشركة بتاعك، وعلى الكمبيوتر افتحه ودوس دوستين على الملف اللي جواه: بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول. بص على اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</p></div>`}`;
     h += `<div class="pmv" id="pmv"><iframe id="pmf" title="الميل" sandbox="allow-same-origin" srcdoc="${esc(m.html)}"></iframe></div>`;
     return h + '</main>' + tabs('export');
   }
@@ -1914,13 +1840,13 @@
     const u = me(), q = S.uprof[u.u];
     let h = top('الإعدادات', 'نسخة ' + VERSION) + '<main class="wrap">';
     if (window.HAND) { const net = V.st === 'net'; h += `<div class="stabs"><button class="stab ${net ? '' : 'on'}" data-act="go" data-v="settings">عام</button><button class="stab ${net ? 'on' : ''}" data-act="netoff">النت قاطع</button></div>`; if (net) return h + HAND.view() + '</main>' + tabs('settings'); }   // (everybody has the tab: handover.js)
-    h += `<div class="card"><h3 style="margin:0 0 8px">${esc(u.name)}</h3><div class="kv"><b>اسم المستخدم</b><span dir="ltr">${esc(u.u)}</span><b>الرقم الوظيفي</b><span>${esc(u.emp || '—')}</span><b>الموبايل</b><span dir="ltr">${esc(u.phone || '—')}</span></div>
+    h += `<div class="card"><h3 style="margin:0 0 8px">${esc(u.name)}</h3><div class="kv"><b>اسم المستخدم</b><span dir="ltr">${esc(u.u)}</span>${jobNo(u) ? `<b>الرقم الوظيفي</b><span>${esc(jobNo(u))}</span>` : ''}<b>الموبايل</b><span dir="ltr">${esc(u.phone || '—')}</span></div>
       ${q && q.st === 'wait' ? `<p class="banner info" style="margin:10px 0 0">طلب تعديل بياناتك مستني موافقة الأدمن.</p>` : q && q.st === 'no' ? `<p class="banner" style="margin:10px 0 0">الأدمن رفض طلب تعديل بياناتك اللي بعته. <button class="ib3 xs" data-act="profdis" aria-label="اقفل">×</button></p>` : ''}
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="pinchg">غيّر الباسورد</button>${isAdmin() ? '' : '<button class="btn" data-act="profreq">عدّل بياناتي</button>'}<button class="btn" data-act="logout">خروج</button></div></div>`;
     h += themeCard() + bgCard();
     if (isAdmin()) { const n = nReqs(); h += `<div class="card"><h3 style="margin:0 0 8px">الأدمن</h3><div class="adm3"><button class="btn admb" data-act="go" data-v="users">${ic('users')}<span>المستخدمين</span>${n ? `<b class="nbdg">${n}</b>` : ''}</button><button class="btn admb" data-act="go" data-v="admin">${ic('gear')}<span>الآبار والإعدادات</span></button><button class="btn admb" data-act="go" data-v="audit">${ic('hist')}<span>سجل التعديلات</span></button></div><button class="btn wide" style="margin-top:8px" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button></div>`; }
     else if (canWells()) h += `<div class="card"><h3 style="margin:0 0 8px">المهندس</h3><div class="btns"><button class="btn pen" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button><button class="btn" data-act="go" data-v="admin">${ic('gear')} الآبار والإعدادات</button></div></div>`;
-    h += updCard() + (window.LIVE ? LIVE.card() : '');
+    h += window.LIVE ? LIVE.card() : '';
     if ((S.errs || []).length) h += `<div class="card"><h3 style="margin:0 0 6px">سجل الأخطاء (${S.errs.length})</h3><p class="mute" style="margin-top:0">التطبيق قابل مشكلة. ابعتلي السجل ده، وبعد ما يتبعت بيتمسح.</p><button class="btn wide" data-act="errsend">ابعت سجل الأخطاء</button></div>`;
     h += `<div class="card"><h3 style="margin:0 0 6px">نسخة احتياطية</h3><p class="mute" style="margin-top:0">${SYNC.url() ? BKW('الداتا بتتبعت للشيت لوحدها. النسخة دي لو حبيت تحتفظ بملف على جنب.') : BKW('لحد ما الموبايل يتربط بالشيت، الداتا عليه بس. ابعت نسخة كل كام يوم.')}</p><button class="btn wide" data-act="backup">ابعت نسخة احتياطية</button></div>`;
     return h + '</main>' + tabs('settings');
@@ -2018,7 +1944,7 @@
     modal(`<h3>${esc(w.n)} <small class="mute">بيانات البير</small></h3>
       <div class="two"><div><label class="lab">النوع</label><select class="in" id="wbt">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select></div>
       <div class="wbsw">${w.int ? '<p class="mute" style="margin:26px 2px 0">بير متقطع: مخفي عن الفنيين والبرنامج بيعكسه لوحده. عشان تشيله من المتقطع: «الآبار المتقطعة» في صفحة إرسال الداتا.</p>' : sw('wbv', !w.hid, 'يظهر للفنيين', 'ظاهر', 'مخفي', 1)}</div></div>
-      ${window.AVP ? AVP.wellBit(w) : ''}
+      ${window.AVP ? AVP.wellBit(w) : ''}${window.MPAGE ? MPAGE.wellBit(w) : ''}
       <div id="wbx"></div>
       <label class="lab" style="margin-top:12px">المولد</label><select class="in" id="wbgen">${GENS.map(([k, n]) => `<option value="${k}" ${(w.g || '') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
       <p class="mute" style="margin:4px 2px 0">Mantrac وخالدة: ديزل وتانك. Power House أو مفيش مولد: مفيش ديزل ولا تانكات للبير.</p>
@@ -2152,7 +2078,7 @@
   function askText(title, ph, cb) { MCB = () => { const v = ($('#mt').value || '').trim(); if (!v) return toast('اكتب السبب'); closeModal(); cb(v); }; modal(`<h3>${esc(title)}</h3><input class="in" id="mt" placeholder="${esc(ph)}"><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mok">تمام</button></div>`); }
 
   // ---------------- render + events ----------------
-  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : v === 'mfd' ? vMfd() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'repw' && canPlan() ? REPORTS.wellsPage() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
+  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : window.PMC && PMC.has(v) && canPlan() ? PMC.view(v) : v === 'mfd' && window.MPAGE ? MPAGE.view() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'repw' && canPlan() ? REPORTS.wellsPage() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
   // the list under a search box, drawn again without touching the box: the keyboard stays, and a word it is still writing is not cut
   function drawUnder(t) {
     const box = t.closest('.search'), d = document.createElement('div'); d.innerHTML = viewHtml(V.v); const n = d.querySelector('#' + t.id), nb = n && n.closest('.search'); if (!box || !nb) return;
@@ -2238,34 +2164,6 @@
     const a = b.dataset.act;
     switch (a) {
       case 'go': return go(b.dataset.v, b.dataset.d ? { rpd: b.dataset.d } : null);
-      case 'mfopen': { const m = mfOf(b.dataset.m); if (m) go('mfd', { m: m.id, a: m.a }); return; }
-      case 'mfback': { const m = mfOf(V.m); V = m ? { v: 'area', a: m.a, tab: 'press' } : { v: 'home' }; render(); return window.scrollTo(0, 0); }
-      case 'mfz': { const z0 = S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1), d = +b.dataset.v; S.ui.mfz = d === 0 ? 1 : Math.max(1, Math.min(8, Math.round((z0 + d * 0.6) * 10) / 10)); save(); return mfRedraw(); }
-      case 'mfv': {
-        const m = mfOf(V.m), id = b.dataset.mv; if (!m || !id) return; const info = $('#mfinfo'), desc = (m.desc || {})[id] || id;
-        if (!canPlan()) { const v = mfApproved(m).v[id]; if (info) info.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · ${VST[v]}`; return; }
-        const now = Date.now(), twice = MFTAP && MFTAP.id === id && now - MFTAP.t < 500; MFTAP = twice ? null : { id, t: now };
-        if (!twice) { if (info) info.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · ${VST[mfTry(m)[id]]} · دوس عليه تاني عشان تغيّره`; return; }
-        const T = (S.ui.mft = S.ui.mft || {}), cur = mfTry(m); cur[id] = cur[id] === 'OP' ? 'CL' : 'OP'; T[m.id] = cur; save(); mfRedraw();
-        const i2 = $('#mfinfo'); if (i2) i2.innerHTML = `<bdi dir="ltr"><b>${esc(id)}</b> · ${esc(desc)}</bdi> · بقى ${cur[id] === 'OP' ? '<b class="op">مفتوح</b>' : '<b class="cl">مقفول</b>'}`; return;
-      }
-      case 'mfreset': { const m = mfOf(V.m); if (m && S.ui.mft) delete S.ui.mft[m.id]; save(); return mfRedraw(); }
-      case 'mfask': {
-        const m = mfOf(V.m); if (!m || !canPlan()) return; const ch = MF.diff(m, mfApproved(m).v, mfTry(m)); if (!Object.keys(ch).length) return;
-        modal(`<h3>اطلب موافقة الأدمن</h3><p>${mfChList(m, ch)}</p><label class="lab">السبب <em>اختياري</em></label><textarea class="in" id="mfnote" rows="2"></textarea><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mfsend">ابعت الطلب</button></div>`); return;
-      }
-      case 'mfsend': {
-        const m = mfOf(V.m); if (!m || !canPlan()) return closeModal(); const ap = mfApproved(m), ch = MF.diff(m, ap.v, mfTry(m)); if (!Object.keys(ch).length) return closeModal();
-        const id = 'q' + uid();
-        REPO.config.requestManifold({ id, m, ch, base: ap.t, note: (($('#mfnote') || {}).value || '').trim().slice(0, 300) }, curDay());
-        closeModal(); save(); render(); SYNC.run(false); return toast('الطلب اتبعت للأدمن');
-      }
-      case 'mfok': { const m = mfOf(V.m); if (!m || !isAdmin()) return; const n = Object.keys(MF.diff(m, mfApproved(m).v, mfTry(m))).length; return confirmBox(`تعتمد ${n === 1 ? 'البلف ده' : n + ' بلوف'}؟ ده هيبقى الوضع عند كل الموبايلات.`, 'اعتمد', () => mfApply(m, mfTry(m))); }
-      case 'mfqview': { const m = mfOf(V.m), q = (S.mfq || {})[b.dataset.q]; if (!m || !q || !canPlan()) return; (S.ui.mft = S.ui.mft || {})[m.id] = Object.assign(mfApproved(m).v, q.ch); save(); mfRedraw(); return toast('دي البلوف لو الطلب اتوافق عليه'); }
-      case 'mfqok': { const m = mfOf(V.m), q = (S.mfq || {})[b.dataset.q]; if (!m || !q || !isAdmin() || q.st !== 'p') return; const ap = mfApproved(m);
-        return confirmBox(`توافق على طلب ${q.byn || ''}؟${q.base !== ap.t ? ' البلوف في الموقع اتغيرت بعد الطلب، والطلب هيتطبق على الوضع الحالي.' : ''}`, 'وافق', () => mfApply(m, Object.assign({}, ap.v, q.ch), q)); }
-      case 'mfqno': case 'mfqdel': { const q = (S.mfq || {})[b.dataset.q]; if (!q || q.st !== 'p') return; const no = a === 'mfqno'; if (no ? !isAdmin() : q.by !== S.me) return;
-        REPO.config.decideManifold(q, no ? 'no' : 'x'); save(); render(); return toast(no ? 'اترفض' : 'الطلب اتسحب'); }
       case 'area': S.ui.lastArea = b.dataset.a; save(); return go('area', { a: b.dataset.a, tab: b.dataset.t || 'wells' });
       case 'downs': return go('downs', { dk: b.dataset.k, da: b.dataset.a || '' });
       case 'rigi': return go('rigi', { rk: b.dataset.k, ri: +b.dataset.i || 0 });
@@ -2390,7 +2288,6 @@
       case 'bgclose': closeModal(); return render();
       case 'bgset': return bgAsk(true);
       case 'updnow': return updNow(false);
-      case 'updsend': return updSend();
       case 'live': return LIVE.act(b.dataset.v);
       case 'pinok': return pinOk();
       case 'profreq': return profBox();
@@ -2534,7 +2431,7 @@
   document.addEventListener('wheel', e => { if (!MAPV || !e.target.closest('svg.map')) return; e.preventDefault(); const p = svgPt(e), an = mapInv(p[0], p[1]); MAPV.z = Math.max(0.5, Math.min(40, MAPV.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); keepAnchor(an, p); redraw(); }, { passive: false });
   // the manifold drawing: one finger moves it (past its edge the page moves), two fingers zoom it in and out around them
   const MFP = new Map(); let MFG = null, MFNOCLICK = false;
-  const mfZ = () => S.ui.mfz || (window.innerWidth < 700 ? 2.4 : 1);
+  const mfZ = () => MPAGE.zoom();
   function mfGest() {
     const w = $('#mfw'), inn = w && w.querySelector('.mfin'), pts = [...MFP.values()];
     if (!w || !inn || !pts.length) return (MFG = null);
@@ -2561,7 +2458,7 @@
     if (!MFP.has(e.pointerId)) return; MFP.delete(e.pointerId);
     if (MFP.size) return mfGest();
     const g = MFG; MFG = null; if (!g) return;
-    if (Math.abs(g.z - mfZ()) > 0.01) { S.ui.mfz = Math.round(g.z * 100) / 100; save(); }
+    if (Math.abs(g.z - mfZ()) > 0.01) MPAGE.setZoom(Math.round(g.z * 100) / 100);
     if (g.moved) { MFNOCLICK = true; setTimeout(() => MFNOCLICK = false, 120); }
   }
   document.addEventListener('toggle', e => { if (e.target && e.target.id === 'devd') DEVO = e.target.open;
@@ -2578,7 +2475,7 @@
     if (!me()) { if (V.auth) { V = { v: 'home', lu: V.lu }; return render(); } return Cap.App.exitApp(); }
     if (V.v === 'downs' && V.da) return go('area', { a: V.da, tab: 'dt' });
     if (V.v === 'rigi') return go('rig');
-    if (V.v === 'pmail') return go('export', { pmd: V.pmd });
+    if (V.v === 'pmail') return go('export', { pmd: V.pmd }); if (V.v === 'pmc') return go('pmail', { pmd: V.pmd });
     if (V.v === 'settings' && V.st) return go('settings');
     if (V.v === 'users' && V.u && isAdmin()) return USERS.back();
     if (V.v === 'repw') return go('repf'); if (V.v === 'avw' || V.v === 'repf') return go('export');
@@ -2611,7 +2508,7 @@
   function pushGo(d) {
     if (!me() || FM) return; closeModal(); SYNC.run(false);
     if (d.go === 'downs' && canPlan()) return go('downs');
-    if (d.go === 'mfd' && mfOf(d.m) && canPlan()) return go('mfd', { m: d.m, a: mfOf(d.m).a });
+    if (d.go === 'mfd' && window.MPAGE && MPAGE.has(d.m) && canPlan()) return go('mfd', { m: d.m, a: MPAGE.areaOf(d.m) });
     if (d.go === 'users' && isAdmin()) return go('users');
     if (d.go === 'area' && areaOf(d.a)) { V = { v: 'area', a: d.a, tab: 'dt' }; render(); return window.scrollTo(0, 0); }
     go('home');
@@ -2693,8 +2590,8 @@
   }
 
   // ---------------- the app's update (Android) ----------------
-  // the admin presses «ابعت التحديث» (the newest version on GitHub; on Supabase, in the project's Storage): every phone with an older version gets a
-  // notification and «حدّث». The phone takes the APK from the backend (with its card; on Supabase through a short-lived link) and opens Android's
+  // a version sent to everybody (REPO.config.sendUpdate) gives every phone with an older one a notification and «حدّث». The admin's card that sent it is gone (v0.6.64): the
+  // screens' updates go by themselves (live.js). An APK is needed only for a change of the native part; the card is in the history of this file for that day. The phone takes the APK from the backend (with its card; on Supabase through a short-lived link) and opens Android's
   // installer; the person taps «تثبيت».
   const newerV = RULES.newerV;
   const UPD = { st: '', wait: 0 };
@@ -2738,24 +2635,6 @@
   }
   // back from the page that lets Hudhud install: go on by itself (once)
   document.addEventListener('visibilitychange', () => { if (!document.hidden && UPD.wait) { UPD.wait = 0; setTimeout(() => updNow(true), 700); } });
-  // the admin: send the newest version to everybody
-  function updCard() {
-    if (!isAdmin() || !window.SYNC || !SYNC.url()) return '';
-    const u = S.upd;
-    return `<div class="card"><h3 style="margin:0 0 6px">تحديث البرنامج</h3><p class="mute" style="margin:0 0 10px">${u ? `آخر تحديث اتبعت: <b dir="ltr">${esc(u.v)}</b> من ${sinceTxt(u.t)}.` : (SB() ? 'بعد ما نسخة جديدة تتحط على السيرفر دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».' : 'بعد ما نسخة جديدة تنزل على GitHub دوس هنا: كل موبايل عليه نسخة أقدم يجيله إشعار وزرار «حدّث».')}</p><button class="btn pen" data-act="updsend">ابعت التحديث للكل</button></div>`;
-  }
-  let UPDB = false;
-  async function updSend() {
-    if (UPDB) return; UPDB = true; toast('بيشوف آخر نسخة…');
-    let j; try { j = await SYNC.cardOp('ver', {}); } catch (e) { j = { ok: false, err: 'net' }; } finally { UPDB = false; }
-    if (!j.ok) return toast(j.err === 'net' ? 'مفيش نت' : SB() ? updErr(j.err) || 'مقدرش يعرف آخر نسخة: ' + j.err : j.err === 'nokey' ? 'حط مفتاح GitHub في الشيت الأول: سيرفاي ← مفتاح GitHub (لتحديث البرنامج)' : j.err === 'key' ? 'مفتاح GitHub خلص أو اتلغى. اعمل واحد جديد وحطه في الشيت' : UPD_ERR[j.err] || 'مقدرش يعرف آخر نسخة: ' + j.err);
-    if (!/^\d+\.\d+\.\d+$/.test(String(j.v || ''))) return toast(SB() ? 'آخر نسخة على السيرفر ملهاش رقم. ابنيها تاني' : 'آخر نسخة على GitHub ملهاش رقم. ابنيها تاني');
-    const again = S.upd && S.upd.v === j.v;
-    confirmBox(again ? `نسخة ${j.v} اتبعتت قبل كده. تبعت الإشعار تاني؟` : `آخر نسخة ${j.v}. هيتبعت إشعار لكل موبايل عليه نسخة أقدم، ويظهرله زرار «حدّث». تبعت؟`, 'ابعت', () => {
-      REPO.config.sendUpdate(j.v, me().name); save(); SYNC.run(false);
-      toast('اتبعت ✓'); render();
-    });
-  }
 
   function syncMeta(k, d) {
     if (d == null || typeof d !== 'object' || Array.isArray(d)) return d;
@@ -2822,6 +2701,7 @@
     mark: REPO.mark, put: REPO.put, stampBy: REPO.stamp, BKW, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, rebuildWells, rAfter, setEdit, me, shareFile, cmpImage, pressCounts, avList, avDirty: () => { AVLIST = null; }, wellAsks,
     people: { ADM, ROLES, PROF, TRIES, roleOf, roleName, isPending, pendingReqs, secEvents, secSeen },   // (users.js)
     TYPE_AR, logErr, rotNow, wfNet,   // (reports.js)
+    pmDay, pmBuild, reasonList,   // (pmcheck.js)
     version: VERSION, avDay, dayOut, saveFiles, canSave: () => !!(Cap && Cap.Filesystem),   // (handover.js: the file of readings; dayfiles.js: the day's files)
     shareText: (text, title) => { if (Cap && Cap.Share) return Cap.Share.share({ text, dialogTitle: title }).catch(() => { }); if (navigator.share) return navigator.share({ text }).catch(() => { }); copyText(text); } };
   /* the wells the engineer asked to hide and shut (SEED.shut): the seed hides them; the stop is written once, from the admin's own device and after it has heard

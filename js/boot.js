@@ -37,7 +37,7 @@
   screen(link);
 
   function start() {
-    for (const f of ['lib', 'domain/perm', 'domain/rules', 'domain/handfile', 'domain/people', 'data/keys', 'data/store', 'data/gateway_sheet', 'data/gateway_supabase', 'data/repo', 'data/repo_field', 'data/repo_plan', 'data/repo_config', 'data/repo_accounts', 'data/records', 'xlsx', 'xl', 'rep', 'pdf', 'avl', 'av', 'copymacro', 'avbook', 'repfill', 'pmail', 'repday', 'mfd', 'sync', 'wf', 'kmlx', 'meoh', 'pbox', 'avpage', 'handover', 'dayfiles', 'users', 'reports', 'admx', 'live', 'app']) { const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false; document.body.appendChild(s); }
+    for (const f of ['lib', 'domain/perm', 'domain/rules', 'domain/handfile', 'domain/people', 'data/keys', 'data/store', 'data/gateway_sheet', 'data/gateway_supabase', 'data/repo', 'data/repo_field', 'data/repo_plan', 'data/repo_config', 'data/repo_accounts', 'data/records', 'xlsx', 'xl', 'rep', 'pdf', 'avl', 'av', 'copymacro', 'avbook', 'repfill', 'pmail', 'repday', 'mfd', 'sync', 'wf', 'kmlx', 'meoh', 'pbox', 'avpage', 'pmcheck', 'mfpage', 'handover', 'dayfiles', 'users', 'reports', 'admx', 'live', 'app']) { const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false; document.body.appendChild(s); }
   }
   function shell(body) {
     app.innerHTML = `<main class="wrap"><img class="logoimg" src="img/icon-192.png" alt=""><h1 class="center" style="margin:0" dir="ltr">AG Survey</h1>${body}
@@ -92,15 +92,14 @@
   function register(L, err) {
     shell(`<p class="center mute">حساب جديد. اسمك هيتكتب على كل قراية تدخلها، والأدمن بيفعّل الحساب بكود على الواتساب.</p><div class="card">${err ? `<div class="banner">${esc(err)}</div>` : ''}
       <label class="lab">الاسم بالكامل</label><input class="in" id="rn" autocomplete="name">
-      <div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="re" inputmode="numeric"></div><div><label class="lab">رقم الموبايل (الواتساب)</label><input class="in" id="rp" inputmode="tel" dir="ltr"></div></div>
+      <label class="lab" style="margin-top:10px">رقم الموبايل (الواتساب)</label><input class="in" id="rp" inputmode="tel" dir="ltr">
       <label class="lab" style="margin-top:10px">اسم المستخدم (إنجليزي من غير مسافات)</label><input class="in" id="ru" dir="ltr" autocapitalize="off" autocomplete="username">
       <div class="two" style="margin-top:10px"><div><label class="lab">باسورد 4 أرقام</label>${pinBox('rk')}</div><div><label class="lab">أكّد الباسورد</label>${pinBox('rk2')}</div></div>
       <button class="btn pen wide" id="rok">تسجيل</button></div><button class="btn wide" id="back">عندي حساب، ادخل</button>`);
     document.getElementById('back').onclick = () => login(L);
     document.getElementById('rok').onclick = async () => {
-      const name = val('rn').replace(/\s+/g, ' '), emp = num(val('re')), phone = num(val('rp')).replace(/[^\d]/g, '').replace(/^20(?=1\d{9}$)/, '0'), u = val('ru').toLowerCase(), k = num(val('rk')), k2 = num(val('rk2'));
+      const name = val('rn').replace(/\s+/g, ' '), phone = num(val('rp')).replace(/[^\d]/g, '').replace(/^20(?=1\d{9}$)/, '0'), emp = phone, u = val('ru').toLowerCase(), k = num(val('rk')), k2 = num(val('rk2'));
       if (name.length < 3) return register(L, 'اكتب الاسم بالكامل');
-      if (!emp) return register(L, 'اكتب الرقم الوظيفي');
       if (!/^01\d{9}$/.test(phone)) return register(L, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
       if (!/^[a-z][a-z0-9._-]{2,19}$/.test(u)) return register(L, 'اسم المستخدم: حروف إنجليزي وأرقام، من 3 لـ 20');
       if (!/^\d{4}$/.test(k)) return register(L, 'الباسورد لازم 4 أرقام'); if (k !== k2) return register(L, 'الباسوردين مش زي بعض');

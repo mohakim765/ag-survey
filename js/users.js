@@ -31,7 +31,7 @@
   // one request with its buttons. own: on the person's page, where the name is written already
   function req(r, own) {
     const u = r.u, id = u.u, ok = sent(r), P = A(); let t = '', b = '';
-    if (r.k === 'act') { t = `${ltr(u.phone || '—')} · وظيفي ${ltr(u.emp || '—')}${ok ? '<br>الكود اتبعت، ومستني يتكتب.' : ''}`; b = btn('ucode', id, ok ? 'ابعت كود تاني' : 'ابعت كود التفعيل', 'wa', ' data-p="act"') + btn('uact', id, 'فعّل من غير كود') + (own ? '' : btn('udel', id, 'امسح', 'udl')); }
+    if (r.k === 'act') { t = `${ltr(u.phone || '—')}${PP().jobNo(u) ? ' · وظيفي ' + ltr(PP().jobNo(u)) : ''}${ok ? '<br>الكود اتبعت، ومستني يتكتب.' : ''}`; b = btn('ucode', id, ok ? 'ابعت كود تاني' : 'ابعت كود التفعيل', 'wa', ' data-p="act"') + btn('uact', id, 'فعّل من غير كود') + (own ? '' : btn('udel', id, 'امسح', 'udl')); }
     else if (r.k === 'reset') { t = `${ltr(u.phone || '—')}${ok ? '<br>الكود اتبعت، ومستني يتكتب.' : ''}`; b = btn('ucode', id, ok ? 'ابعت كود تاني' : 'ابعت كود', 'wa', ' data-p="reset"') + btn('ureqdel', id, 'تجاهل'); }
     else { t = P.PROF.filter(([f]) => String(r.q[f] ?? '') !== String(u[f] ?? '')).map(([f, l]) => `${l}: <s>${esc(u[f] || '—')}</s> ← <b>${esc(r.q[f])}</b>`).join('<br>'); b = btn('uqok', id, 'وافق', 'pen') + btn('uqno', id, 'ارفض'); }
     return card(id, HEAD[r.k], u.name, ago(r.t), t, b, own, ok);
@@ -65,7 +65,7 @@
   }
   // the row: who on one side, the newest contact and its version on the other. While searching: what can be searched for
   function row(p, flat, q) {
-    const u = p.u, id = [u.phone && ltr(u.phone), u.emp && 'وظيفي ' + ltr(u.emp), q && ltr(u.u)].filter(Boolean).join(' · ');
+    const u = p.u, id = [u.phone && ltr(u.phone), PP().jobNo(u) && 'وظيفي ' + ltr(PP().jobNo(u)), q && ltr(u.u)].filter(Boolean).join(' · ');
     const at = p.last ? `<span class="upv">${ago(p.last)}${p.app ? `<small class="${p.old ? 'old' : ''}">${ltr(p.app)}</small>` : ''}</span>` : `<span class="upv no">${p.none ? STATE.none : ''}</span>`;
     return `<button class="upr${X().V.u === p.id ? ' on' : ''}" data-act="uopen" data-u="${esc(p.id)}"><span class="upn"><b>${esc(u.name)}</b>${tags(p, flat)}</span><span class="ups">${id}</span>${at}</button>`;
   }
@@ -110,7 +110,7 @@
     let h = '';
     if (p.lock) h += lockCard(p.id, '', true); for (const r of p.reqs) h += req(r, true);
     if (h) h = `<section class="sec uneed"><h3>محتاج ردك</h3>${h}</section>`;
-    h += `<section class="sec"><h3>البيانات <button class="btn sm ued" data-act="uedit" data-u="${id}">عدّل</button></h3><div class="ukv"><span>الاسم</span><b>${esc(u.name)}</b><span>الموبايل</span><b>${ltr(u.phone || '—')}</b><span>الرقم الوظيفي</span><b>${ltr(u.emp || '—')}</b><span>اسم المستخدم</span><b>${ltr(u.u)}</b></div></section>`;
+    h += `<section class="sec"><h3>البيانات <button class="btn sm ued" data-act="uedit" data-u="${id}">عدّل</button></h3><div class="ukv"><span>الاسم</span><b>${esc(u.name)}</b><span>الموبايل</span><b>${ltr(u.phone || '—')}</b>${PP().jobNo(u) ? `<span>الرقم الوظيفي</span><b>${ltr(PP().jobNo(u))}</b>` : ''}<span>اسم المستخدم</span><b>${ltr(u.u)}</b></div></section>`;
     h += `<section class="sec"><h3>الوظيفة والصلاحيات</h3>${p.adm ? `<p class="mute uft">أدمن: كل الصلاحيات، وزيادة عليها المستخدمين ${X().BKW('والربط بالشيت')}.</p>`
       : `<div class="urs" role="radiogroup" aria-label="الوظيفة">${P.ROLES.map(([r, l]) => { const on = p.role === r; return `<button type="button" class="uro${on ? ' on' : ''}" role="radio" aria-checked="${on}"${on ? '' : ` data-act="urole" data-u="${id}" data-r="${r}"`}><i class="cb">${on ? X().ic('check') : ''}</i><span><b>${l}</b><small>${MAY[r]}</small></span></button>`; }).join('')}</div>`}</section>`;
     if (!p.adm && !p.wait && !p.reqs.some(r => r.k === 'reset')) h += `<section class="sec"><h3>الباسورد</h3><p class="mute uft">ابعت كود على الواتساب، وصاحب الحساب يختار بيه باسورد جديد.</p><div class="uft">${btn('ucode', p.id, 'ابعت كود باسورد جديد', 'wa', ' data-p="reset"')}</div></section>`;

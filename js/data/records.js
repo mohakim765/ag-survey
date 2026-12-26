@@ -16,8 +16,8 @@
   const PLAN = { pm: 'maint', pw: 'work', pt: 'tasks' };
   // the engineer's lists that travel as records of the wells (kind cw, so the backend needs nothing new): what he changed in Avocet's list («av~<tab>~<name>»),
   // what he answered on the hidden wells («hq~<well>»), the last uploaded production report in its parts («rb~<part>», repday.js) and what he answered on the wells it has no row for
-  // («rn~<well>»). A well's own id never starts like that.
-  const CWX = { 'av~': 'avx', 'hq~': 'hq', 'rb~': 'rbs', 'rn~': 'rnw' }, cwx = a => CWX[String(a).slice(0, 3)] || '';
+  // («rn~<well>»), his answers for the daily email («ml~<item>», pmcheck.js). A well's own id never starts like that.
+  const CWX = { 'av~': 'avx', 'hq~': 'hq', 'rb~': 'rbs', 'rn~': 'rnw', 'ml~': 'mla' }, cwx = a => CWX[String(a).slice(0, 3)] || '';
   // a version that did not know one of these lists kept its records among the wells' changes: put where they belong once this one opens
   function regroup(state) { const c = state.cfg; for (const id of Object.keys(c.edits || {})) { const m = cwx(id); if (m) { (c[m] = c[m] || {})[id.slice(3)] = c.edits[id]; delete c.edits[id]; } } }
   const UMAP = { uc: 'ucode', ur: 'ureq', uq: 'uprof' };   // codes from the admin, password requests, requests to change a name / number

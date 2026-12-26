@@ -55,6 +55,15 @@
     const S = R.S();
     S.cfg.mtk = Object.assign({ on: v.on, ref: v.ref, yes: v.yes, bbl: v.bbl, at: Date.now() }, R.stamp()); R.mark(K.tk());
   }
+  // what the engineer answered for the daily email (kind cw, ml~<item>; read by pmail.js ansOf): { a: { day: his words } }, the last eight days that have some
+  // (yesterday's are offered again the next day). '' takes the day's away
+  function setMla(k, day, v) {
+    const S = R.S(), M = S.cfg.mla = S.cfg.mla || {}, sp = R.stamp(), a = Object.assign({}, (M[k] || {}).a);
+    if (v == null || v === '') delete a[day]; else a[day] = String(v).slice(0, 2000);
+    for (const d of Object.keys(a).sort().slice(0, -8)) delete a[d];
+    if (Object.keys(a).length) M[k] = { a, by: sp.by, byn: sp.byn, at: sp.t }; else delete M[k];
+    R.mark(K.cw('ml~' + k));
+  }
   // the sources' design (d) and the moves (s) are what the screen sends; the rest of the network (f: injectors moved, ns: sources added, g: groups) stays
   function setWfx(s) {
     const S = R.S();
@@ -157,7 +166,7 @@
     for (const c of P.fix) two(un.hf, c.w.id, ((S.hfix || {})[P.day] || {})[c.w.id] || 0, c.v);
     for (const a of P.ask) if (a.set) two(un.ty, a.w.id, a.from, a.set);
     for (const c of P.tg) if (c.on) two(un.tg, c.w.id, c.a || 0, c.b || 0);
-    for (const x of P.tests) if (!(x.w.id in un.wt)) { const t = (S.tests || {})[x.w.id]; un.wt[x.w.id] = t ? [t.d, t.bopd, t.bfpd, t.wc, t.gas, t.src, t.day || '', t.gw ? 1 : 0] : 0; }
+    for (const x of P.tests) if (!(x.w.id in un.wt)) { const t = (S.tests || {})[x.w.id]; un.wt[x.w.id] = t ? [t.d, t.bopd, t.bfpd, t.wc, t.gas, t.src, t.day || '', t.gw ? 1 : 0].concat(t.tf ? [t.tf] : []) : 0; }
     if (P.eng) un.en[P.eng.d] = [un.en[P.eng.d] ? un.en[P.eng.d][0] : (S.eng || {})[P.eng.d] || 0, 0];
     if (old.cut) un.cut = 1;
     return un;
@@ -167,7 +176,7 @@
   function repResults(P, by, o) {
     const S = R.S(), L = Lib();
     S.tests = S.tests || {};
-    for (const x of P.tests) { S.tests[x.w.id] = Object.assign({ d: x.d, bopd: x.bopd, bfpd: x.bfpd, wc: x.wc, gas: x.gas, src: x.src, day: P.day }, x.gw ? { gw: 1 } : {}, by); R.mark(K.wt(x.w.id)); }
+    for (const x of P.tests) { S.tests[x.w.id] = Object.assign({ d: x.d, bopd: x.bopd, bfpd: x.bfpd, wc: x.wc, gas: x.gas, src: x.src, day: P.day }, x.gw ? { gw: 1 } : {}, x.tf ? { tf: x.tf } : {}, by); R.mark(K.wt(x.w.id)); }
     if (P.eng) { S.eng = S.eng || {}; S.eng[P.eng.d] = Object.assign({}, P.eng, by); R.mark(K.en(P.eng.d)); for (const k of Object.keys(S.eng).sort().slice(0, -30)) delete S.eng[k]; }
     P.close.forEach(({ w, r, from }, i) => {
       const e = Object.assign({ id: o.ids[i], w: w.id, s: from || o.s0, e: null, r: r.cause || 'SI', o: '', src: 'rep', rd: o.lab }, R.stamp());
@@ -218,7 +227,7 @@
     }
     for (const id of Object.keys(un.wt || {})) {   // the tests: only those still this report's
       const now = (S.tests || {})[id], t = un.wt[id]; if (!now || now.day !== day) continue;
-      if (t) S.tests[id] = Object.assign({ d: t[0], bopd: t[1], bfpd: t[2], wc: t[3], gas: t[4], src: t[5], day: t[6] }, t[7] ? { gw: 1 } : {}, sp); else delete S.tests[id]; R.mark(K.wt(id));
+      if (t) S.tests[id] = Object.assign({ d: t[0], bopd: t[1], bfpd: t[2], wc: t[3], gas: t[4], src: t[5], day: t[6] }, t[7] ? { gw: 1 } : {}, t[8] ? { tf: t[8] } : {}, sp); else delete S.tests[id]; R.mark(K.wt(id));
     }
     for (const d of Object.keys(un.en || {})) { const [was, t] = un.en[d]; if (was === 1 || ((S.eng || {})[d] || {}).t !== t) continue; if (was) S.eng[d] = Object.assign({}, was, { t: sp.t }); else delete S.eng[d]; R.mark(K.en(d)); }
     delete S.reps[day]; R.mark(K.rp(day)); R.audit('', 'التقارير', 'رجوع في تقرير', '', 'يوم ' + day, o.today);
@@ -231,26 +240,40 @@
     R.audit('', 'التقارير', 'مسح تقرير', '', del.length > 1 ? `${del.length} تقرير (${del[del.length - 1]} لـ ${del[0]})` : del[0], day);
   }
 
-  // ---- the manifold (kinds mv: a valve's state, mq: a request to change it)
-  // The admin: the valves as they really are from now on. m = {id, n}; full = the whole valve list; q = the request it comes from (or null);
-  // prev = the valves as they were, ch = what changes ({valve: state})
-  function approveManifold(m, full, q, prev, ch, day) {
-    const S = R.S(), sp = R.stamp(), now = sp.t;
-    S.mfv = S.mfv || {}; S.mfv[m.id] = { v: full, t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv(m.id));
+  /* ---- the manifolds (kinds mv: how a manifold really is, mq: a request to change it). Three sorts of mv record: `mv|<manifold>` = { v: every valve },
+     `mv|w~<well>` = { v: { m: the manifold, h: the header, or the inlet of a manifold that has a drawing, o: [[m, h]…] its other lines } }, the place of a well once somebody has set it,
+     and `mv|k~<manifold>` = { v: the numbers its calculation works with, where they are not the ones that came with the drawing } */
+  // The admin: the valves and the wells' places as they really are from now on. m = {id, n}; full = the whole valve list; q = the request it comes from (or null);
+  // prev = the valves as they were, ch = what changes ({valve: state}); pl = the wells that move, or get or lose a line: [{w, n: its name, m, h, o: its other lines, a: the old place, b: the new one, add, rm: the lines, in words}]
+  function approveManifold(m, full, q, prev, ch, day, pl) {
+    const S = R.S(), sp = R.stamp(), now = sp.t, why = q ? 'طلب ' + (q.byn || '') : '';
+    const valves = !pl || Object.keys(ch).length; S.mfv = S.mfv || {};
+    if (valves) { S.mfv[m.id] = { v: full, t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv(m.id)); }
+    for (const x of pl || []) { S.mfv['w~' + x.w] = { v: Object.assign({ m: x.m, h: x.h }, x.m && x.o ? { o: x.o } : {}), t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv('w~' + x.w)); if (S.ui.mfp) delete S.ui.mfp[x.w]; if (S.ui.mfo) delete S.ui.mfo[x.w]; }
     if (q) { S.mfq[q.id] = Object.assign({}, q, { st: 'ok', dt: now, dby: sp.by, dbyn: sp.byn }); R.mark(K.mq(q.id)); }
-    R.audit('mfd|' + m.id, m.n, 'البلوف', Object.keys(ch).map(id => `${id} ${prev[id]}`).join('، '), Object.keys(ch).map(id => `${id} ${ch[id]}`).join('، '), day, q ? 'طلب ' + (q.byn || '') : '');
+    if (valves) R.audit('mfd|' + m.id, m.n, 'البلوف', Object.keys(ch).map(id => `${id} ${prev[id]}`).join('، '), Object.keys(ch).map(id => `${id} ${ch[id]}`).join('، '), day, why);
+    for (const x of pl || []) { if (x.a !== x.b) R.audit(x.w, x.n, 'المانيفولد', x.a, x.b, day, why); lineAudit(x, 'أوبشن المانيفولد', day, why); }
     if (S.ui.mft) delete S.ui.mft[m.id];
   }
-  // a request to the admin (the id is made by the screen). v = {id, m: {id, n}, ch, base, note}
+  // the lines a well gets and loses, in the log: the ones taken away on the left, the new ones on the right
+  const lineAudit = (x, f, day, why) => { if ((x.add || []).length || (x.rm || []).length) R.audit(x.w, x.n, f, (x.rm || []).join('، '), (x.add || []).join('، '), day, why); };
+  // a request to the admin (the id is made by the screen). v = {id, m: {id, n}, ch, base, note, pl: the wells that move (as above), or nothing}
   function requestManifold(v, day) {
-    const S = R.S(), sp = R.stamp(); S.mfq = S.mfq || {};
-    S.mfq[v.id] = { id: v.id, m: v.m.id, ch: v.ch, base: v.base, note: v.note, by: sp.by, byn: sp.byn, t: sp.t, st: 'p' }; R.mark(K.mq(v.id));
-    R.audit('mfd|' + v.m.id, v.m.n, 'طلب تغيير البلوف', '', Object.keys(v.ch).map(k => `${k} ${v.ch[k]}`).join('، '), day);
+    const S = R.S(), sp = R.stamp(), pl = v.pl || []; S.mfq = S.mfq || {};
+    S.mfq[v.id] = Object.assign({ id: v.id, m: v.m.id, ch: v.ch, base: v.base, note: v.note, by: sp.by, byn: sp.byn, t: sp.t, st: 'p' }, pl.length ? { pl: pl.map(x => Object.assign({ w: x.w, m: x.m, h: x.h }, x.o ? { o: x.o } : {})) } : {}); R.mark(K.mq(v.id));
+    if (!pl.length || Object.keys(v.ch).length) R.audit('mfd|' + v.m.id, v.m.n, 'طلب تغيير البلوف', '', Object.keys(v.ch).map(k => `${k} ${v.ch[k]}`).join('، '), day);
+    for (const x of pl) { if (x.a !== x.b) R.audit(x.w, x.n, 'طلب نقل على مانيفولد', x.a, x.b, day); lineAudit(x, 'طلب أوبشن مانيفولد', day); }
   }
   // the admin refuses ('no') or the one who asked takes it back ('x')
   function decideManifold(q, st) {
     const S = R.S(), sp = R.stamp();
     S.mfq[q.id] = Object.assign({}, q, { st, dt: sp.t, dby: sp.by, dbyn: sp.byn }); R.mark(K.mq(q.id));
+  }
+  // the admin: a number the manifold's calculation works with (the size of a separator, a line's measured temperature); '' goes back to the drawing's own. o = {m: {id, n}, k, f: its name, x}
+  function setManifoldNum(o, day) {
+    const S = R.S(), sp = R.stamp(), id = 'k~' + o.m.id, v = Object.assign({}, ((S.mfv = S.mfv || {})[id] || {}).v), was = v[o.k] === undefined ? '' : v[o.k]; if (was === o.x) return false;
+    if (o.x === '') delete v[o.k]; else v[o.k] = o.x;
+    S.mfv[id] = { v, t: sp.t, by: sp.by, byn: sp.byn }; R.mark(K.mv(id)); R.audit('mfd|' + o.m.id, o.m.n, o.f, String(was), String(o.x), day); return true;
   }
 
   // ---- the wells' data for the other phones (kind sd), the app update (kind up)
@@ -260,16 +283,16 @@
     for (let i = 0; i < n; i++) R.mark(K.sd(ver, i));
     S.seedPub = ver;
   }
-  // the admin sends version `v`; `byn` = his name (the screen reads it)
+  // the admin sends version `v` of the APK; `byn` = his name (the screen reads it). No screen calls it since v0.6.64; the phones still know the record
   function sendUpdate(v, byn) {
     const S = R.S();
     S.upd = { v, t: Date.now(), by: S.me, byn }; R.mark(K.up());
   }
 
   R.config = Object.assign(R.config || {}, {
-    setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeohUnit, setPumpChem, saveSettings, setIrot, setMtk, setWfx,
+    setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeohUnit, setPumpChem, saveSettings, setIrot, setMtk, setMla, setWfx,
     setEdit, addWell, delWell, saveAvocet, repBefore, repResults, repSave, repUndo, delReports,
-    approveManifold, requestManifold, decideManifold, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours, setBase, setNewRow,
+    approveManifold, requestManifold, decideManifold, setManifoldNum, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours, setBase, setNewRow,
   });
   if (typeof module !== 'undefined' && module.exports) module.exports = R.config;
 })(typeof window !== 'undefined' ? window : globalThis);

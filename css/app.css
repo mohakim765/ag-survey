@@ -647,6 +647,13 @@ button.unn{text-decoration:underline;text-decoration-color:var(--grid);text-unde
 .wrap.pmwide{max-width:1480px}
 .pmbtns{flex-wrap:wrap}
 .pmbtns .btn{flex:1 1 200px}
+.pmq textarea.in,.pmq .in{margin-top:4px}
+.pmq p{margin:0}
+.pmq .btns{margin-top:8px}
+.pmlast{margin:6px 0 0!important;font-size:13px;overflow-wrap:anywhere;white-space:pre-line}
+.pmnum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.pmq p.pmold{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.pmold small,.pmnum small{color:var(--mute);font-weight:400}
 .pmhow{margin:10px 0 6px;padding-inline-start:22px;line-height:1.7}
 .iro{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:var(--ink2,inherit)}
 .iro .in{width:80px}
@@ -674,6 +681,56 @@ button.unn{text-decoration:underline;text-decoration-color:var(--grid);text-unde
 b.op{color:#1e7e34}b.cl{color:#c62828}
 @media (prefers-color-scheme:dark){b.op{color:#4ade80}b.cl{color:#ff8b7b}}
 .mfch{border-color:#f59e0b;margin-top:6px}
+/* the wells on a manifold (mfpage.js) */
+.mprow{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:9px 14px;background:none;border:0;border-top:1px solid var(--rule);text-align:start;font:inherit;color:var(--ink)}
+.sec>.mprow:first-child,.sec h3+.mprow{border-top:0}
+.mprow:active{background:var(--pen2)}
+.mprow .nm{flex:1;min-width:0;font-weight:700}
+.mprow small{display:block;font-weight:400;font-size:12.5px;color:var(--mute);line-height:1.5}
+.mprow .mk2{color:var(--warn)}
+.mprow .qv{flex:none;text-align:end;direction:ltr;font-variant-numeric:tabular-nums}
+.mprow .qv b{font-size:17px}
+.mprow .qv b+small{display:inline}
+.mprow.off .nm{color:var(--mute);font-weight:600}
+.mpmv{display:block;margin:6px 0}
+.mpmv small{display:block;color:var(--mute);line-height:1.6}
+.mprow .tag,.mfd .req .tag{display:inline-block;width:auto}
+#mpnb .u{flex:none;width:auto;min-width:58px}
+.mfd .mft th,.mfd .mft td{padding:7px 4px}
+.mpsum{margin:0;padding:8px 14px;border-top:1.5px solid var(--grid);font-weight:700;text-align:center}
+.mfd .sec h3 small{font-weight:400;font-size:13px;color:var(--mute)}
+.mptabs{margin:12px 0 10px!important}
+.mptabs button{min-height:48px!important;font-size:12.5px!important;padding:4px 2px!important}
+.mfd .sec h3 span>small{display:block;line-height:1.5}
+.mfd .sec h3 .tg2,.mphs{direction:ltr}
+.mfd .sec h3 .tg2 button+button,.mphs button+button{border-right:0;border-left:1.5px solid var(--pen)}
+.acc.mpoff{margin:0;border:0;border-top:1px solid var(--rule);border-radius:0;box-shadow:none}
+.acc.mpoff>summary{min-height:48px;font-size:14px;color:var(--mute)}
+.acc.mpoff>summary::after{content:"\25be";margin-inline-start:auto}
+.acc.mpoff[open]>summary::after{content:"\25b4"}
+.mpin4 h3{flex-wrap:wrap;gap:8px}
+.mpin4 h3 .tg2{display:flex;width:100%}
+.mpin4 h3 .tg2 button{flex:1 1 0;min-width:0;padding:6px 4px}
+.mfd .mft tbody th{white-space:normal}
+.mfd .mft th small{display:block;font-weight:400;font-size:12px;color:var(--mute)}
+.mpsp .mft,.mfd details .mft{margin:0;padding:0 8px}
+.mpdo{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 14px 12px;font-size:14px;line-height:1.7}
+.mpdo .btn{flex:none}
+.mpask{display:grid;gap:8px}
+.mpask button{display:block;width:100%;min-height:56px;padding:9px 12px;border:1.5px solid var(--rule);border-radius:11px;background:var(--paper);color:var(--ink);text-align:start;font:inherit}
+.mpask button small{display:block;font-size:12.5px;color:var(--mute);line-height:1.5}
+.mpask button.on{border-color:var(--pen);background:var(--pen2)}
+.mpask button.on b::before{content:"\2713\00a0"}
+.mpln{display:grid;gap:8px;margin-bottom:12px}
+.mpln>div{display:flex;align-items:center;gap:8px;min-height:56px;padding:8px 12px;border:1.5px solid var(--rule);border-radius:11px}
+.mpln>div.on{border-color:var(--pen);background:var(--pen2)}
+.mpln span{flex:1;min-width:0}
+.mpln small{display:block;font-size:12.5px;color:var(--mute);line-height:1.5}
+.mpln .on b::after{content:"\00a0\2713"}
+.mpln .btn{flex:none;min-width:44px;margin:0}
+.mphs{display:flex;flex-wrap:wrap}
+.mphs button{flex:1 1 auto;min-width:0;padding:6px 10px}
+#mpnb .irow input,.mfd .irow input{direction:ltr}
 .mft{overflow-x:auto;margin:0 -2px}
 .mft table{border-collapse:collapse;width:100%;font-size:14px}
 .mft th,.mft td{padding:7px 6px;border-top:1px solid var(--rule);text-align:center;white-space:nowrap;vertical-align:top}
