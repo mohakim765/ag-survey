@@ -88,7 +88,7 @@
     const chem = []; for (const w of ws) for (const code of (w.ch || []).filter(L.isDataChem)) {
       const x = C[w.id] || {}, g = p => (x[p] || {})[code] ?? '', v = L.toNum(g('v')); if (shut.has(w.id) && !['v', 'f', 'dr', 'rt'].some(p => g(p) !== '')) continue;
       chem.push([w.n, L.CHEM_N[code] || code, v == null ? '' : { t: v + '%', warn: v < L.chemMin(S.cfg, code) }, num(g('dr')), num(g('rt') !== '' ? g('rt') : (w.cr || {})[code]), String(g('f'))]); }
-    const KN = { W: 'Water', D: 'Diesel' }, sm = S.samples.filter(s => s.day === day && s.w && byId.has(s.w)).sort((x, y) => x.ts - y.ts).map(s => [byId.get(s.w).n, KN[s.kind] || 'Oil', L.hhmm(s.ts), s.byn || '']);
+    const KN = { W: 'Water', D: 'Diesel' }, sm = S.samples.filter(s => s.day === day && s.w && byId.has(s.w)).sort((x, y) => x.ts - y.ts).map(s => [byId.get(s.w).n, KN[s.kind] || 'Oil', L.sampleHM(s, S.cfg && S.cfg.prodDayStart), s.byn || '']);
     const [y, m, dd] = day.split('-').map(Number);
     return { area: a.full, areaAr: a.n, id: aid, day, date: new Date(y, m - 1, dd, 12).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), from: String(h).padStart(2, '0') + ':00', ops: [...ops],
       tables, mfd, down, chem, samples: sm, notes: ws.filter(w => D.r[w.id] && D.r[w.id].n).map(w => [w.n, D.r[w.id].n]) };

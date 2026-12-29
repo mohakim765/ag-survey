@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // [the function in APPX.dayOut, its name for the person]
-  const KINDS = [['mail', 'ميل الإنتاج'], ['avocet', 'شيت Avocet'], ['report', 'تقرير الإنتاج'], ['survey', 'ورق السيرفاي PDF'], ['diesel', 'ورق الديزل'], ['excel', 'الإكسل بكل الداتا']];
+  const KINDS = [['mail', 'ميل الإنتاج'], ['avocet', 'شيت الأفوزيت'], ['report', 'تقرير الإنتاج'], ['survey', 'ورق السيرفاي PDF'], ['diesel', 'ورق الديزل'], ['excel', 'الإكسل بكل الداتا']];
   let DAY = null, BUSY = false, LAST = null;   // LAST: { day, files, miss } made last, for the .zip after the folder
   const day = () => DAY || X().avDay();
 
@@ -44,7 +44,7 @@
   }
   function card() {
     const A = X(), app = A.canSave();
-    return `<div class="card"><h3 style="margin:0 0 6px">ملفات اليوم</h3><p class="mute" style="margin:0 0 10px">الميل، شيت Avocet، تقرير الإنتاج، السيرفاي، الديزل، الإكسل.</p>
+    return `<div class="card"><h3 style="margin:0 0 6px">ملفات اليوم</h3><p class="mute" style="margin:0 0 10px">الميل، شيت الأفوزيت، تقرير الإنتاج، السيرفاي، الديزل، الإكسل.</p>
       <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="dfd" value="${esc(day())}" max="${esc(A.curDay())}">
       ${app ? `<button class="btn pen wide" style="margin-top:10px" data-act="dsave">${A.ic('dl')} احفظهم في فولدر</button>` : ''}
       <button class="btn${app ? '' : ' pen'} wide" style="margin-top:8px" data-act="dsend">${A.ic(app ? 'share' : 'dl')} ${app ? 'ابعتهم' : 'نزّلهم'} ملف واحد مضغوط (ZIP)</button></div>`;

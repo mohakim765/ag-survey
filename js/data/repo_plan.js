@@ -23,14 +23,14 @@
   // ---- staff (ps) and the job boxes (pj)
   // `add` = the people who are not in the list yet (the screen checks that, by name). Into an area's list:
   function addStaff(day, aid, add, areaName) {
-    obj(day, aid).staff.push(...add); R.mark(K.ps(day, aid));
+    R.hold(K.ps(day, aid)); obj(day, aid).staff.push(...add); R.mark(K.ps(day, aid));
     R.audit('plan', areaName, 'توزيعة الأفراد', '', add.join('، '), day);
     return add;
   }
   // ...into a job box (it carries the time of the change)
   function addJobStaff(day, jobId, add) {
     const j = jobGet(day, jobId); if (!j) return null;
-    j.staff.push(...add); j.t = Date.now(); R.mark(K.pj(day, j.id));
+    R.hold(K.pj(day, j.id)); j.staff.push(...add); j.t = Date.now(); R.mark(K.pj(day, j.id));
     R.audit('plan', j.k, 'توزيعة الأفراد', '', add.join('، '), day);
     return add;
   }
@@ -48,26 +48,26 @@
   }
   // take the person at place `i` out of an area's list (a place that is not there takes nobody, and is still logged)
   function removeStaff(day, aid, i, areaName) {
-    const pl = obj(day, aid); const n = pl.staff.splice(i, 1)[0]; R.mark(K.ps(day, aid));
+    R.hold(K.ps(day, aid)); const pl = obj(day, aid); const n = pl.staff.splice(i, 1)[0]; R.mark(K.ps(day, aid));
     R.audit('plan', areaName, 'توزيعة الأفراد', n, '', day);
     return n;
   }
   // ...out of a job box
   function removeJobStaff(day, jobId, i) {
     const j = jobGet(day, jobId); if (!j) return undefined;
-    const n = j.staff.splice(i, 1)[0]; j.t = Date.now(); R.mark(K.pj(day, j.id));
+    R.hold(K.pj(day, j.id)); const n = j.staff.splice(i, 1)[0]; j.t = Date.now(); R.mark(K.pj(day, j.id));
     R.audit('plan', j.k, 'توزيعة الأفراد', n, '', day);
     return n;
   }
   // an area's list as yesterday's (not logged, as before)
   function copyStaff(day, aid, prevDay) {
-    const pl = obj(day, aid); pl.staff = get(prevDay, aid).staff.slice(); R.mark(K.ps(day, aid));
+    R.hold(K.ps(day, aid)); const pl = obj(day, aid); pl.staff = get(prevDay, aid).staff.slice(); R.mark(K.ps(day, aid));
   }
   // every area that has people yesterday and none today, and (when today has no job box) yesterday's job boxes: one line in the
   // change log. `areaIds` = the ids of the areas; `newId` = the screen's uid, called once for each job box copied.
   function copyDay(day, prevDay, areaIds, newId) {
     const S = R.S();
-    for (const aid of areaIds) { const y = get(prevDay, aid).staff; if (y.length && !get(day, aid).staff.length) { obj(day, aid).staff = y.slice(); R.mark(K.ps(day, aid)); } }
+    for (const aid of areaIds) { const y = get(prevDay, aid).staff; if (y.length && !get(day, aid).staff.length) { R.hold(K.ps(day, aid)); obj(day, aid).staff = y.slice(); R.mark(K.ps(day, aid)); } }
     if (!jobsOf(day).length) for (const j of jobsOf(prevDay)) { S.jobs[day] = S.jobs[day] || []; const n = Object.assign({ id: newId(), k: j.k, staff: j.staff.slice() }, R.stamp()); S.jobs[day].push(n); R.mark(K.pj(day, n.id)); }
     R.audit('plan', 'كل المناطق', 'توزيعة الأفراد', '', 'زي امبارح', day);
   }

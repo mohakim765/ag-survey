@@ -181,23 +181,106 @@ body {font-family:Roboto,'Noto Sans Arabic','DejaVu Sans',Arial,sans-serif;}
 /* the look (light / dark) in the settings */
 .seg.thm button {display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;font-size:15px;}
 .seg.thm svg {width:20px;height:20px;flex:none;}
+/* a row that says what is in it and opens in its place (a methanol point, a manifold), and what is open under it */
+.orow {display:flex;align-items:center;gap:11px;width:100%;min-height:64px;padding:10px 12px;border:0;border-top:1px solid var(--rule);background:none;color:var(--ink);font:inherit;text-align:start;}
+.sec h3 + .orow {border-top:0;}
+.orow:active {background:var(--pen2);}
+.orow .mk {flex:none;}
+.orb {flex:1;min-width:0;display:grid;gap:2px;}
+.orb > b {font-size:17px;line-height:1.4;text-align:right;overflow-wrap:anywhere;}
+.orl {display:flex;align-items:baseline;gap:8px;}
+.ort {flex:1;min-width:0;font-size:13px;line-height:1.55;color:var(--mute);}
+.ort em {font-style:normal;font-weight:700;color:var(--ink);margin-inline-end:5px;}
+.ort i {font-style:normal;font-weight:700;}
+.ort .run {color:var(--ok);}
+.ort .stp {color:var(--bad);}
+.ord {flex:none;font-size:14px;font-weight:700;color:var(--pen);text-align:end;}
+.ord b {font-size:18px;}
+.ord small {display:block;font-size:12px;font-weight:500;line-height:1.35;color:var(--mute);}
+.orn {font-size:12.5px;line-height:1.5;color:var(--warn);overflow-wrap:anywhere;}
+.orc {flex:none;width:20px;height:26px;display:grid;place-items:center;color:var(--mute);}
+.orc svg {width:20px;height:20px;}
+.orc.up svg {transform:rotate(180deg);}
+.oropen {background:var(--form-bg);box-shadow:inset -4px 0 0 var(--pen);}
+.sec h3 .shr svg {width:18px;height:18px;}
+/* the map of every area (fieldmap.js, app.js). The names are written from left to right: on a page that runs the other way they were drawn over their own points */
+svg.map {direction:ltr;}
+svg.map .mlab,svg.map .aln {direction:rtl;}
+svg.map .wpt.far {opacity:.82;}
+svg.map .rpt circle {fill:#8b9390;stroke:#fff;stroke-width:3;}
+svg.map .rpt.sel circle {fill:#4b5563;}
+svg.map .rpt text {font:600 22px system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--paper);stroke-width:5px;}
+svg.map .aln {font:800 34px system-ui,'Noto Sans Arabic',sans-serif;fill:var(--mute);text-anchor:middle;paint-order:stroke;stroke:#ece6d5;stroke-width:9px;pointer-events:none;}
+svg.map .aln.own {fill:var(--pen);}
+svg.map .tw2 {pointer-events:none;}
+svg.map .tw2 circle {fill:#1d4ed8;stroke:#fff;stroke-width:5;}
+svg.map .tw2 text {font:800 26px system-ui,sans-serif;fill:#fff;text-anchor:middle;}
+svg.map .tw2 .tw3 {fill:#1d3a8a;font-size:28px;paint-order:stroke;stroke:#fff;stroke-width:7px;}
+@media (prefers-color-scheme:dark) {svg.map .aln{stroke:#233234;} svg.map .tw2 .tw3{fill:#cfe1ff;stroke:#19292d;}}
+.seg.modes.mmode {margin-top:12px;}
+#mres .wpl {margin-top:6px;}
+.awy {display:flex;align-items:center;gap:10px;}
+.awy svg {width:22px;height:22px;flex:none;}
+#mapinfo > .awy {margin-top:12px;}
+.fbody .awy {margin:0 0 12px;}
+/* a well's page: its reading | its samples; the area's samples of the day (samples.js) */
+.seg.modes.ftabs {margin:12px 0 14px;}
+.ftabs button {font-size:14.5px;}
+.smsec .pbody {padding-top:2px;}
+.smsec .lrow:first-child {border-top:0;}
+.smsec .smadd {margin-top:10px;}
+.smsec .smadd + .mute {margin:6px 2px 0;font-size:13px;}
+/* the area's manifolds (mflist.js) */
+.orh {display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:14px 2px -2px;}
+.orh b {font-size:18px;}
+.orh .btn {min-height:42px;gap:6px;}
+.orh svg,.orbt svg {width:18px;height:18px;}
+.orsec h3 {padding-block:7px;font-size:14px;color:var(--mute);}
+.orsec h3 .btn {min-height:38px;font-size:13px;}
+.or1 {min-height:62px;}
+.or1 .nm {display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:46px;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:700;font-size:16px;text-align:start;}
+.or1 .nm bdi,.orf .nm bdi {display:block;text-align:right;}
+.or1 .nm small {line-height:1.5;}
+.or1 .nm .lk {color:var(--pen);font-weight:600;}
+.orin {padding-bottom:4px;}
+.orin .irow:first-child {border-top:1px solid var(--rule);}
+.orbt {padding:10px 12px;gap:8px;}
+.orbt .btn {flex:1;padding:0 6px;font-size:14px;white-space:nowrap;}
+.orfh {margin:0;padding:8px 14px 4px;border-top:1px solid var(--rule);font-size:13px;font-weight:700;color:var(--mute);}
+.orf {min-height:50px;padding-block:6px;}
+.orf .qv small {font-size:13.5px;font-weight:700;color:var(--pen);direction:rtl;}
+.orsec .tbrow {padding-inline:12px;gap:6px;}
+.orsec .tbrow .nm {min-width:0;font-size:15px;line-height:1.35;}
+.orsec .tbrow .ib3 {width:40px;min-width:40px;height:44px;min-height:44px;}
+.orsec .tbrow .btn {min-width:62px;min-height:44px;padding-inline:8px;}
+.orsec .tbrow .nm bdi {display:block;text-align:right;font-weight:700;}
 /* the methanol injection points */
 .mpt {padding:14px;border-top:1px solid var(--rule);display:grid;gap:11px;}
 .mps h3 + .mpt {border-top:0;}
-.mph {display:flex;align-items:center;gap:10px;}
+.mph {display:flex;align-items:center;gap:10px;width:100%;min-height:44px;margin:-6px 0 -4px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;}
 .mph b {font-size:18px;line-height:1.4;overflow-wrap:anywhere;}
 .mph .mpw {margin-inline-start:auto;color:var(--mute);font-size:12px;line-height:1.5;text-align:end;}
 .mpk {flex:none;display:flex;}
 .mpr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
-.mpr.pu {grid-template-columns:92px minmax(0,1fr);align-items:center;}
+.mpr.pu {grid-template-columns:56px minmax(0,1fr);align-items:center;}
 .mpf {display:grid;gap:5px;align-content:end;}
 .mpf label,.mpl {font-size:13px;font-weight:600;color:var(--mute);}
-.mpf em,.mpl em {font-style:normal;font-weight:400;}
-.mpl em {display:block;font-size:12px;}
+.mpf em {font-style:normal;font-weight:400;}
 .mpf .in,.mpd .in {width:100%;height:50px;text-align:center;font-size:19px;font-weight:700;color:var(--pen);}
 .mpf .in.bad,.mpd .in.bad {background:var(--bad2);color:var(--bad);border-color:var(--bad);}
 .mpd {display:flex;gap:6px;}
-.mpd .in {flex:1;}
+/* a dose and the unit its box takes: one frame, the unit a filled word at its end (litres blue, gallons amber: never red against green) */
+.mpx {flex:1;display:flex;border:1px solid var(--grid);border-radius:9px;overflow:hidden;background:var(--form-bg);}
+.mpx .in {flex:1;border:0;border-radius:0;padding:0 6px;}
+.mpx .in:focus {outline:0;box-shadow:none;}
+.mpx:focus-within {outline:2px solid var(--focus);outline-offset:1px;}
+.mpu {flex:none;display:flex;align-items:center;padding:0 9px;font-size:14px;font-weight:800;white-space:nowrap;color:var(--paper);}
+.uL .mpu {background:var(--ESP);}
+.uG .mpu {background:var(--warn);}
+.mpo {margin:-4px 0 0;padding-inline-start:68px;font-size:14px;font-weight:700;line-height:1.5;color:var(--ink);}
+.mpc {display:grid;gap:11px;}
+.mpc h4 {margin:0;font-size:15px;line-height:1.4;}
+.mpc.dem {border-top:1.5px dashed var(--grid);padding-top:11px;}
 .mpd .mna {flex:none;min-height:50px;padding-inline:11px;}
 .mpn {min-height:46px;}
 .mel {display:grid;gap:8px;max-height:48vh;overflow:auto;padding:2px;}
@@ -205,6 +288,14 @@ body {font-family:Roboto,'Noto Sans Arabic','DejaVu Sans',Arial,sans-serif;}
 .mer .in {flex:1;}
 .mer .mun {flex:1;font-size:15px;line-height:1.4;}
 .mer .seg {flex:none;width:150px;}
+/* the engineer's page of the units: a point, its chemicals, two picks for each */
+.muv {max-height:58vh;gap:12px;}
+.orow.muo {border:1px solid var(--rule);border-radius:12px;}
+.mus {display:grid;gap:9px;padding:12px;border:1px solid var(--rule);border-radius:12px;}
+.mus h4 {margin:0;font-size:16px;line-height:1.4;overflow-wrap:anywhere;}
+.muh {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;font-size:14px;}
+.mur {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.muf small {display:block;margin-bottom:4px;font-size:12.5px;color:var(--mute);}
 /* a manifold's name with its own share button, over its headers */
 .mfh {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px 6px;border-top:1px solid var(--rule);}
 .sec h3 + .mfh {border-top:0;}
@@ -230,7 +321,77 @@ body {font-family:Roboto,'Noto Sans Arabic','DejaVu Sans',Arial,sans-serif;}
 .avb {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:12px;background:var(--form-bg);font-size:14px;}
 .avb .lab {margin:0;}
 .avb .btn {margin-inline-start:auto;}
-.stabs.avt {flex-wrap:wrap;overflow:visible;}
-.stabs.avt .stab {flex:none;direction:ltr;}
+.stabs.avt {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;}
+.stabs.avt .stab {flex:none;padding:0 4px;direction:ltr;}
 .btn.hasb {position:relative;white-space:nowrap;}
 .btn.hasb .nbdg {position:absolute;top:-8px;inset-inline:auto -4px;margin:0;}
+/* «إرسال الداتا» and the pages behind it (29 December 2026): the «؟» that opens an explanation (help.js), «!» what he has to know now, a line for each thing that goes out */
+.hq {flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;background:none;color:var(--pen);}
+.hq i {display:block;width:24px;height:24px;border:1.5px solid currentColor;border-radius:50%;font-style:normal;font-size:15px;font-weight:800;line-height:21px;text-align:center;}
+.hw {display:flex;align-items:flex-start;gap:6px;color:var(--warn);font-weight:700;}
+.hw i {flex:none;width:17px;height:17px;margin-top:3px;border-radius:50%;background:var(--warn);color:var(--paper);font-style:normal;font-size:12px;line-height:17px;text-align:center;}
+.hbox h3 {margin:0 0 6px;font-size:20px;}
+.hbox h4 {margin:14px 0 4px;font-size:15px;color:var(--pen);}
+.hbox p,.hbox li {margin:4px 0;line-height:1.7;}
+.hbox ul,.hbox ol {margin:0;padding-inline-start:20px;}
+.hbox .btns {position:sticky;bottom:-18px;margin:14px 0 -18px;padding:8px 0 18px;background:var(--paper);}
+.hbox .hclr {padding:0;list-style:none;}
+.hclr li {position:relative;padding-inline-start:27px;}
+.hclr i {position:absolute;inset-inline-start:0;top:5px;width:18px;height:18px;border-radius:5px;}
+.dchip {position:relative;flex:none;display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 12px;border:1px solid var(--grid);border-radius:999px;background:var(--form-bg);font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;}
+.dchip small {font-weight:500;color:var(--mute);}
+.dchip svg {flex:none;width:16px;height:16px;color:var(--mute);}
+.dchip:focus-within {outline:3px solid var(--focus);outline-offset:2px;}
+.dchip input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;}
+.dchip input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;cursor:pointer;}
+.snc {margin:12px 0;padding:12px 14px 14px;}
+.snh {display:flex;align-items:center;min-height:44px;}
+.snh h3 {margin:0;font-size:18px;white-space:nowrap;}
+.snh .seg {flex:1;margin:0;}
+.snsp {flex:1;}
+.snl {margin:0 0 8px;font-size:14px;line-height:1.7;color:var(--mute);}
+.snl .rother {min-height:44px;}
+.snsy {display:flex;align-items:center;flex-wrap:wrap;gap:0 8px;margin:12px 0;padding:8px 14px;}
+.snsy p[data-sync] {flex:1;min-width:0;margin:0;font-size:14px;}
+.snsy .btn {min-height:46px;}
+.snsy .hq {margin-inline-end:-8px;}
+.snsy.two {padding:8px 14px 14px;}
+.snr {display:flex;align-items:center;gap:8px;min-height:78px;padding:6px 14px;border-top:1px solid var(--rule);cursor:pointer;}
+.sns > .snr:first-child {border-top:0;}
+.snr.on {padding-bottom:2px;}
+.snt {flex:1;min-width:0;}
+.snn {display:flex;align-items:center;height:36px;}
+.snn b {font-size:17px;white-space:nowrap;}
+.snt > p {margin:0;font-size:13px;line-height:1.6;color:var(--mute);}
+.snr .btn {flex:none;min-height:46px;padding:0 12px;font-size:16px;}
+.snv {flex:none;width:32px;height:46px;display:grid;place-items:center;margin-inline-end:-8px;padding:0;border:0;background:none;color:var(--mute);}
+.snv svg {width:20px;height:20px;}
+.snv[aria-expanded=true] svg {transform:rotate(180deg);}
+.sno {padding:6px 14px 14px;background:var(--form-bg);box-shadow:inset -4px 0 0 var(--pen);}
+.sndy {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;font-weight:700;}
+.sndy .dchip {padding:0 10px;background:var(--paper);font-size:13.5px;}
+.sndy .dchip:first-child {margin-inline-end:auto;}
+.snar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 12px;}
+.snar label {position:relative;display:grid;place-items:center;min-height:48px;padding:4px 6px;border:1.5px solid var(--grid);border-radius:11px;background:var(--paper);color:var(--mute);font-size:14px;font-weight:700;text-align:center;}
+.snar input {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;}
+.snar label:has(input:checked) {border-color:var(--pen);background:var(--pen2);color:var(--pen);}
+.snar label:has(input:checked)::after {content:'✓';position:absolute;top:1px;inset-inline-start:7px;font-size:13px;line-height:1.4;}
+.snar label:focus-within {outline:3px solid var(--focus);outline-offset:2px;}
+.snb {display:flex;flex-wrap:wrap;gap:8px;}
+.snb .btn {flex:1;min-width:0;padding:0 8px;font-size:16px;}
+.snb .m {flex:1.8;}
+.pmwide .snb .btn {flex:1 1 170px;}
+.pmwide .snb .m {flex:1.6 1 290px;}
+.pmwide .snh .seg {max-width:440px;}
+.snset {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:58px;padding:6px 0;border:0;border-top:1px solid var(--rule);background:none;color:var(--ink);font:inherit;text-align:start;}
+.snset b,.snset small {display:block;}
+.snset small {font-size:13px;line-height:1.6;color:var(--mute);}
+.snset svg {flex:none;width:20px;height:20px;transform:rotate(90deg);color:var(--mute);}
+.snask {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 12px;font-size:14px;line-height:1.7;}
+.snask .btn {flex:none;}
+.sec h3 .snq {display:flex;align-items:center;margin-block:-10px;}
+.snlate {margin-bottom:12px;}
+.snlate .accb {padding:0;}
+.search.avs1 {align-items:center;gap:6px;}
+.search.avs1 input {min-width:0;}
+.search.avs1 .btn {flex:none;padding:0 14px;}

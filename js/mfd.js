@@ -133,18 +133,32 @@
   }
 
   // the drawing as SVG. o.mark: valves to ring (changed from the approved state); o.tap: valves can be tapped; o.tags: [{x, y, al, s, c, sz}], small text beside the lines
+  /* how full a line is. x = { d: its size (inches), id: its inside diameter where a sheet gives it, km: its length, p1, p2: the pressures at its start and its end (psig), q, gas: a maximum somebody wrote (BFPD, MMSCFD) }.
+     MOST.d: the maximum from the size alone; MOST.p: from the size and the two pressures together. Each is (x) -> { q, gas }, one of the two may be missing. The field's own method goes in here and nowhere else: it has not come yet,
+     so both are null, and a line has a maximum only where somebody wrote it. What is written goes before what is worked out */
+  const MOST = { d: null, p: null };
+  function most(x, by) {
+    if (x.q > 0 || x.gas > 0) return { q: x.q > 0 ? x.q : null, gas: x.gas > 0 ? x.gas : null }; if (!MOST[by] || !(x.d > 0) || (by === 'p' && (x.p1 == null || x.p2 == null))) return null;
+    const r = MOST[by](x); return r && (r.q > 0 || r.gas > 0) ? { q: r.q > 0 ? r.q : null, gas: r.gas > 0 ? r.gas : null } : null;
+  }
+  // f = { q, gas } on the line -> { p: per cent, of: the maximum, u: its unit }, of the liquid and the gas the one nearer to its maximum; null: no maximum is known
+  function fill(f, mx) { const L = !mx ? [] : [mx.q && { p: f.q / mx.q * 100, of: mx.q, u: 'BFPD' }, mx.gas && { p: f.gas / mx.gas * 100, of: mx.gas, u: 'MMSCFD' }].filter(Boolean); return L.sort((a, b) => b.p - a.p)[0] || null; }
+
   function svg(m, st, o) {
     o = o || {}; const D = m.draw, K = 100, f = v => +(v * K).toFixed(1), out = [];
     const fill = p => p.v ? (st[p.v] === 'OP' ? GREEN : RED) : p.lg ? (p.lg === 'OP' ? GREEN : RED) : '#' + p.f;
     out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(D.W)} ${f(D.H)}" font-family="Arial, Helvetica, sans-serif" class="mfsvg" role="img" aria-label="${esc(m.n)}">`);
     out.push('<rect width="100%" height="100%" fill="#fff"/>');
-    for (const p of D.prims) {
+    for (let i = 0; i < D.prims.length; i++) {
+      const p = D.prims[i], tx = o.txt && o.txt[i]; if (tx && !tx.c) continue;   // o.txt: {a printed text's place in the list: {c: another colour, or '' = the text is not there any more}}
       if (p.t === 'seg') out.push(`<line x1="${f(p.a[0])}" y1="${f(p.a[1])}" x2="${f(p.b[0])}" y2="${f(p.b[1])}" stroke="#111" stroke-width="${(p.w / 72 * K).toFixed(2)}"/>`);
       else if (p.t === 'poly') out.push(`<polygon points="${p.p.map(q => f(q[0]) + ',' + f(q[1])).join(' ')}" fill="${fill(p)}"${p.lw ? ` stroke="#111" stroke-width="${(p.lw / 72 * K).toFixed(2)}" stroke-linejoin="round"` : ''}/>`);
       else if (p.t === 'oval') out.push(`<circle cx="${f(p.c[0])}" cy="${f(p.c[1])}" r="${f(p.d / 2)}" fill="#${p.f}"${p.lw ? ` stroke="#${p.col}" stroke-width="${(p.lw / 72 * K).toFixed(2)}"` : ''}/>`);
       else if (p.t === 'box') out.push(`<rect x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w2)}" height="${f(p.h)}" fill="none" stroke="#111" stroke-width="${(p.lw / 72 * K).toFixed(2)}"/>`);
-      else if (p.t === 'txt') out.push(`<text x="${f(p.x)}" y="${f(p.y)}" font-size="${(p.sz / 72 * K).toFixed(1)}"${p.b ? ' font-weight="bold"' : ''} fill="#${p.col || '111111'}" text-anchor="${{ l: 'start', r: 'end', c: 'middle' }[p.al]}" dominant-baseline="central">${esc(p.s)}</text>`);
+      else if (p.t === 'txt') out.push(`<text x="${f(p.x)}" y="${f(p.y)}" font-size="${(p.sz / 72 * K).toFixed(1)}"${p.b ? ' font-weight="bold"' : ''} fill="${tx ? tx.c : '#' + (p.col || '111111')}" text-anchor="${{ l: 'start', r: 'end', c: 'middle' }[p.al]}" dominant-baseline="central">${esc(p.s)}</text>`);
     }
+    // where a finger on a well's grey name counts (under the valves, so a valve beside it still answers)
+    if (o.tap) for (const h of o.hits || []) out.push(`<rect class="mfg" data-act="mpgrey" data-w="${esc(h.w)}" data-i="${esc(h.i)}" x="${f(h.x)}" y="${f(h.y)}" width="${f(h.x2 - h.x)}" height="${f(h.y2 - h.y)}" fill="transparent"/>`);
     // OP / CL next to each valve, a ring on the changed ones, and a tap target
     for (const v of D.valves) {
       const s = st[v.id], a = ((v.ang % 360) + 360) % 360, hz = a === 0 || a === 180, vt = a === 90 || a === 270;
@@ -159,5 +173,5 @@
     return out.join('');
   }
 
-  root.MF = { full, diff, reach, alloc, svg, feeds, inlet, headers, wayOf, hdrOf, flow, splits, splitValves, splitOk, onHeader };
+  root.MF = { MOST, most, fill, full, diff, reach, alloc, svg, feeds, inlet, headers, wayOf, hdrOf, flow, splits, splitValves, splitOk, onHeader };
 })(typeof window !== 'undefined' ? window : globalThis);

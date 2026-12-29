@@ -9,6 +9,7 @@
    His answers on the hidden wells: S.cfg.hq, `hq~<well>` { seen: what was written on it before this time was looked at, keep: do not offer to hide it before 30 days }. */
 (function (root) {
   'use strict';
+  const lib = () => root.L || require('./lib.js');
   const TYPES = { NF: ['NF', 'PL'], DE: ['GL'], ORI: ['GL'], ESP: ['ESP'], ROD: ['SRP'], INJ: ['WIW'], Source: ['WSW'] }, TABS = Object.keys(TYPES);
   const TABAR = { NF: 'NF', DE: 'DE (Gas Lift بعداد)', ORI: 'ORI (Gas Lift Orifice)', ESP: 'ESP', ROD: 'ROD (SRP)', INJ: 'INJ (حقن)', Source: 'Source (مصدر مية)', MFD: 'Manifold' };
   const ST = { NF: 'Natural Flow', DE: 'Gas Lift', ORI: 'Gas Lift', ESP: 'ESP Lift', ROD: 'Sucker Rod Lift', INJ: 'Water Injection', Source: 'Water Source' };
@@ -24,8 +25,8 @@
   // ---------------- the list as it is now: Avocet's, with the engineer's changes, each row with its well of the app ----------------
   function list(A, avx, wells) {
     avx = avx || {}; const used = new Set(), tabs = A.tabs.map(t => {
-      const p = t.id + '~', seen = new Set(), rows = [];
-      const put = (r, e) => { const x = Object.assign({}, r); if (e) { if ('w' in e) x.w = e.w; if (e.st) x.st = e.st; if (e.k) x.k = Object.assign({}, r.k, e.k); if (e.h) x.h = e.h; if (e.sum) x.sum = e.sum; x.ed = 1; } if (x.w) used.add(x.w); rows.push(x); };
+      const p = t.id + '~', seen = new Set(), rows = [], hz = Object.keys(t.roles || {}).find(c => t.roles[c] === 'r:HZ');   // (Avocet's own hertz has what the panels show too: L.hzNum)
+      const put = (r, e) => { const x = Object.assign({}, r); if (e) { if ('w' in e) x.w = e.w; if (e.st) x.st = e.st; if (e.k) x.k = Object.assign({}, r.k, e.k); if (e.h) x.h = e.h; if (e.sum) x.sum = e.sum; x.ed = 1; } if (hz && x.b && x.b[hz]) x.b = Object.assign({}, x.b, { [hz]: [lib().hzNum(x.b[hz][0]), ...x.b[hz].slice(1)] }); if (x.w) used.add(x.w); rows.push(x); };
       for (const r of t.rows) { const e = avx[p + r.n]; seen.add(r.n); if (!(e && e.del)) put(r, e); }
       for (const id in avx) if (id.startsWith(p) && avx[id] && avx[id].add && !seen.has(id.slice(p.length))) put({ n: id.slice(p.length), w: null, st: ST[t.id], k: {}, b: {}, h: null, add: 1 }, avx[id]);
       rows.sort((a, b) => cmp(a.n, b.n));
@@ -109,7 +110,8 @@
       row.st = st && !/^shut/i.test(st) ? st : o.st || ST[x.id];
       for (const c of cols) {
         const role = roles[c], y = v[c]; if (role && role !== 'csg' && role !== 'mb' && role !== 'md' && !role.startsWith('r:') || y == null || y === '') continue;
-        if (role && role.startsWith('r:')) { if (typeof y === 'number') b[c] = [y, x.day]; }
+        // (an injector's water there is the day's volume, and here its rate: av.js takes the hours of each day off it. So a day it ran part of is made a whole day's)
+        if (role && role.startsWith('r:')) { if (typeof y === 'number') b[c] = [role === 'r:INJ' && h > 0 && h < 24 ? Math.round(y * 24 / h * 100) / 100 : y, x.day]; }
         else if (role === 'md') { const d = isoDay(y); if (d === x.day) row.md = 1; else if (d) k[c] = d; }
         else k[c] = typeof y === 'boolean' ? (y ? 'True' : 'False') : y;
       }
@@ -161,7 +163,7 @@
       if (!w.hid || rot.has(w.id)) continue;
       const x = rowOf(A, w.id), base = (steady(x && x.r) || { h: 0 }).h;
       for (const d of last) {
-        const r = ((reps[d] || {}).wh || {})[w.id], h = r ? num(r[0]) : null; if (!(h > 0) || h === base || L.hfixOf(S, d, w.id) !== undefined) continue;
+        const r = ((reps[d] || {}).wh || {})[w.id], h = r ? num(r[0]) : null; if (!(h > 0) || h === base || ((S.hfix || {})[d] || {})[w.id]) continue;
         out.push({ q: 'run', w, d, h, c: r[1] || '', base });
       }
       // what the technicians wrote on it since the engineer last looked

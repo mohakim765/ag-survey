@@ -1,5 +1,5 @@
 /* The sync ENGINE. Local-first: every change is marked with the time it happened and queued; when there is a network the queue is
-   sent, and the changes of the other phones are pulled (the newest edit of a record wins).
+   sent, and the changes of the other phones are pulled (the newest edit of a record wins; an edit that never met this phone's own is put together with it, C.join).
    It owns the queue (dirty / mt / cursor in S.sync), the schedule and the loop. It knows nothing of the records' shape
    (data/records.js) or of the backend's protocol (GATEWAY: data/gateway_sheet.js, or data/gateway_supabase.js when CONFIG.backend says so;
    GATEWAY.exchange / call / opBody / bgBody). */
@@ -19,9 +19,40 @@
   // force: keep the time for an audit record too (a rewritten audit must not be undone by an older copy)
   function mark(k, t, force) {
     if (!C) return; const y = st(); if (!y) return; t = t || Date.now(); idle = 0;
-    y.dirty[k] = t; if (force || k[0] !== 'a' || k[1] !== '|') y.mt[k] = t;
+    if (y.mt[k] > t && !(k[0] === 'a' && k[1] === '|')) t = y.mt[k] + 1;   // (made on a version whose writer's clock was ahead: it is still the newer one)
+    const b = y.base && y.base[k], here = b && b.m === (y.mt[k] || 0);
+    from(k, y.dev); y.dirty[k] = t; if (force || k[0] !== 'a' || k[1] !== '|') y.mt[k] = t;
+    if (b) { if (b.h || b.un || here) { b.m = t; b.un = 1; delete b.h; } else delete y.base[k]; }   // (changed with no hold before it: what was kept is not what it had)
     schedule(1500);   // a change goes out right away (a few changes in a row go together)
   }
+  /* What this phone had before its own edits of a record, kept for a few days (S.sync.base[k]), so that an edit of another phone that never met them can be put together with them:
+       { d: the record then, t: when that one was edited, m: this phone's last edit of it, un: 1 waiting to be sent, 2 sent and not seen back in the log yet }.
+     The log says who met whom: a row of another phone that comes before this phone's own row was written without it (un), and so was one that comes after it with an older time.
+     hold(k): called by the repository just before it changes a record (only the kinds the app's join knows have one). The version kept is the last one of somebody else: more edits of this phone on it are all its own. */
+  const KEEP = 3 * 864e5;
+  // S.sync.base, made the first time: what waits to be sent then was written before the phone had this code (x: nobody kept what was there before it)
+  function bases(y) { if (!y.base) { y.base = {}; for (const k in y.dirty) if (C.joins(k)) y.base[k] = { d: null, t: 0, m: y.dirty[k], un: 1, x: 1 }; } return y.base; }
+  const fixd = (k, d) => root.RECORDS.fix ? root.RECORDS.fix(k, d) : d;
+  const before = (b, k) => b && b.m && !b.x ? { t: b.t, d: fixd(k, b.d), dev: b.dv } : null;
+  // the device the record here came from (S.sync.dv), for a few days and for the kinds whose boxes are compared: a person with a phone and a computer is one name in the record, and two that may not have met
+  function from(k, dev) { const y = st(); if (!C.shows || !C.shows(k)) return; y.dv = y.dv || {}; if (dev) y.dv[k] = dev; else delete y.dv[k]; }
+  function hold(k) {
+    if (!C || !C.join || !C.joins(k)) return; const y = st(); if (!y) return;
+    const b = bases(y)[k], lt = y.mt[k] || 0; if (b && b.m && (b.un || (b.m === lt && !b.x))) return;
+    const d = get(k); y.base[k] = { d, t: lt || (d && Number(d.t)) || 0, m: 0, h: 1 }; if (y.dv && y.dv[k]) y.base[k].dv = y.dv[k];
+  }
+  // did this phone write in this record in the last days?
+  const own = k => { const y = st(), b = y && y.base && y.base[k]; return !!(b && b.m); };
+  /* a change c of another phone and this phone's own edits of the same record -> false: nothing to put together, the newest wins as always; true: it was dealt with here */
+  function meet(c, replay) {
+    const y = st(), b = C.join && y.base && y.base[c.k], lt = y.mt[c.k] || 0; if (!b || !b.m || (replay && c.t <= lt && (!b.un || c.t <= b.t))) return false;   // (replay: a row newer than what is here was never seen)
+    const here = b.m === lt, newer = c.t > lt; if (c.t === lt || c.t === b.t) return c.t === lt && !!b.un && !same(fixd(c.k, c.d), get(c.k));   // (the same time as this phone's own, which comes later in the log: its own stays)
+    const sure = !!b.un || (!newer && here); if (!sure && !(newer && C.shows(c.k))) return false;
+    const x = { t: c.t, d: fixd(c.k, root.RECORDS.strip(c.d)), u: c.u, dev: c.dev }, mine = { t: lt, d: get(c.k), u: S().me || '', mine: true, here, dev: y.dv && y.dv[c.k] }, r = C.join(c.k, newer ? x : mine, newer ? mine : x, { base: before(b, c.k), sure });
+    if (r.t == null) return !newer;   // (the newer one lacks nothing: it stays, or it is taken as always)
+    set(c.k, r.d); from(c.k, y.dev); y.mt[c.k] = b.m = r.t; y.dirty[c.k] = r.t; b.un = 1; return true;
+  }
+  const same = (x, z) => { const s = v => Array.isArray(v) ? v.map(s) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter(f => f[0] !== '_').map(f => [f, s(v[f])])) : v; return JSON.stringify(s(x)) === JSON.stringify(s(z)); };
   // first link (or the sheet was emptied): send everything on this phone
   function seedAll() {
     const y = st(), now = Date.now();
@@ -90,43 +121,50 @@
     // the app is in the background on Android: the phone's own background job sends the changes (when there is a network)
     if (!manual && typeof document !== 'undefined' && document.hidden && C.bgOn && C.bgOn()) return { ok: false, err: '' };
     running = true; lastRun = Date.now(); clearTimeout(timer);
-    let got = 0, sent = 0, cfgChanged = false, usersChanged = false, repChanged = false;
+    let got = 0, sent = 0, cfgChanged = false, usersChanged = false, repChanged = false, replay = !y.cursor; const stops = [];   // (replay: the log is read from its start: what it says was known already)
     try {
       if (C.before) await C.before();   // what the background job already sent is not sent again
+      if (C.join) bases(y);
       if (!y.seeded) seedAll();
       for (let loop = 0; loop < 40; loop++) {
         const changes = batch(300, REQ_BYTES);
         if (!auth(y)) throw Object.assign(new Error('محتاج تكتب الباسورد مرة'), { auth: 'login' });
+        const ck = root.CLOCK, left = ck && ck.real();
         const res = await root.GATEWAY.exchange(url(), { session: { tok: y.tok, dev: y.dev }, app: C.version, user: S().me || '', cursor: y.cursor, changes, push: y.push });   // push: where Firebase sends this phone's notifications
         y.auth = '';
         if (res.renew) y.tok = res.renew;   // the card renews itself every 30 days
         if (res.admin) y.adm = { devs: res.admin.devs, locked: res.admin.locked, t: Date.now() };
         const regen = !!(res.epoch && y.gen && res.epoch !== y.gen); if (res.epoch) y.gen = res.epoch;
-        for (const c of changes) if (y.dirty[c.k] === c.t) delete y.dirty[c.k];
+        for (const c of changes) if (y.dirty[c.k] === c.t) { delete y.dirty[c.k]; const b = y.base && y.base[c.k]; if (b && b.un) b.un = 2; }
         sent += changes.length;
+        if (ck && res.now) { ck.learn(res.now, left, ck.real()); y.clk = ck.keep(); ahead(res.now + ck.SKEW); }
+        if (regen || res.reset) replay = true;
         if (regen) { y.cursor = 0; continue; }   // the sheet cleaned its log: read it again from the start (nothing to send again)
         if (res.reset) { y.cursor = 0; seedAll(); continue; }
-        for (const c of res.changes || []) {
-          if (c.dev === y.dev) continue;
-          const lt = y.mt[c.k] || 0, pend = y.dirty[c.k];
-          if (pend && pend > c.t) continue;
-          if (c.t >= lt || (c.k.startsWith('a|') && !lt)) {
-            set(c.k, c.d); got++;
-            if (!c.k.startsWith('a|')) y.mt[c.k] = c.t;
-            if (pend && pend <= c.t) delete y.dirty[c.k];
+        const log = c => c.k.startsWith('a|'), rows = res.changes || [];   // (the change log's lines first: the join asks them who emptied a box)
+        for (const c of C.join ? rows.filter(log).concat(rows.filter(c => !log(c))) : rows) {
+          const b = y.base && y.base[c.k]; if (c.dev === y.dev) { if (b && b.un === 2 && c.t >= b.m) delete b.un; continue; }
+          const lt = y.mt[c.k] || 0, pend = y.dirty[c.k], met = !!b && meet(c, replay);
+          if (!met && pend && pend > c.t) continue;
+          if (met ? y.mt[c.k] !== lt : c.t >= lt || (c.k.startsWith('a|') && !lt)) {
+            if (!met) {
+              set(c.k, c.d); from(c.k, c.dev); if (!c.k.startsWith('a|')) y.mt[c.k] = c.t;
+              if (pend && pend <= c.t) { delete y.dirty[c.k]; if (b && b.un === 1) delete b.un; }
+            }
+            got++; if (C.join && c.k.startsWith('e|')) stops.push(c.k.slice(2));
             if (c.k.startsWith('cw|') || c.k.startsWith('nw|') || c.k === 'cs' || c.k === 'ir') cfgChanged = true;   // (ir: the intermittent wells are hidden)
             if (/^u[xcrq]?\|/.test(c.k)) usersChanged = true;
             if (c.k.startsWith('rp|')) repChanged = true;
           }
         }
-        y.cursor = res.cursor;
+        y.cursor = res.cursor; if (!res.more) replay = false;
         if (!res.more && !Object.keys(y.dirty).length) break;
       }
       y.last = Date.now(); y.err = ''; y.net = false; prune();
       return { ok: true, got, sent };
     } catch (e) { y.err = e.message || String(e); y.net = !!e.net; if (e.auth) { y.auth = e.auth; if (e.auth === 'login' && !e.keep) y.tok = ''; } return { ok: false, err: y.err, auth: e.auth || '' }; }   // keep: the sheet only asks for the password, the card is still good (it is shown with it)
     finally {
-      running = false; const m = manual || manualAsk; manualAsk = false; C.save(); C.onDone({ got, sent, cfgChanged, usersChanged, repChanged, manual: m });
+      running = false; const m = manual || manualAsk; manualAsk = false; C.save(); C.onDone(Object.assign({ got, sent, cfgChanged, usersChanged, repChanged, manual: m }, stops.length ? { stops } : {}));
       // still something to send: try again soon (no network: every 10 seconds, so it goes as soon as the network is back)
       // (Supabase: from the third failed round in a row the wait doubles, up to 5 minutes; the `online` event still tries at once when the network is back)
       fails = y.err && Object.keys(y.dirty).length ? fails + 1 : 0;
@@ -134,10 +172,16 @@
       if (Object.keys(y.dirty).length && !y.auth) schedule(!y.err ? 1500 : slow() ? Math.min(RETRY_CAP, wait * Math.pow(2, Math.max(0, fails - 2))) : wait);
     }
   }
+  // a time further ahead than the server takes: it wrote the record down with the most it does (`top`), and so does this phone, or the others' corrections would look older here than they are
+  function ahead(top) {
+    const y = st(); for (const k in y.mt) if (y.mt[k] > top && !y.dirty[k]) { const b = y.base && y.base[k]; if (b) { if (b.m > top) b.m = top; if (b.t > top) b.t = top; } y.mt[k] = top; }
+  }
   // forget modification times of old days (only recent days can still be edited)
   function prune() {
     const y = st(), cut = C.cutDay(); if (!cut) return;
     for (const k in y.mt) { const p = k.split('|'); if ((DAY_KEYS[p[0]] || p[0] === 'ps' || p[0] === 'pj' || p[0] === 'rp' || p[0] === 'en' || p[0] === 'as' || p[0] === 'hf' || PLAN[p[0]]) && p[1] < cut && !y.dirty[k]) delete y.mt[k]; }
+    for (const k in y.dv || {}) if (!((y.mt[k] || 0) > Date.now() - KEEP)) delete y.dv[k];
+    for (const k in y.base || {}) if (!y.dirty[k] && Math.max(y.base[k].m, y.base[k].t) < Date.now() - KEEP) delete y.base[k];
   }
   function status() { const y = st() || {}; return { linked: !!url(), pending: Object.keys(y.dirty || {}).length, last: y.last || 0, err: y.err || '', net: !!y.net, running, auth: y.auth || (url() && !auth(y) ? 'login' : ''), card: !!y.tok }; }
   // log in, new account, activation, forgotten password: asked of the sheet (no card needed). Throws only when there is no network.
@@ -168,6 +212,7 @@
     // to every minute at the next touch, write, push or return to the app. It is checked on a 15 s grid, so the real gaps are a little longer.
     setInterval(() => {
       if (document.hidden) return;
+      if (root.CLOCK && root.CLOCK.look()) { s.sync.clk = root.CLOCK.keep(); C.save(); idle = 0; go(false); return; }   // (somebody set the phone's clock: ask the server again)
       const ago = Date.now() - lastRun;   // (negative: the clock was set back since the last round. A Supabase build then polls at once instead of waiting for the clock to catch up)
       if (slow() ? ago >= 0 && ago <= pollGap(idle, POLL_BASE, POLL_CAP) : ago <= 60000) return;
       if (slow() && !(C.hold && C.hold())) idle++;   // (hold: an account waiting for the admin's activation does not slow down)
@@ -175,7 +220,7 @@
     }, 15000);
     window.addEventListener('online', () => { idle = 0; schedule(300); });
     // back in the app: sooner than the poll, but not once per switch. With nothing waiting to go out, a Supabase build waits until 30 s have passed since the last round
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { idle = 0; const ago = Date.now() - lastRun; schedule(slow() && ago >= 0 && !Object.keys((st() || {}).dirty || {}).length ? Math.max(1500, 30000 - ago) : 1500); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { idle = 0; if (root.CLOCK && root.CLOCK.look()) { s.sync.clk = root.CLOCK.keep(); C.save(); schedule(300); return; } const ago = Date.now() - lastRun; schedule(slow() && ago >= 0 && !Object.keys((st() || {}).dirty || {}).length ? Math.max(1500, 30000 - ago) : 1500); } });
     schedule(2000);
   }
   function setUrl(u) { st().url = (u || '').trim(); st().seeded = false; st().cursor = 0; st().at = url(); st().tok = ''; st().gen = 0; C.save(); schedule(500); }
@@ -190,7 +235,7 @@
     return { url: url(), body: JSON.stringify(root.GATEWAY.bgBody({ session: { tok: y.tok, dev: y.dev }, app: C.version, user: S().me || '', cursor: y.cursor, changes })), keys: sent };
   }
   // the background job sent these: they are not waiting any more (unless they changed again since)
-  function sentBy(keys) { const y = st(); let n = 0; if (!y) return 0; for (const k in keys || {}) if (y.dirty[k] === keys[k]) { delete y.dirty[k]; n++; } if (n) { y.last = Date.now(); y.err = ''; y.net = false; } return n; }
+  function sentBy(keys) { const y = st(); let n = 0; if (!y) return 0; for (const k in keys || {}) if (y.dirty[k] === keys[k]) { delete y.dirty[k]; n++; const b = y.base && y.base[k]; if (b && b.un) b.un = 2; } if (n) { y.last = Date.now(); y.err = ''; y.net = false; } return n; }
   /* the network is cut: the records go from phone to phone in a file (domain/handfile.js says which, js/handover.js is the screen).
      offer: the records the caller wants, as the queue knows them: { k, t: when it was edited, q: 1 while it waits to be sent, d (null: it was deleted) }. */
   function offer(want) {
@@ -201,26 +246,27 @@
   }
   /* takeIn: records from such a file, by the rule of the sync itself: the newest edit of a record wins, an equal one is the same edit. What the other phone had not
      sent yet waits here too, with its own time: whichever phone meets a network first delivers it, and the second time it is the same record again.
-     join(k, newer, older) -> one record of two edits that never met, or null (the caller's rule; { t, d, own: it is this phone's }). Such a record is new to everybody: its time
-     is a moment after the newer one, so it takes the place of both and an edit made after them still beats it.
+     join(k, newer, older, base) -> { d: one record of two edits that never met }, or null (the caller's rule; { t, d, own: it is this phone's, here: written last on this phone }; base: what this phone
+     had before its own edits). Such a record is new to everybody: its time is a moment after the newer one, so it takes the place of both and an edit made after them still beats it.
      dry: only say what would happen. -> { put: [k...], same, older: [k...], joined: [k...] } */
   function takeIn(list, join, dry) {
-    const y = st(), r = { put: [], same: 0, older: [], joined: [] };
+    const y = st(), r = { put: [], same: 0, older: [], joined: [] }; if (C.join) bases(y);
     for (const c of list) {
-      const mine = get(c.k), lt = y.mt[c.k] || (mine && Number(mine.t || mine.ts)) || 0;
+      const mine = get(c.k), lt = y.mt[c.k] || (mine && Number(mine.t || mine.ts)) || 0, h = y.base && y.base[c.k];
       if (c.t === lt) { r.same++; continue; }
-      const newer = c.t > lt, a = { t: c.t, d: c.d, cl: c.cl }, b = { t: lt, d: mine, own: true };
-      const m = join && mine && c.d ? join(c.k, newer ? a : b, newer ? b : a) : null;
+      const newer = c.t > lt, a = { t: c.t, d: fixd(c.k, c.d), cl: c.cl }, b = { t: lt, d: mine, own: true, here: !!h && h.m === lt };
+      const m = join && (mine || lt) && (mine || c.d) && !(h && h.m && c.t === h.t) ? join(c.k, newer ? a : b, newer ? b : a, before(h, c.k)) : null;
       if (m) r.joined.push(c.k); else if (!newer) { r.older.push(c.k); continue; }
       r.put.push(c.k); if (dry) continue;
       const t = m ? Math.max(c.t, lt) + 1 : c.t;
-      set(c.k, m || c.d); y.mt[c.k] = t;
+      set(c.k, m ? m.d : c.d); from(c.k, m ? y.dev : ''); y.mt[c.k] = t;
       if (m || c.q) y.dirty[c.k] = t; else delete y.dirty[c.k];
+      if (h && m) { h.m = t; h.un = 1; } else if (h && h.un === 1) delete h.un;
     }
     if (!dry && r.put.length) { idle = 0; C.save(); schedule(1500); }
     return r;
   }
-  function forget(k) { const y = st(); if (y) { delete y.dirty[k]; delete y.mt[k]; } }
+  function forget(k) { const y = st(); if (y) { delete y.dirty[k]; delete y.mt[k]; if (y.base) delete y.base[k]; } }
   // touch: the person is using the app (a tap, a key): the quiet spell ends, with no request of its own (the next poll comes at the base rate)
-  root.SYNC = { init, mark, run, status, setUrl, url, urlKind, urlOk: u => urlKind(u) !== '', reqBytes: REQ_BYTES, each, forget, outbox, sentBy, offer, takeIn, schedule, authOp, admInfo, cardReq, cardOp, touch: () => { idle = 0; }, _get: get, _set: set, _pollGap: pollGap };   // (_get/_set: one record, for app.js's scrub of a removed person; _pollGap: for tests)
+  root.SYNC = { init, mark, hold, own, run, status, setUrl, url, urlKind, urlOk: u => urlKind(u) !== '', reqBytes: REQ_BYTES, each, forget, outbox, sentBy, offer, takeIn, schedule, authOp, admInfo, cardReq, cardOp, touch: () => { idle = 0; }, _get: get, _set: set, _pollGap: pollGap };   // (_get/_set: one record, for app.js's scrub of a removed person; _pollGap: for tests)
 })(typeof self !== 'undefined' ? self : this);

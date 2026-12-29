@@ -52,18 +52,20 @@
   }
   const lets = AV.lets, causeIn = AV.causeIn;
 
-  /* o = { sheets: the file's (XL.read), name: the file's name, day: the production day (left out: the day before the report's date), S, A (Avocet's list), L, wells, alias, H, now, rot, gasw: [the gas wells' ids], hz2: [the wells whose
-     hertz the report writes twice], prev: the sheets are of the last report, not of this day's: the production day it was of; its hours do not stand for this day, and an app's reading after it is newer than what it has }
-     -> { day, date, blocks: [the ranges to paste], tabs: [{ tab, name col, rows, cells: Map 'r,c' -> { was, now, k, why } }], chg, look: [what he should look at], unread, n: { g, o, y }, lost } */
+  /* o = { sheets: the file's (XL.read), name: the file's name, day: the production day (left out: the day before the report's date), S, A (Avocet's list), L, wells, alias, H, now, rot, gasw: [the gas wells' ids],
+     prev: the sheets are of the last report, not of this day's: the production day it was of; its hours do not stand for this day, and an app's reading after it is newer than what it has,
+     next: the sheets are of a later report than this day's: the production day it was of. Nothing in it is this day's: the app's hours and the last readings up to the day (the app's, or Avocet's own pressure when it is newer, as its sheet has them; never a zero of Avocet over a number, nor its water) are written over it, and later lists the wells it has numbers for and the app has none }
+     -> { day, date, blocks: [the ranges to paste], tabs: [{ tab, name col, rows, cells: Map 'r,c' -> { was, now, k, why } }], chg, look: [what he should look at], unread, n: { g, o, y }, lost, later: [{ n: a well (or a line), tab, k: [the columns] }] } */
   function make(o) {
     const { S, L, wells } = o, REP = root.REP, sheets = o.sheets, find = re => sheets.find(s => re.test(String(s.name).trim()));
     const date = REP.fileDate(o.name) || inside(sheets), day = o.day || (date ? L.addDays(date, -1) : null); if (!day) return { err: 'مش عارف تاريخ التقرير: اختار يوم الإنتاج', date };
-    const y1 = L.addDays(day, -1), k = AV.kit(Object.assign({}, o, { day, ref: null })), kp = AV.kit(Object.assign({}, o, { day: y1, ref: null })), byName = REP.matcher(wells, o.alias), gas = new Set(o.gasw || []), hz2 = new Set(o.hz2 || []);
+    const y1 = L.addDays(day, -1), k = AV.kit(Object.assign({}, o, { day, ref: null })), kp = AV.kit(Object.assign({}, o, { day: y1, ref: null })), byName = REP.matcher(wells, o.alias), gas = new Set(o.gasw || []);
     const causes = causesOf(sheets), rot = o.rot ? L.rotOn(o.rot, day) : null, D = S.days[day] || {}, age = d => Math.round((Date.parse(day) - Date.parse(d)) / 864e5);
     const read = id => { const x = (D.r || {})[id]; return x && x.v && L.isDone(x) ? x : null; };
     const RD = `قراية ${dm(day)} من البرنامج`, Y1 = `آخر قراية في البرنامج (${dm(y1)})`;
     const tabs = [], look = [], unread = [], lost = [], blocks = [], seen = new Set(), his = new Set();   // (his: the rows with a test of his own: hours, and no water)
     const note = (tab, ref, n, what, did, todo) => look.push({ tab, ref, n, what, did, todo: todo || '' });
+    const later = [], stays = (tab, n, k) => { if (!o.next) return; let x = later.find(y => y.tab === tab && y.n === n); if (!x) later.push(x = { tab, n, k: [] }); if (!x.k.includes(TITLE[k])) x.k.push(TITLE[k]); }, NEXT = o.next ? `تقرير ${dm(L.addDays(o.next, 1))}` : '', base = o.next ? AV.baseOf(o.A) : null;   // (a number of the later report that stands, as the app has none for this day)
 
     // one table of the report: its rows, its columns, and what every one of its cells has
     function table(tab, sh, h, want, holes) {
@@ -84,8 +86,8 @@
       const own = h0 == null ? (stop ? 0 : 24) : Math.max(0, Math.min(24, h0));
       if (gas.has(w.id)) return w.int && rot && !rot.open.includes(w.id) ? 0 : 24;   // its row here stands at SI, 0: its hours are in the report's gas tab
       if (w.int && rot) { const open = rot.open.includes(w.id), h = open ? 12 : 0; return is(h, c0 || causeIn(causes, 'Low Reservoir Pressure/Depleted'), open ? 'بير متقطع: دوره مفتوح 12 ساعة' : 'بير متقطع: دوره مقفول'); }
-      if (w.hid) { const v = k.hours({ n }, w); if (!stop && own > 0 && v && v.h === 0) note(T, ref(t, r, 'st', 'hrs'), n, `مكتوب ${st0} و${hrsTxt(own)}، وهو في البرنامج مخفي ومقفول`, 'فضل زي ما هو', 'خليه SI وصفر لو لسه مقفول'); return own; }
-      const quiet = String(val(t, r, 'note') || '').trim(); if (quiet && own > 0 && num(val(t, r, 'vol')) === 0) { note(T, ref(t, r, 'hrs', 'vol'), n, `مكتوب ${hrsTxt(own)} والكمية صفر، والكومنت: ${quiet}`, 'الساعات والكمية فضلوا زي ما هم'); his.add(r); return own; }
+      if (w.hid) { if (own > 0) stays(T, n, 'hrs'); const v = k.hours({ n }, w); if (!stop && own > 0 && v && v.h === 0) note(T, ref(t, r, 'st', 'hrs'), n, `مكتوب ${st0} و${hrsTxt(own)}، وهو في البرنامج مخفي ومقفول`, 'فضل زي ما هو', 'خليه SI وصفر لو لسه مقفول'); return own; }
+      const quiet = String(val(t, r, 'note') || '').trim(); if (quiet && own > 0 && num(val(t, r, 'vol')) === 0) { note(T, ref(t, r, 'hrs', 'vol'), n, `مكتوب ${hrsTxt(own)} والكمية صفر، والكومنت: ${quiet}`, 'الساعات والكمية فضلوا زي ما هم'); his.add(r); stays(T, n, 'hrs'); return own; }
       const a = k.appHours(w), x = read(w.id), ran = x && num(x.v.SIP) == null;
       if (a.fx || a.h < 24) {
         if (a.h === 0 && own === 0 && stop) return 0;   // shut in both: the row stays, with its cause or without
@@ -95,8 +97,9 @@
       if (k.blank(w, null)) return own;   // (a well just added: the app knows nothing of it yet)
       if (stop || own === 0) {
         if (ran) { note(T, ref(t, r, 'st', 'hrs'), n, `كان مكتوب ${st0 || '—'} و${hrsTxt(own)}، والفني قراه شغال ${dm(day)} ومفيش وقفة ليه في البرنامج`, `بقى ${run} و24 ساعة`, 'رجّعه لو واقف فعلا'); return is(24, '', 'شغال في البرنامج وليه قراية'); }
-        note(T, ref(t, r, 'st', 'hrs'), n, 'واقف في التقرير، ومفيش وقفة ليه في البرنامج ولا قراية', 'فضل زي ما هو', 'سجّل وقفته في البرنامج لو لسه واقف'); return own;
+        stays(T, n, 'hrs'); note(T, ref(t, r, 'st', 'hrs'), n, 'واقف في التقرير، ومفيش وقفة ليه في البرنامج ولا قراية', 'فضل زي ما هو', 'سجّل وقفته في البرنامج لو لسه واقف'); return own;
       }
+      if (own < 24 && o.next) return is(24, '', `الـ ${hrsTxt(own)} بتاعت ${NEXT}، ومفيش وقفة ليه في البرنامج ${dm(day)}`);
       if (own < 24 && o.prev) return is(24, '', `الـ ${hrsTxt(own)} بتاعت التقرير اللي فات، ومفيش وقفة ليه في البرنامج`);
       if (own < 24) {
         const was = Object.keys(S.reps || {}).filter(d => d < day && d >= L.addDays(day, -7)).sort().reverse().find(d => { const q = (S.reps[d].wh || {})[w.id]; return q && q[2] === 'p' && q[0] === own && String(q[1] || '').trim() === c0; }), left = kp.appHours(w).h === own ? y1 : was;
@@ -109,24 +112,27 @@
     }
 
     /* one reading: the day's; the day before's when nobody read the well today; an older one only in an empty cell of a running well. conv(v, was): the report's own way of writing it */
+    const last = (w, F, shut) => { const y = k.reading(w, F, shut), b = base && base(w, F); return b && b.d <= day && (!y || b.d > y.d) ? { v: b.v, d: b.d, av: 1 } : y; };
+    const from = (y, d) => y.av ? `آخر قيمة في الأفوزيت: ${dm(y.d)}` : d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`;
     function reading(t, r, n, w, key, F, shut, conv, cols) {
-      const c = t.C[key]; if (!c) return null; const was = val(t, r, key), all = [c].concat(cols || []);
+      const c = t.C[key]; if (!c) return null; const was = val(t, r, key), wn = key === 'hz' ? L.hzNum(num(was)) : num(was), all = [c].concat(cols || []);
       if (shut && AV.RUNNING.has(F)) { for (const q of all) if (num((t.cells.get(r + ',' + q) || {}).was)) put(t, r, q, 0, 'البير واقف اليوم كله', 'g'); return null; }
-      const y = k.reading(w, F, shut), d = y ? age(y.d) : null; if (!shut && !(w.hid && !w.int)) for (const q of all) Object.assign(t.cells.get(r + ',' + q) || {}, { q: 1, a: d }); if (!y) return null; const newer = !!o.prev && !shut && y.d > o.prev; if (d > 1 && !newer && (shut || !blank(was))) return y;
-      const v = conv ? conv(y.v, num(was)) : r2(y.v), why = d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`, ch = all.map(q => put(t, r, q, v, why, d > 1 ? 'y' : 'g')).some(Boolean);
+      const y = last(w, F, shut), d = y ? age(y.d) : null; if (!shut && !(w.hid && !w.int)) for (const q of all) Object.assign(t.cells.get(r + ',' + q) || {}, { q: 1, a: d }); if (!y || (y.av && !y.v && num(was))) { if (!shut && num(was)) stays(t.tab, n, key); return null; } const newer = o.next ? true : !!o.prev && !shut && y.d > o.prev; if (d > 1 && !newer && (shut || !blank(was))) return y;
+      const v = conv ? conv(y.v, num(was)) : r2(y.v), why = from(y, d), ch = all.map(q => put(t, r, q, v, why, d > 1 ? 'y' : 'g')).some(Boolean);
       if (ch && d > 1 && blank(was)) note(t.tab, LT(c) + r, n, `الخانة كانت فاضية، وآخر قراية ${v} من ${dm(y.d)}`, 'اتحطت', 'اتأكد منها');
       const odd = y.r && !y.sip ? k.oddOf(w, y.r, y.d) : {}, f = (ODD[F] || [F]).find(q => odd[q]);
       if (d === 0 && f && !L.devOk(y.r, f) && v === r2(y.v) && (odd[f].typo || odd[f].p == null || Math.abs(odd[f].p) >= 30)) note(t.tab, LT(c) + r, n, `${L.devTxt(f, odd[f])}، والفني مأكدهاش`, `اتحط ${v}`, 'اتأكد منها');
-      else if (ch && d === 1 && num(was) > 0 && Math.abs(v - num(was)) > Math.max(50, 0.4 * num(was))) note(t.tab, LT(c) + r, n, `التقرير فيه ${was}، وآخر قراية في البرنامج ${v} (${dm(y1)})`, `اتحط ${v}`, 'رجّع رقم التقرير لو هو الأحدث');
+      else if (ch && !o.next && d === 1 && wn > 0 && Math.abs(v - wn) > Math.max(50, 0.4 * wn)) note(t.tab, LT(c) + r, n, `التقرير فيه ${was}، وآخر قراية في البرنامج ${v} (${dm(y1)})`, `اتحط ${v}`, 'رجّع رقم التقرير لو هو الأحدث');
       return y;
     }
-    const twice = (id, was, v) => v < 75 && (hz2.has(id) || (was >= 75 && was / v > 1.8 && was / v < 2.2)) ? v * 2 : v;
+    // the hertz the report itself has as the panel shows it (104, and no reading in the app takes its place): the half, as everywhere (L.hzNum)
+    const half = (t, r) => { const x = cell(t, r, 'hz'), v = x ? num(x.now) : null, h = L.hzNum(v); if (h !== v) set(t, r, 'hz', h, `الهرتز ${L.HZ_MIN} أو أكتر بيتقسم على 2`, x.k || 'g'); };
     const gas3 = (v, was) => { const x = rnd(v, 3); return was != null && Math.abs(was - x) < 0.0011 ? was : x; };
     const pct = (v, was) => was > 0 && was <= 1 && v > 1 ? rnd(v / 100, 4) : r2(v);
     const nobody = (t, r, n, w, h) => { if (h > 0 && !w.hid && !read(w.id)) { const y = k.reading(w, 'WH', false), x = cell(t, r, 'wh'); unread.push({ n, tab: t.tab, r, type: AV.RSTAT[w.t] || w.t, v: x ? x.now : '', from: y && x && x.k ? `آخر قراية في البرنامج، ${dm(y.d)}` : 'زي ما هي في التقرير' }); } };
     // a row that is shut in the report and still has running numbers: they are of another day (or of another row)
     const still = (t, r, keys) => { const s = cell(t, r, 'st'), h = cell(t, r, 'hrs'); if (!s || !h || !AV.STOPST.test(String(s.now || '').trim()) || num(h.now)) return; for (const q of keys) { const x = cell(t, r, q); if (x && num(x.now)) set(t, r, q, '', 'البير واقف، والرقم فاضل من قبل كده', 'o'); } };
-    const unknown = (t, r, n) => { const h = num(val(t, r, 'hrs')); if (h > 0) note(t.tab, ref(t, r, 'st'), n, 'مش موجود في البرنامج، فمفيش ليه قرايات', 'الصف فضل زي ما هو'); };
+    const unknown = (t, r, n) => { const h = num(val(t, r, 'hrs')); if (h > 0) stays(t.tab, n, 'hrs'); if (h > 0) note(t.tab, ref(t, r, 'st'), n, 'مش موجود في البرنامج، فمفيش ليه قرايات', 'الصف فضل زي ما هو'); };
 
     // ---- WELL DATA
     const wd = find(/^well data$/i), hd = wd && headOf(wd, /^WELL NAME$/, 1); if (!hd) return { err: 'الملف ده مش تقرير الإنتاج: مفيش فيه تابة WELL DATA', date, day };
@@ -137,7 +143,7 @@
       const st = String(val(W, r, 'st') || '').trim(), rt = /^LIFT$/i.test(st) ? 'PL' : REP.TYPE[U(st)], stop = AV.STOPST.test(st), h = hours(W, r, n, w), shut = h === 0, f = OF[w.t];
       if (rt && rt !== w.t && !(rt === 'NF' && w.t === 'PL') && !w.hid) note('WELL DATA', ref(W, r, 'st'), n, `نوعه في التقرير ${st} وفي البرنامج ${AV.RSTAT[w.t]}`, 'فضل زي ما هو', 'صحّح الغلط فيهم');
       const y = {}; for (const key of ['gas', 'wh', 'fl', 'cs', 'run', 'inf', 'fill', 'amp', 'hz']) {
-        if (f[key]) y[key] = reading(W, r, n, w, key, f[key], shut, key === 'gas' ? gas3 : key === 'fill' ? pct : key === 'hz' ? (v, was) => twice(w.id, was, r2(v)) : null);
+        if (f[key]) { y[key] = reading(W, r, n, w, key, f[key], shut, key === 'gas' ? gas3 : key === 'fill' ? pct : null); if (key === 'hz') half(W, r); }
         else if (num(val(W, r, key)) && (rt === w.t || stop) && !w.hid) set(W, r, key, '', `مش من قرايات النوع ده (${AV.RSTAT[w.t]})`, 'o');
       }
       still(W, r, RUNK); nobody(W, r, n, w, h); if (!w.hid && !shut && num(cell(W, r, 'wh') && cell(W, r, 'wh').now) === 0) note('WELL DATA', ref(W, r, 'wh'), n, 'شغال والضغط صفر، ومفيش قراية جديدة ليه', 'فضل زي ما هو', 'اكتب الضغط');
@@ -154,9 +160,10 @@
         const h0 = num(val(I, r, 'hrs')), was = val(I, r, 'vol'), h = hours(I, r, n, w), shut = h === 0;
         if (shut) { if (num(was)) set(I, r, 'vol', 0, 'البير واقف اليوم كله', 'g'); }
         else if (!w.hid && !his.has(r)) {   // the day's water: its rate for the hours it injected
-          const y = k.reading(w, 'INJ', false), d = y ? age(y.d) : 99; Object.assign(cell(I, r, 'vol') || {}, { q: 1, a: d }); const full = h === 24 ? '' : ` (${r2(y ? y.v : 0)} × ${hrsTxt(h)})`;
-          if (y && (d <= 1 || blank(was) || (o.prev && y.d > o.prev))) { set(I, r, 'vol', Math.round(y.v * h / 24), (d === 0 ? RD : d === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(y.d)}`) + full, d > 1 ? 'y' : 'g'); if (d === 0 && y.v % 50) vols.set(y.v, (vols.get(y.v) || []).concat([[r, n]])); }
-          else if (num(was) > 0 && h0 > 0 && h0 !== h) { set(I, r, 'vol', Math.round(num(was) * h / h0), `مفيش قراية: نفس معدل التقرير في ${hrsTxt(h)}`, 'g'); note(I.tab, ref(I, r, 'vol'), n, `مفيش قراية ${dm(day)}، والساعات اتغيرت من ${h0} لـ ${h}`, 'اتحسبت بنفس المعدل', 'اتأكد منها'); }
+          const y = k.reading(w, 'INJ', false), d = y ? age(y.d) : 99; Object.assign(cell(I, r, 'vol') || {}, { q: 1, a: d }); const full = h === 24 ? '' : ` (${r2(y ? y.v : 0)} × ${hrsTxt(h)})`, take = y && (d <= 1 || blank(was) || !!o.next || (!!o.prev && y.d > o.prev));
+          if (take) { set(I, r, 'vol', Math.round(y.v * h / 24), from(y, d) + full, d > 1 ? 'y' : 'g'); if (d === 0 && y.v % 50) vols.set(y.v, (vols.get(y.v) || []).concat([[r, n]])); }
+          else if (num(was) > 0) stays(I.tab, n, 'vol');
+          if (!take && num(was) > 0 && h0 > 0 && h0 !== h) { set(I, r, 'vol', Math.round(num(was) * h / h0), `مفيش قراية: نفس معدل التقرير في ${hrsTxt(h)}`, 'g'); note(I.tab, ref(I, r, 'vol'), n, `مفيش قراية ${dm(day)}، والساعات اتغيرت من ${h0} لـ ${h}`, 'اتحسبت بنفس المعدل', 'اتأكد منها'); }
         }
         const a = reading(I, r, n, w, 'wh', 'WH', shut), b = reading(I, r, n, w, 'cs', 'CSGP', shut);
         if (a && b && a.d === day && b.d === day && a.v > 0 && a.v === b.v) note(I.tab, ref(I, r, 'cs'), n, `الكيسنج ${b.v} زي الـ WHIP بالظبط`, 'اتحطت قراية الفني', 'اتأكد منه');
@@ -170,7 +177,7 @@
           const w = byName(n); for (const [q, u] of [['fh', 'ساعة'], ['fb', 'برميل']]) { const v = fl[q] && num(at(wf, r, fl[q])); if (v > 0) note(Q.tab, LT(fl[q]) + r, n, `مكتوب ${v} ${u} Flush`, 'متغيرتش', `خليها صفر لو مفيش Flush يوم ${dm(day)}`); }
           if (!w) { unknown(Q, r, n); continue; } if (w.t !== 'WSW') continue; seen.add(w.id);
           const h = hours(Q, r, n, w), shut = h === 0; reading(Q, r, n, w, 'wh', 'WH', shut); reading(Q, r, n, w, 'fl', 'FLP', shut); reading(Q, r, n, w, 'cs', 'CSGP', shut);
-          reading(Q, r, n, w, 'amp', 'AMP', shut, null, more); reading(Q, r, n, w, 'hz', 'HZ', shut, (v, was) => twice(w.id, was, r2(v))); nobody(Q, r, n, w, h);
+          reading(Q, r, n, w, 'amp', 'AMP', shut, null, more); reading(Q, r, n, w, 'hz', 'HZ', shut, null); half(Q, r); nobody(Q, r, n, w, h);
         }
         // his own number of the water unit: a day's figure that stays in the file, so what the app has is put beside it
         const us = wells.filter(w => w.t === 'WTU' && !w.hid), u = headOf(wf, /^WTU$/, h2.r); const v = u && num(at(wf, u.r + 1, u.c));
@@ -181,8 +188,8 @@
     const mf = find(/^manifolds?$/i), h3 = mf && headOf(mf, /^MANIFOLD$/, 1), A = o.A || {};
     if (h3 && A.mfd) {
       const M = table('MANIFOLDS', mf, h3, [['prs', /^PRESS/]]), by = new Map(A.mfd.rows.map(m => [lets(m.n), m]));
-      for (const [r, n] of M.rows) { const m = by.get(lets(n)), x = m && m.p ? k.mfdReading(m.p, m.l) : null, was = val(M, r, 'prs'); if (num(was) || (m && m.p)) Object.assign(cell(M, r, 'prs') || {}, { q: 1, a: x ? age(x.d) : null }); if (!x || (age(x.d) > 1 && !(o.prev && x.d > o.prev))) continue;
-        if (set(M, r, 'prs', r2(x.v), age(x.d) === 0 ? RD : age(x.d) === 1 ? Y1 : `آخر قراية في البرنامج: ${dm(x.d)}`, 'g') && num(was) > 0 && Math.abs(x.v - num(was)) > Math.max(50, 0.4 * num(was))) note('MANIFOLDS', ref(M, r, 'prs'), n, `كان ${was} وبقى ${r2(x.v)}${age(x.d) ? ` (قراية ${dm(y1)})` : ''}`, 'اتحطت قراية الفني', 'اتأكد منها'); }
+      for (const [r, n] of M.rows) { const m = by.get(lets(n)), x0 = m && m.p ? k.mfdReading(m.p, m.l) : null, mb = o.next && m && m.b, x = mb && typeof mb[0] === 'number' && mb[1] <= day && (!x0 || mb[1] > x0.d) ? { v: mb[0], d: mb[1], av: 1 } : x0, was = val(M, r, 'prs'); if (num(was) || (m && m.p)) Object.assign(cell(M, r, 'prs') || {}, { q: 1, a: x ? age(x.d) : null }); if (!x && num(was)) stays('MANIFOLDS', n, 'prs'); if (!x || (age(x.d) > 1 && !o.next && !(o.prev && x.d > o.prev))) continue;
+        if (set(M, r, 'prs', r2(x.v), from(x, age(x.d)), 'g') && !o.next && num(was) > 0 && Math.abs(x.v - num(was)) > Math.max(50, 0.4 * num(was))) note('MANIFOLDS', ref(M, r, 'prs'), n, `كان ${was} وبقى ${r2(x.v)}${age(x.d) ? ` (قراية ${dm(y1)})` : ''}`, 'اتحطت قراية الفني', 'اتأكد منها'); }
     }
     const none = wells.filter(w => !w.hid && w.t !== 'WTU' && !gas.has(w.id) && !seen.has(w.id)); { if (none.length) note('', '', none.map(w => w.n).join(', '), 'في البرنامج ومش في صفوف التقرير', 'مش طالعين هنا', 'ضيفهم في التقرير لو ناقصين'); }
 
@@ -194,7 +201,7 @@
       for (const [p, q] of g) { const ks = []; for (let c = p; c <= q; c++) if (!ks.includes(key(c))) ks.push(key(c)); if (t.C.amp && !t.C.gas && ks.join() === 'st' && !t.rows.some(([r]) => (cell(t, r, 'st') || {}).k)) continue; blocks.push({ tab: t.tab, r0: a, r1: z, c0: p, c1: q, keys: ks, src: t.C.amp && !t.C.gas ? 1 : 0, inj: t.C.vol ? 1 : 0 }); }
       for (const [r, name] of t.rows) for (const c of cs) { const x = t.cells.get(r + ',' + c); if (!x.k) continue; n[x.k]++; chg.push({ tab: t.tab, n: name, r, c, was: x.was, now: x.now, why: x.why, k: x.k, col: TITLE[key(c)] }); }
     }
-    return { day, date, name: o.name, causes, blocks, tabs, chg, look, unread, n, lost, none, open: L.dayWindow(day, o.H)[1] > o.now, now: o.now };
+    return { day, date, name: o.name, causes, blocks, tabs, chg, look, unread, n, lost, later, none, open: L.dayWindow(day, o.H)[1] > o.now, now: o.now };
   }
   // the date inside the report when its name has none: WELL DATA's own (row 1), a day's number
   function inside(sheets) { const sh = sheets.find(s => /^well data$/i.test(String(s.name).trim())), row = sh && sh.cells.get(1), x = row && sorted(row).map(y => y[1]).find(v => typeof v === 'number' && v > 40000 && v < 60000); return x ? root.REP.serialDay(x) : ''; }

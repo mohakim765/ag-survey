@@ -2,6 +2,7 @@
    Works on the sheets from XL.read: every table that has a "WELL NAME" header is read by its column titles. */
 (function (root) {
   'use strict';
+  const lib = () => root.L || require('./lib.js');
   // well names: XY-02A = XY 2A = xy_02a; Abc-E03 = ABC E3 …
   function toks(s) {
     s = String(s || '').toUpperCase().replace(/_/g, '-').replace(/X\(A\)/g, 'XA_');
@@ -188,7 +189,7 @@
   const fitsT = (t, r) => { if (r.rig) return true; const k = tableOf(r); return k === 'water' ? WATER(t) : k === 'gas' ? t === 'GL' : !WATER(t); };
   const isStop = r => !!r.rig || STOP.test(stOf(r));
   const r2 = v => Math.round(v * 100) / 100;
-  const desc = r => r.rig ? 'على الحفار ' + r.rig : `${stOf(r) || '—'}${num(r.hrs) != null ? ' ' + num(r.hrs) + ' ساعة' : ''}`;
+  const desc = r => r.rig ? 'على الحفار ' + r.rig : `${stOf(r) || '—'}${num(r.hrs) != null ? ' ' + lib().hrsWord(num(r.hrs)) : ''}`;
   // the type the table says: the Gas Lift sheet -> GL, a water table -> INJ / WSW, an oil table -> the status (G/L, ESP …) or lift gas
   const guess = r => {
     const k = tableOf(r), s = TYPE[stOf(r).toUpperCase()];

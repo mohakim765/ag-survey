@@ -16,8 +16,9 @@
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const dmy = d => `${d.slice(8, 10)}-${MON[+d.slice(5, 7) - 1]}-${d.slice(0, 4)}`;
   const AR = /[؀-ۿ]/;
-  const n0 = v => Math.round(v).toLocaleString('en-US');
+  const n0 = v => Math.round(v).toLocaleString('en-US'), n1 = v => (Math.round(v * 10) / 10).toLocaleString('en-US');   // n1: a reading, as it was read
 
+  const hrsE = h => h + (h === 1 ? ' hr' : ' hrs');
   // the technician's reasons in the email's words (the engineer's Avocet reasons are English already)
   const REASON = { 'Generator صيانة': 'Generator PM', 'Generator مشكلة': 'Generator problem', Wireline: 'W/L work', Treatment: 'Chemical treatment', Workover: 'Workover', Underload: 'Underload', Overload: 'Overload', 'No RPM': 'No RPM signal', 'Flowline (مشكلة في الخط)': 'Flowline problem', 'INTERMITTENT PRODUCTION': 'Intermittent production', SI: 'S/I' };
   const WORKEN = { 'بلوف': 'Valves work', 'حفار': 'Rig work', 'شغل تاني': '' };
@@ -55,7 +56,7 @@
     const [s0, e0] = L.dayWindow(day, H), [y0, y1] = L.dayWindow(yd, H), T = Math.min(e0, now);
     const rt = rotOn(o.rot, day, L), inRot = new Set(rt ? rt.open.concat(rt.shut) : []), byId = new Map(wells.map(w => [w.id, w]));
     // (a stop still open counts to the day's end; the hours an approved report set win)
-    const downH = (w, d, a, b) => { const fx = L.hfixOf(S, d, w.id); return typeof fx === 'number' ? 24 - fx : Math.min(24, L.wholeH(L.downMs(S.dt, w.id, a, b))); };
+    const downH = (w, d, a, b) => { const fx = L.hfixOf(S, d, w.id); return typeof fx === 'number' ? 24 - fx : L.dayDownH(L.downMs(S.dt, w.id, a, b), a, b); };
     const bopd = w => { const t = testOf(w); return t ? t.bopd || 0 : null; };
     const rows = [];
     if (rt) {
@@ -81,7 +82,7 @@
       let main = null, len = -1;
       for (const e of S.dt) { if (e.w !== w.id) continue; const a = Math.max(e.s, s0), z = Math.min(e.e == null ? e0 : e.e, e0); if (z > a && z - a > len) { len = z - a; main = e; } }
       const still = S.dt.some(e => e.w === w.id && e.s < T && (e.e == null || e.e >= T));
-      const more = dY && dY !== dT ? `, ${dT > dY ? 'More' : 'Less'} DT ${Math.abs(dT - dY)} hrs` : dY && dY === dT && dT < 24 ? `, Same DT as y'day` : '';
+      const more = dY && dY !== dT ? `, ${dT > dY ? 'More' : 'Less'} DT ${hrsE(Math.abs(dT - dY))}` : dY && dY === dT && dT < 24 ? `, Same DT as y'day` : '';
       const rs = main ? reasonText(main) : '**', t = (rs === '**' && o.why ? o.why(w, main) : rs) + more;
       down.push({ w, dt: dT, r: `${t ? t.replace(/^, /, '') + '. ' : ''}[${still ? 'Still Down' : 'Back to production'}]`, diff });
     }
@@ -126,14 +127,14 @@
   const supOf = (o, id) => { const r = ((o.net || {}).inj || []).find(x => x[0] === id), s = (((o.S.cfg || {}).wfx || {}).s || {})[id]; return (r ? r[2] : s) || ''; };
 
   // a standing comment's values: {p:POINT:LINE} the day's reading of a pressure point, {d:POINT:LINE} its change against
-  // yesterday's (" (+7)"), {t:POINT} the time it was read, {truck} one / no (the EPF's oil truck that day)
+  // yesterday's (" (+7)"), {t:POINT} the time it was read (its first reading of the day: a number corrected later keeps it), {truck} one / no (the EPF's oil truck that day)
   function fill(t, o) {
     const D = (o.S.days || {})[o.day] || {}, P = D.p || {}, Y = ((o.S.days || {})[o.L.addDays(o.day, -1)] || {}).p || {};
     const pv = (Q, id, hd) => { const x = Q[id], v = x && x.h ? String(x.h[hd] ?? '').trim() : ''; return /^-?\d+(\.\d+)?$/.test(v) ? +v : null; };
     const tk = truckOn(o.mtk, o.day);
     return String(t).replace(/\{d:([^:}]+):([^}]+)\}/g, (m, id, hd) => { const a = pv(P, id, hd), b = pv(Y, id, hd); if (a == null || b == null || a === b) return ''; const x = Math.round((a - b) * 10) / 10; return ` (${x > 0 ? '+' : ''}${x})`; })
       .replace(/\{truck\}/g, tk == null ? '**' : tk ? 'one' : 'no').replace(/\{p:([^:}]+):([^}]+)\}/g, (m, id, hd) => { const x = P[id], v = x && x.h ? x.h[hd] : null; return v != null && v !== '' ? String(v) : '**'; })
-      .replace(/\{t:([^}]+)\}/g, (m, id) => { const x = P[id]; if (!x || !x.t || !x.h || !Object.keys(x.h).length) return '09:00 AM'; const d = new Date(x.t), h = d.getHours(), mi = d.getMinutes(); return `${String(h % 12 || 12).padStart(2, '0')}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; });
+      .replace(/\{t:([^}]+)\}/g, (m, id) => { const x = P[id]; if (!x || !x.t || !x.h || !Object.keys(x.h).length) return '09:00 AM'; const d = new Date(x.rt || x.t), h = d.getHours(), mi = d.getMinutes(); return `${String(h % 12 || 12).padStart(2, '0')}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; });
   }
 
   // ---------------- what the day does not have: asked about, never sent empty ----------------
@@ -160,7 +161,7 @@
       const [s0, e0] = L.dayWindow(day, o.H); let len = -1;
       if (!e) for (const x of S.dt || []) { if (x.w !== w.id) continue; const a = Math.max(x.s, s0), z = Math.min(x.e == null ? e0 : x.e, e0); if (z > a && z - a > len) { len = z - a; e = x; } }
       if (e) { put({ k: 'st~' + e.id, t: 'stop', n: w.n, w: w.id, e: e.id, ar: e.o || (AR.test(e.r || '') ? e.r : '') }); return ''; }
-      const f = ((S.hfix || {})[day] || {})[w.id]; if (f && f.c && !AR.test(f.c)) return String(f.c);
+      const f = L.hfixRec(S, day, w.id); if (f && f.c && !AR.test(f.c)) return String(f.c);
       return text('cs~' + w.id, { t: 'cause', n: w.n });
     };
     // what nobody ever read of a well of the water flood is asked for. fs: [[field, label, the cell]], the hours last -> the hours: the app has none for such a well
@@ -221,7 +222,7 @@
     const th = (s, bg) => `<th style="${F}font-size:10pt;font-weight:bold;color:#FFFFFF;background:${bg};border:1px solid ${C.group};padding:4px 6px;text-align:center">${s}</th>`;
     const cell = (s, o) => `<td${o.rs ? ` rowspan="${o.rs}"` : ''}${o.cs ? ` colspan="${o.cs}"` : ''} style="${F}font-size:10pt;color:${o.fg || C.ink};background:${o.bg || o.row || '#FFFFFF'};${o.b ? 'font-weight:bold;' : ''}border:1px solid ${C.rule};${o.top ? `border-top:2px solid ${C.group};` : ''}padding:3px 6px;text-align:${o.al || 'center'};vertical-align:middle">${s}</td>`;
     // a reading: the day's; the newest before it in yellow; never read: a dash
-    const no = o => cell('—', Object.assign({}, o, { fg: C.na[1] })), rd = (x, o) => x.miss ? no(o) : cell(n0(x.v), x.o ? Object.assign({}, o, { bg: C.old[0], fg: C.old[1] }) : o);
+    const no = o => cell('—', Object.assign({}, o, { fg: C.na[1] })), rd = (x, o) => x.miss ? no(o) : cell(n1(x.v), x.o ? Object.assign({}, o, { bg: C.old[0], fg: C.old[1] }) : o);
     const pc = (p, o) => p == null ? no(o) : p === 'N/A' ? cell('N/A', Object.assign({}, o, { bg: C.na[0], fg: C.na[1] }))
       : cell((p * 100).toFixed(1) + '%', Object.assign({}, o, { b: 1 }, Math.round(p * 1000) / 1000 >= NEAR ? { bg: C.good[0], fg: C.good[1] } : p > 0 ? { bg: C.part[0], fg: C.part[1] } : { bg: C.zero[0], fg: C.zero[1] }));
     const hr = (x, o) => x.miss ? no(o) : cell(String(x.v), x.v !== 24 ? Object.assign({}, o, { bg: C.hrs[0] || o.bg, fg: C.hrs[1], b: 1 }) : o);
@@ -315,7 +316,7 @@
   function wtuOld(o, Q) {
     const R = o.AV.wfRows(o), on = new Set((o.net || {}).srcIds || []), by = new Map();
     for (const w of o.wells) if (w.t === 'WTU' && !w.hid && (!by.has(w.n) || on.has(w.id))) by.set(w.n, w);
-    return [...by.values()].map(w => { const s = Q.src(R.src(w)), c = !s.c || s.c === '—' ? '' : ': ' + s.c; return s.h.miss ? null : { h: w.n, b: [s.h.v === 0 ? `The unit is down${c}.` : `Online ${s.h.v} hrs${c}.`] }; }).filter(Boolean);
+    return [...by.values()].map(w => { const s = Q.src(R.src(w)), c = !s.c || s.c === '—' ? '' : ': ' + s.c; return s.h.miss ? null : { h: w.n, b: [s.h.v === 0 ? `The unit is down${c}.` : `Online ${hrsE(s.h.v)}${c}.`] }; }).filter(Boolean);
   }
 
   // the last day before this one that has something: f(day) -> its text; days: the ones to look at

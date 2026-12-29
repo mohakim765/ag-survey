@@ -19,9 +19,9 @@
   // the gas wells of the newest engineering report the app has (a production report writes them SI)
   const gasWells = () => { const E = X().S.eng || {}, ds = Object.keys(E).sort(); for (let i = ds.length - 1; i >= 0; i--) if ((E[ds[i]].gw || []).length) return E[ds[i]].gw; return []; };
   function replan() {
-    const A = X(), S = A.S, fix = (S.hfix || {})[RP.day] || {};
+    const A = X(), S = A.S, fix = Object.keys((S.hfix || {})[RP.day] || {}).map(id => [id, L.hfixOf(S, RP.day, id)]).filter(x => x[1] !== undefined);
     RP.plan = REP.plan({ files: RP.files, wells: A.WELLS, alias: A.SEED.alias, dt: S.dt, day: RP.day, L, h: H(), now: Date.now(), today: A.curDay(), ty: RP.ty, hs: RP.hs, nw: RP.nw, tp: RP.tp,
-      tests: S.tests, gasw: gasWells(), engD: Object.keys(S.eng || {}).sort().pop(), hfix: Object.fromEntries(Object.entries(fix).map(([k, v]) => [k, v.h])) });
+      tests: S.tests, gasw: gasWells(), engD: Object.keys(S.eng || {}).sort().pop(), hfix: Object.fromEntries(fix) });
   }
   const start = (files, day) => { RP = { files, day, ty: {}, hs: {}, nw: {}, tp: {} }; replan(); };
   async function read(list) {
@@ -50,11 +50,11 @@
   const when = (t, day) => { const d = new Date(t); return (day && L.prodDay(t, H()) === day ? '' : `${d.getDate()}/${d.getMonth() + 1} `) + X().hmA(t); };
   const TB = { gas: 'في شيت الـ Gas Lift', water: 'في جدول آبار المية', oil: 'في جدول آبار الزيت' };
   const typeWhy = a => `في البرنامج ${AR(a.from)} · ${a.why === 'table' ? TB[REP.tableOf(a.r)] : 'في التقرير'}: ${a.r.st || '—'}`;
-  const twice = d => d.rows ? 'مرتين في التقرير: ' + d.rows.map(r => `${r.st}${num(r.hrs) != null ? ' ' + num(r.hrs) + ' ساعة' : ''}`).join(' و') : `التارجت في التقرير مرتين: ${d.v.join(' و')}`;
-  const says = q => q.r.rig ? 'على الحفار ' + ltr(q.r.rig) : [ltr(q.r.st || '—'), q.rep + ' ساعة', q.r.cause ? ltr(q.r.cause) : ''].filter(Boolean).join(' · ');   // (html: each English word by itself, or the line reads backwards)
+  const twice = d => d.rows ? 'مرتين في التقرير: ' + d.rows.map(r => `${r.st}${num(r.hrs) != null ? ' ' + root.L.hrsWord(num(r.hrs)) : ''}`).join(' و') : `التارجت في التقرير مرتين: ${d.v.join(' و')}`;
+  const says = q => q.r.rig ? 'على الحفار ' + ltr(q.r.rig) : [ltr(q.r.st || '—'), root.L.hrsWord(q.rep), q.r.cause ? ltr(q.r.cause) : ''].filter(Boolean).join(' · ');   // (html: each English word by itself, or the line reads backwards)
   // what the app has of the well that day: its stops, and when a technician read it (that day and the day after)
   function appSays(w, day) {
-    const S = X().S, [s0, e0] = L.dayWindow(day, H()), fx = ((S.hfix || {})[day] || {})[w.id], open = L.openEvent(S.dt, w.id);
+    const S = X().S, [s0, e0] = L.dayWindow(day, H()), fx = L.hfixRec(S, day, w.id), open = L.openEvent(S.dt, w.id);
     const evs = S.dt.filter(e => e.w === w.id && e.s < e0 && (e.e == null || e.e > s0)).sort((a, b) => a.s - b.s), out = [];
     if (fx) out.push(`ساعاته اتعدلت من تقرير قبل كده`);
     else if (open && open.s < e0) out.push(`واقف من ${when(open.s, day)}${open.r && open.r !== 'SI' ? ' · ' + open.r : ''}`);
@@ -65,12 +65,12 @@
 
   // ================= the report that is kept =================
   function record(P) {
-    const A = X(), u = A.me(), hl = (q, x) => `التقرير ${q.rep} ساعة · البرنامج ${q.app}${x || ''}${q.r.cause ? ' · ' + q.r.cause : ''}`, tl = c => `التارجت: ${c.a || '—'}`;
+    const A = X(), u = A.me(), hl = (q, x) => `التقرير ${root.L.hrsWord(q.rep)} · البرنامج ${q.app}${x || ''}${q.r.cause ? ' · ' + q.r.cause : ''}`, tl = c => `التارجت: ${c.a || '—'}`;
     return { day: P.day, files: RP.files.map(f => f.name), date: RP.files.map(f => f.date).filter(Boolean).sort().pop() || '', by: A.S.me, byn: u ? u.name : '', t: Date.now(), stale: P.stale ? 1 : 0,
       close: P.close.map(c => it(c.w, `من ${L.stamp(c.from)}${c.r.cause ? ' · ' + c.r.cause : ''}`)), running: P.running.map(c => it(c.w, `كان واقف من ${L.stamp(c.e.s)} · اشتغل ${L.stamp(c.at)}`)),
       hrt: P.hrs.filter(q => q.v != null).map(q => it(q.w, hl(q, ` · بقت ${q.v}`))), hrk: P.hrs.filter(q => q.v == null).map(q => it(q.w, hl(q) + (q.cf ? ' · ' + q.cf : ''))),
       tg: P.tg.filter(c => c.on).map(c => it(c.w, `${tl(c)} ← ${c.b || '—'}`)), tgk: P.tg.filter(c => !c.on).map(c => it(c.w, `البرنامج ${c.a || '—'} · التقرير ${c.b || '—'}`)),
-      hidRun: P.hidRun.map(c => it(c.w, `${num(c.r.hrs)} ساعة · ${c.r.st}`)),
+      hidRun: P.hidRun.map(c => it(c.w, `${root.L.hrsWord(num(c.r.hrs))} · ${c.r.st}`)),
       types: P.ask.map(a => it(a.w, `${typeWhy(a)} · ${a.set ? 'اتغير لـ ' + AR(a.set) : 'متغيرش، فضل ' + AR(a.from)}`)),
       dup: P.dup.map(d => it(d.w, twice(d))), xd: P.xd.map(d => it(d.w, d.x)), xdate: P.xdate || null, tgs: P.tgs || null, nt: P.tests.length, gskip: P.gasSkip || 0, gwarn: gwarn(P) ? 1 : 0, defm: P.defm, eng: P.eng ? P.eng.d : null,
       miss: P.miss.map(missing), absent: P.absent.map(w => it(w)) };
@@ -101,7 +101,7 @@
     const id = q.w.id, p = RP.hs[id], own = typeof p === 'number' || p === 'own', by = q.cf && q.cf.startsWith('الإنتاج') ? 'تقرير الهندسية' : 'التقرير';
     const c = P.close.find(x => x.w.id === id), r = P.running.find(x => x.w.id === id);
     return `<div class="rask" data-rq="${esc(id)}"><div class="nm">${ltr(q.w.n)}${q.cf ? ' <span class="tag att">التقريرين مختلفين</span>' : ''}<small>${by}: ${says(q)}</small>${q.cf ? `<small>${esc(q.cf)}</small>` : ''}<small>البرنامج: ${esc(appSays(q.w, P.day))}</small></div>
-      ${seg('rphs', id, [['app', !p, 'سيب البرنامج', q.app + ' ساعة'], ['rep', p === 'rep', 'خد التقرير', q.rep + ' ساعة'], ['own', own, 'اكتب رقم', typeof p === 'number' ? p + ' ساعة' : '…']])}
+      ${seg('rphs', id, [['app', !p, 'سيب البرنامج', root.L.hrsWord(q.app)], ['rep', p === 'rep', 'خد التقرير', root.L.hrsWord(q.rep)], ['own', own, 'اكتب رقم', typeof p === 'number' ? root.L.hrsWord(p) : '…']])}
       ${own ? `<div class="rphn"><input class="in" inputmode="numeric" data-rphn="${esc(id)}" value="${typeof p === 'number' ? p : ''}" placeholder="من 0 لـ 24" aria-label="ساعات تشغيل ${esc(q.w.n)}"><span class="mute">ساعة تشغيل</span></div>` : ''}
       ${q.ask && q.v != null ? `<div class="rnow${q.now ? '' : ' ask'}"><p>${q.ask === 'down' ? 'التقرير كاتبه واقف في آخر اليوم، والبرنامج شايفه شغال دلوقتي. هو دلوقتي:' : 'التقرير كاتبه شغال، والبرنامج شايفه لسه واقف. هو دلوقتي:'}</p>${seg('rpnw', id, [['down', q.now === 'down', 'لسه واقف'], ['up', q.now === 'up', 'رجع اشتغل']])}${c ? `<small>هيتسجل واقف من ${esc(when(c.from))}</small>` : r ? `<small>الوقفة هتخلص ${esc(when(r.at))}</small>` : ''}</div>` : ''}</div>`;
   }
@@ -130,7 +130,7 @@
     if (gwarn(P)) h += `<div class="banner" style="margin-top:10px">تقرير الإنتاج بيكتب آبار الغاز SI حتى لو شغالة، والبرنامج لسه معندوش قايمة آبار الغاز. ارفع معاه تقرير الهندسية.</div>`;
     { const x = RP.files.find(f => f.base && f.base.err); if (x) h += `<div class="banner" style="margin-top:10px">شكل تقرير الإنتاج اتغير عند ${ltr(x.base.err)}، فتقرير بكرة هيتبني على اللي قبله لحد ما شكله يتظبط في البرنامج.</div>`; }
     if (P.xdate) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية بتاريخ ${esc(dm(P.xdate.eng))} وتقرير الإنتاج بتاريخ ${esc(dm(P.xdate.oil))}: مش نفس اليوم، فمتقارنوش ببعض.</div>`;
-    if (P.tgs && P.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(dm(P.tgs.d))}، والبرنامج عنده الأحدث منه (${esc(dm(P.tgs.old))})، فتارجت الـ Gas Lift مش معروض.</div>`;
+    if (P.tgs && P.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(dm(P.tgs.d))}، والبرنامج عنده أحدث منه (${esc(dm(P.tgs.old))})، فتارجت الـ Gas Lift مش معروض.</div>`;
     h += `<div class="rchips">${chip(P.hrs.length, 'فرق في الساعات أو الحالة', 'w')}${chip(P.tg.length, 'فرق في التارجت', 'w')}${chip(P.ask.length, 'نوعه مختلف', 'w')}${P.open || P.hrs.length ? '' : '<span class="chip up">الساعات والحالة زي البرنامج</span>'}</div></div>`;
     if (P.ask.length) h += `<section class="sec rsec w"><h3>نوعه في التقرير غير البرنامج: اتغير؟ <small>${P.ask.length}</small></h3>
       <p class="mute rnote">طول ما النوع متغيرش، أرقام البير من الجدول ده مش بتتاخد.</p>${P.ask.map(a => `<div class="rask"><div class="nm">${ltr(a.w.n)}<small>${esc(typeWhy(a))}</small></div>
@@ -144,7 +144,7 @@
     const list = (t, a, sub) => a.length ? `<details class="acc rinf"><summary><span class="act"><b>${t} (${a.length})</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="chev">${A.ic('chev')}</span></summary><div class="accb">${a.map(x => `<button class="wrow" data-act="well" data-w="${esc(x.i)}"><span class="wn">${esc(x.n)}</span><span class="ws">${esc(x.x)}</span><span class="wm"></span></button>`).join('')}</div></details>` : '';
     const miss = P.miss.map(missing);
     if (miss.length) h += `<section class="sec rsec"><h3>في التقرير ومش في البرنامج <small>${miss.length}</small></h3><p class="mute rnote">لو ده بير جديد دوس «ضيفه»: الاسم والنوع جايين من التقرير، وانت تكمل المنطقة ومكانه في الطريق.</p>${miss.map(missRow).join('')}</section>`;
-    h += list('مكرر في التقرير بحالتين أو رقمين', P.dup.map(d => it(d.w, twice(d)))) + list('فروق بين الإنتاج والهندسية', P.xd.map(d => it(d.w, d.x))) + list('شغالين في التقرير ومخفيين عن الفنيين', P.hidRun.map(c => it(c.w, `${num(c.r.hrs)} ساعة · ${c.r.st}`)), 'هتتسأل عليهم بعد ما تعتمد') + list('ظاهرين للفنيين ومش في التقرير', P.absent.map(w => it(w)));
+    h += list('مكرر في التقرير بحالتين أو رقمين', P.dup.map(d => it(d.w, twice(d)))) + list('فروق بين الإنتاج والهندسية', P.xd.map(d => it(d.w, d.x))) + list('شغالين في التقرير ومخفيين عن الفنيين', P.hidRun.map(c => it(c.w, `${root.L.hrsWord(num(c.r.hrs))} · ${c.r.st}`)), 'هتتسأل عليهم بعد ما تعتمد') + list('ظاهرين للفنيين ومش في التقرير', P.absent.map(w => it(w)));
     if (P.gasSkip) h += `<p class="mute">آبار الغاز حالتها من تقرير الهندسية بس، فمتقارنتش بتقرير الإنتاج.</p>`;
     if (P.tgs && (P.tgs.miss || []).length) h += `<p class="mute">ملهمش تارجت جاز في تقرير الهندسية: ${ltr(P.tgs.miss.join(', '))}.</p>`;
     return h;
@@ -160,8 +160,8 @@
     let h = `<div class="card"><h3 style="margin:0 0 4px">تقرير يوم ${esc(A.arDay(rec.day))}</h3><p class="mute" style="margin:0">${(rec.files || []).map(ltr).join('، ')} · عمله ${esc(rec.byn || '')} ${esc(L.stamp(rec.t))}</p>
       <div class="rchips">${chip('close', 'اتسجلوا واقفين', 'dn')}${chip('running', 'رجعوا شغالين', 'up')}${chip('hrt', 'ساعات اتعدلت')}${chip('tg', 'تارجت')}${rec.nt ? `<span class="chip"><b>${rec.nt}</b> تست</span>` : ''}${rec.eng ? `<span class="chip">Rig & Rigless ${esc(dm(rec.eng))}</span>` : ''}${chip('hrk', 'ساعات فضلت زي البرنامج', 'w')}${chip('hrs', 'ساعات مختلفة', 'w')}${chip('tgk', 'تارجت فضل زي البرنامج', 'w')}</div>`;
     if (rec.xdate) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية بتاريخ ${esc(rec.xdate.eng)} وتقرير الإنتاج بتاريخ ${esc(rec.xdate.oil)}: مش نفس اليوم، فمتقارنوش ببعض.</div>`;
-    if (rec.tgs && rec.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(rec.tgs.d)}، والبرنامج كان عنده الأحدث منه (${esc(rec.tgs.old)})، فتارجت الـ Gas Lift متغيرش.</div>`;
-    if (rec.hidStop) h += `<p class="mute" style="margin:8px 0 0">و${rec.hidStop} بير مخفي عن الفنيين واقف في التقرير، دول متقفلوش في البرنامج.</p>`;
+    if (rec.tgs && rec.tgs.old) h += `<div class="banner" style="margin-top:10px">تقرير الهندسية ده بتاريخ ${esc(rec.tgs.d)}، والبرنامج كان عنده أحدث منه (${esc(rec.tgs.old)})، فتارجت الـ Gas Lift متغيرش.</div>`;
+    if (rec.hidStop) h += `<p class="mute" style="margin:8px 0 0">ومن المخفيين عن الفنيين ${root.L.cntWord(rec.hidStop, 'بير واحد واقف', 'بيرين واقفين', 'آبار واقفة', 'بير واقف')} في التقرير، ومتقفلوش في البرنامج.</p>`;
     h += `<button class="btn wa wide" style="margin-top:12px" data-act="repshare" data-d="${rec.day}">${A.ic('share')} ابعت المقارنة</button>`;
     if (rec.un && A.canWells()) h += `<button class="btn wide" style="margin-top:8px" data-act="repundo" data-d="${rec.day}">رجّع كل اللي التقرير ده غيّره</button>`;
     h += '</div>';
@@ -209,14 +209,14 @@
   function del(which) {
     const A = X(); if (!A.isAdmin()) return;
     const days = Object.keys(A.S.reps || {}).sort().reverse(), l = which === 'old' ? days.slice(1) : days.filter(x => x === which); if (!l.length) return;
-    A.confirmBox(l.length > 1 ? `تمسح ${l.length} تقرير قديم ومقارناتهم؟ آخر تقرير (يوم ${dm(days[0])}) هيفضل.` : `تمسح تقرير يوم ${dm(l[0])} ومقارنته؟`, 'امسح', () => {
+    A.confirmBox(l.length > 1 ? `تمسح ${root.L.cntWord(l.length, 'تقرير قديم', 'تقريرين قدام', 'تقارير قديمة', 'تقرير قديم')} ومقارناتهم؟ آخر تقرير (يوم ${dm(days[0])}) هيفضل.` : `تمسح تقرير يوم ${dm(l[0])} ومقارنته؟`, 'امسح', () => {
       root.REPO.config.delReports(l, A.curDay());
-      A.save(); A.V.rpd = null; A.render(); root.SYNC.run(false); A.toast(l.length > 1 ? `اتمسح ${l.length} تقرير` : 'اتمسح التقرير');
+      A.save(); A.V.rpd = null; A.render(); root.SYNC.run(false); A.toast(l.length > 1 ? `اتمسح ${root.L.repsWord(l.length)}` : 'اتمسح التقرير');
     });
   }
   function text(rec) {
     const sec = (t, a) => a && a.length ? `\n\n*${t} (${a.length})*\n` + a.map(x => `- ${x.n}${x.x ? ' · ' + x.x : ''}`).join('\n') : '';
-    return `مقارنة تقرير الإنتاج مع AG Survey\nيوم ${rec.day}${rec.date ? ' · تقرير ' + rec.date : ''}` + (rec.xdate ? `\n\nتقرير الهندسية (${rec.xdate.eng}) مش نفس يوم تقرير الإنتاج (${rec.xdate.oil})، فمتقارنوش.` : '') + LISTS.map(([k, t]) => sec(t, rec[k])).join('') + (rec.hidStop ? `\n\nو${rec.hidStop} بير مخفي واقف في التقرير.` : '');
+    return `مقارنة تقرير الإنتاج مع AG Survey\nيوم ${rec.day}${rec.date ? ' · تقرير ' + rec.date : ''}` + (rec.xdate ? `\n\nتقرير الهندسية (${rec.xdate.eng}) مش نفس يوم تقرير الإنتاج (${rec.xdate.oil})، فمتقارنوش.` : '') + LISTS.map(([k, t]) => sec(t, rec[k])).join('') + (rec.hidStop ? `\n\nومن المخفيين ${root.L.cntWord(rec.hidStop, 'بير واحد واقف', 'بيرين واقفين', 'آبار واقفة', 'بير واقف')} في التقرير.` : '');
   }
 
   // ================= «تقرير الإنتاج»: the day's report, ready on the last one that was uploaded (repday.js) =================
@@ -230,7 +230,7 @@
   function work(day) {
     const A = X(), S = A.S, s = seedDay(), base = lastBase(), d = day || repDay(base); if (!s || !base) return { err: 'لسه مفيش تقرير مرفوع يتبني عليه' };
     const has = new Set(DAY().rowsIn(base).map(r => r.n.trim().toUpperCase())), add = Object.entries(answers()).filter(([id, x]) => x.a && A.WBY[id] && !has.has(A.WBY[id].n.toUpperCase())).map(([id, x]) => ({ k: x.k, n: A.WBY[id].n, after: x.after }));
-    const o = { base, look: s.look, names: s.names, add, S, A: A.avList(), L, AV: root.AV, wells: A.WELLS, alias: A.SEED.alias, H: H(), now: Date.now(), rot: A.rotNow(), gasw: gasWells(), hz2: (A.SEED.repx || {}).hz2, causes: (A.SEED.repx || {}).causes, day: d,
+    const o = { base, look: s.look, names: s.names, add, S, A: A.avList(), L, AV: root.AV, wells: A.WELLS, alias: A.SEED.alias, H: H(), now: Date.now(), rot: A.rotNow(), gasw: gasWells(), causes: (A.SEED.repx || {}).causes, day: d,
       mtk: S.cfg.mtk || A.SEED.mtk || null, fix: A.SEED.pmfix, pmail: A.SEED.pmail, net: A.wfNet(), testOf: w => (S.tests && S.tests[w.id]) || null };
     const r = DAY().make(o); if (r.err) return r; r.o = o; r.none = r.asked.filter(w => !answers()[w.id]); return r;
   }
@@ -264,23 +264,23 @@
   }
   function fill() {
     const A = X(), busy = RF && RF.busy, pick = `<input type="file" id="rff" accept="${FILES}" hidden>`;
-    let h = A.top('تقرير الإنتاج', 'جاهز على آخر تقرير اترفع', 'export') + '<main class="wrap">', r = null; const end = '</main>' + A.tabs('export'), err = RF && RF.err;
+    let h = A.top('تقرير الإنتاج', '', 'export') + '<main class="wrap">', r = null; const end = '</main>' + A.tabs('export'), err = RF && RF.err;
     if (!seedDay()) return h + '<div class="banner">شكل التقرير لسه بينزل للنسخة دي. سيب البرنامج مفتوح والنت شغال شوية.</div>' + end;
     if (!busy) try { r = work(); } catch (e) { r = { err: 'حصلت مشكلة في التقرير: ' + (e && e.message || e) }; A.logErr('report day: ' + (e && e.message || e)); }   // (never a page that does not open)
     if (busy || r.err) return h + `<div class="card">${pick}<p style="margin:0 0 10px">${busy ? 'بيقرا التقرير…' : esc(r.err)}</p><button class="btn pen wide" data-act="rfpick" ${busy ? 'disabled' : ''}>${A.ic('dl')} اختار ملف التقرير</button></div>` + end;
     const b = r.o.base, chip = (n, t, cls) => n ? `<span class="chip ${cls || ''}"><b>${n}</b> ${t}</span>` : '', todo = r.look.filter(x => x.todo);
-    h += `<div class="card">${pick}<h3 style="margin:0 0 4px">تقرير ${esc(A.arDay(r.date))}</h3><p style="margin:0">يوم الإنتاج <b>${esc(A.arDay(r.day))}</b>: من ${H()} الصبح لـ ${H()} الصبح اللي بعده.</p>
-      <p class="mute" style="margin:4px 0 0">مبني على ${RF && RF.base ? `الملف ${ltr(RF.name)}` : `تقرير ${esc(A.arDay(b.d))}`} <button type="button" class="linkbtn rother" data-act="rfpick">ابني على ملف تاني</button></p>
-      <label class="lab" style="margin-top:10px">يوم الإنتاج <em>(لو غلط غيّره)</em></label><input class="in" type="date" id="rfday" value="${r.day}" max="${A.curDay()}">`;
+    const dn = d => `${+d.slice(8)}/${+d.slice(5, 7)}`, from = RF && RF.base ? `الملف ${ltr(RF.name)}` : `تقرير ${dn(b.d)}`;
+    h += `<div class="card snc">${pick}<div class="snh"><h3>تقرير ${dn(r.date)}</h3>${root.HELP.btn('report')}<span class="snsp"></span><label class="dchip"><span>إنتاج ${dn(r.day)}</span>${A.ic('chev')}<input type="date" id="rfday" value="${r.day}" max="${A.curDay()}" aria-label="يوم الإنتاج"></label></div>
+      <p class="snl">مبني على ${from} · <button type="button" class="linkbtn rother" data-act="rfpick">غيّر الملف</button></p>`;
+    if (r.open) h += `<p class="snl">${root.HELP.warn('اليوم لسه مخلصش')}</p>`;
     if (err) h += `<div class="banner" style="margin-top:10px">${esc(err)}</div>`;
     if (b.d < r.day) h += `<div class="banner" style="margin-top:10px">آخر تقرير اترفع بتاريخ ${dm(b.d)}، والتقرير ده ${dm(r.date)}. ارفع تقرير ${dm(r.day)} من «تحديث من التقارير» عشان يتبني عليه.</div>`;
-    if (r.open) h += `<div class="banner" style="margin-top:10px">يوم ${dm(r.day)} لسه مخلصش: البير الواقف دلوقتي محسوب واقف لحد ${H()} الصبح. لو حاجة اتغيرت، طلّع الملف تاني.</div>`;
+    if (b.d > r.date) h += `<div class="banner" style="margin-top:10px">التقرير ده بتاريخ ${dm(r.date)}، ومبني على تقرير أحدث منه (${dm(b.d)}). الساعات والقرايات اتكتبت من البرنامج ليوم ${dm(r.day)}، والتشوك والتستات لسه بتوع ${dm(b.d)}.<br>لو معاك تقرير ${dm(r.day)}، دوس «غيّر الملف» واختاره.</div>`;
     h += `<div class="rchips">${chip(r.old.length, 'صف لسه متدخلش', 'w')}${chip(todo.length, 'محتاج تبص عليه', 'w')}${chip(r.none.length, 'جديد مش في التقرير', 'w')}${r.old.length || todo.length || r.none.length ? '' : '<span class="chip up">كله مدخل</span>'}</div>
-      <button class="btn pen wide" style="margin-top:12px" data-act="rfsend">${A.ic('share')} طلّع التقرير (إكسل)</button>
-      <button class="btn wide" style="margin-top:8px" data-act="go" data-v="repw">آبار التقرير وترتيبها</button>
-      <p class="mute" style="margin:8px 0 0">اللي متدخلش النهارده بيطلع آخر داتا موجودة بالبرتقالي. بيطلع ملف مضغوط (ZIP): فك الضغط على الكمبيوتر وافتحه جنب التقرير (لو الإكسل سأل عن الماكرو اختار Enable)، ودوس الزرار الأخضر يكتب كله فيه، أو انقل بزراير COPY.</p></div>`;
+      <div class="snb" style="margin-top:12px"><button class="btn pen m" data-act="rfsend">${A.ic('share')} طلّع التقرير</button><button class="btn" data-act="go" data-v="repw">الآبار</button></div></div>`;
     if (r.none.length) h += `<section class="sec rsec w"><h3>آبار جديدة مش في التقرير <small>${r.none.length}</small></h3>${r.none.map(w => askRow(w, b)).join('')}</section>`;
     if (todo.length) h += `<section class="sec rsec w"><h3>بص على دول <small>${todo.length}</small></h3>${todo.map(x => `<div class="rask"><div class="nm" style="margin:0">${ltr(x.n)}${x.ref ? ` <span class="tag">${ltr(x.ref)}</span>` : ''}<small>${esc(x.what)}</small><small>${esc(x.did)} · <b>${esc(x.todo)}</b></small></div></div>`).join('')}</section>`;
+    if (r.later && r.later.length && b.d > r.date) h += fold(`لسه برقم تقرير ${dm(b.d)} (${r.later.length})`, 'ملهمش أرقام في البرنامج لليوم ده', r.later.map(x => `<div class="irow"><span class="nm">${ltr(x.n)}</span></div>`).join(''));
     const col = (k, c) => { const y = r.o.look[k].hd.filter(q => q[1] === c && q[0] >= r.o.look[k].h && typeof q[2] === 'string' && q[2]).pop(); return y ? y[2].replace(/\s+/g, ' ') : ''; };
     if (r.old.length) h += fold(`لسه متدخلش يوم ${dm(r.day)} (${r.old.length})`, 'طالعين بآخر داتا، بالبرتقالي', r.old.map(x => `<div class="irow"><span class="nm">${ltr(x.n)}<small>${TAB[x.k]} · ${ltr([...new Set(x.c.map(c => col(x.k, c)))].filter(Boolean).join(', '))}</small></span></div>`).join(''));
     return h + end;

@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.67';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.74';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +15,8 @@
   let S = fresh();
   STORE.init({ get: () => S, onQuota: () => toast('مساحة التخزين خلصت. صدّر الداتا.') });
   // onStop: a stop a person writes, changes or deletes (any e|id the repository marks): the injectors of a running water source stop with it (admx.js, before it goes out)
-  REPO.init({ state: () => S, me: () => me(), uid: () => uid(), onStop: id => { if (window.ADMX) try { ADMX.evMarked(id); } catch (e) { logErr('injectors: ' + e.message); } } });
+  const refName = (p, id) => { const t = p === 'd' && TANKS.find(q => q.id === id), x = p === 'p' && SEED.points.find(q => q.id === id); return t ? 'ديزل ' + (t.code || t.place) : x ? x.n : (WBY[id] || {}).n || id; };   // the name a change-log line has for a record (kind, id)
+  REPO.init({ state: () => S, me: () => me(), uid: () => uid(), nameOf: refName, onStop: id => { if (window.ADMX) try { ADMX.evMarked(id); } catch (e) { logErr('injectors: ' + e.message); } } });
 
   // ---------------- config ----------------
   let WELLS = [], WBY = {}, TANKS = SEED.tanks, AVLIST = null;
@@ -60,7 +61,6 @@
   const canPlan = () => PERM.canPlan(me(), isAdmin());     // المهندس: الصيانات والشغل والمهام
   const canWells = canPlan;   // المهندس: كل حاجة في الآبار (بير جديد، النوع، الخانات الإجبارية، الإعدادات، التقارير، تعديل الأيام اللي فاتت). الأدمن زيادة: الناس والمستخدمين والربط بالشيت
   const planFor = (day, aid) => (S.plan && S.plan[day + '|' + aid]) || { staff: [], maint: [], work: [], tasks: [] };
-  const SKN = { O: 'زيت', W: 'مية', D: 'ديزل' };   // the kinds of sample
   const MAINT = { stop: 'صيانة مولد (البير هيقف)', sync: 'صيانة مولد Sync (البير مش هيقف)', other: 'صيانة تانية' };
   const WORK = ['بلوف', 'Slickline', 'Wireline', 'Coil Tubing', 'حفار', 'شغل تاني'];
   // a person in the staff list is kept as "name" or "name · phone" (the sheet shows it as it is)
@@ -80,13 +80,13 @@
   // new items from someone else that this phone hasn't opened yet
   const unseen = (d, aids) => { const seen = S.ui.seen || {}; return aids.flatMap(aid => RULES.unseenItems(planItems(d, aid), seen, S.me)); };
   function markSeen(d, aids) { S.ui.seen = S.ui.seen || {}; let ch = false; for (const aid of aids) for (const x of planItems(d, aid)) if (!S.ui.seen[x.it.id]) { S.ui.seen[x.it.id] = 1; ch = true; } if (ch) save(); }
-  const sampleArea = s => s.a || (WBY[s.w] ? WBY[s.w].a : '');
+  const awayBit = (w, d) => window.FMAP ? FMAP.away(w, myAreas(d), V.v === 'area' ? V.a : '') : '';   // «البير ده مش في منطقتك»
   const visibleWells = aid => WELLS.filter(w => w.a === aid && !w.hid);
   const tanksOf = wid => TANKS.filter(t => t.w.includes(wid));
   const dayGet = REPO.dayGet;   // (the DATA layer: data/repo.js; the screens only read a day, the repository writes it)
   const chemOf = (day, wid) => { const x = (dayGet(day).c || {})[wid]; return x && x.v ? x.v : {}; };
   const dataCh = w => (w.ch || []).filter(L.isDataChem), injCh = w => (w.ch || []).filter(c => !L.isDataChem(c));   // the technician's chemicals / the engineers' injection only
-  function prevReading(wid, day) { const ds = Object.keys(S.days).filter(d => d < day).sort().reverse(); for (const d of ds) { const r = S.days[d].r[wid]; if (r && L.isDone(r)) return { d, r }; } return null; }
+  const prevReading = (wid, day) => L.lastVals(S.days, wid, day);   // the last number written in each box before that day
   // the change log and the sync marks are written by the repository (data/repo.js); the screens only call them
   const audit = REPO.audit, sessAudit = REPO.sessAudit;
 
@@ -98,6 +98,11 @@
   // ---------------- view state ----------------
   let V = { v: 'home' }, VDAY = null; // VDAY: production day being viewed (the engineer and the admin open past days)
   const viewDay = () => VDAY || curDay();
+  /* a day gone (the engineer and the admin open one) is shown as it was at its end, not as the wells are now: untilOf = its end, or now for today; openOn = the stop the well was down with then;
+     tdy = «النهارده», or «اليوم ده» for a day gone */
+  const untilOf = d => d === curDay() ? Date.now() : Math.min(Date.now(), L.dayWindow(d, H())[1]);
+  const openOn = (wid, d) => d === curDay() ? L.openEvent(S.dt, wid) : L.openAt(S.dt, wid, untilOf(d));
+  const tdy = d => d === curDay() ? 'النهارده' : 'اليوم ده';
   const editable = () => viewDay() === curDay() || canWells();   // a day gone: the engineer and the admin (the morning's fixes)
 
   // ---------------- icons ----------------
@@ -116,11 +121,11 @@
   const hm = ts => L.hhmm(ts);
   const hmWords = v => { const [H] = v.split(':').map(Number), night = H >= 18 || H < 6, h = night ? (H >= 18 ? H - 12 : H === 0 ? 12 : H) : (H <= 12 ? H : H - 12); return `${h}:${v.split(':')[1]} ${night ? 'ليلًا' : 'نهارًا'}`; };
   const hmA = ts => hmWords(hm(ts));
-  function sinceTxt(ts) { const h = (Date.now() - ts) / 36e5; if (h < 1) return Math.max(1, Math.round(h * 60)) + ' دقيقة'; if (h < 48) return Math.round(h) + ' ساعة'; return Math.round(h / 24) + ' يوم'; }
+  function sinceTxt(ts, now) { const h = ((now || Date.now()) - ts) / 36e5, n = Math.round(h < 48 ? h : h / 24); return h < 1 ? minsWord(Math.max(1, Math.round(h * 60))) : h < 48 ? hrsWord(n) : daysWord(n); }
 
   // ---------------- status helpers ----------------
   function wellState(w, day) {
-    const r = dayGet(day).r[w.id], open = L.openEvent(S.dt, w.id);
+    const r = dayGet(day).r[w.id], open = openOn(w.id, day);
     const prev = prevReading(w.id, day);
     const ck = L.checks(w, r, prev && prev.r, S.cfg);
     for (const t of tanksOf(w.id)) { const x = dayGet(day).d[t.id]; const v = x && L.toNum(x.v); if (v != null && v < S.cfg.dieselMin) ck.push(`ديزل ${t.code || t.place} ${v}%`); }
@@ -139,7 +144,7 @@
   const shutAllDay = (w, d) => { if (w.int || !isShut(w, d)) return isShut(w, d); const [a, b] = L.dayWindow(d, H()), z = Math.min(b, Date.now()); return hidOff(w) || L.downMs(S.dt, w.id, a, z) >= z - a; };
   // the time the well ran again on that day (a stop of that day ended), when it is running now
   function restartAt(wid, day) {
-    if (L.openEvent(S.dt, wid)) return 0; const [s0, e0] = L.dayWindow(day, H()), now = Math.min(Date.now(), e0); let t = 0;
+    if (openOn(wid, day)) return 0; const [s0, e0] = L.dayWindow(day, H()), now = Math.min(Date.now(), e0); let t = 0;
     for (const e of S.dt) if (e.w === wid && e.e != null && e.e > s0 && e.e <= now && e.e > t) t = e.e;
     return t;
   }
@@ -426,7 +431,7 @@
     modal(`<h3>تعديل بياناتك</h3><p class="mute" style="margin-top:0">التعديل بيروح للأدمن، وبيتغير لما يوافق.</p>
       <label class="lab">الاسم بالكامل</label><input class="in" id="qn" value="${esc(v.name)}">
       ${jobNo(v) ? `<div class="two" style="margin-top:10px"><div><label class="lab">الرقم الوظيفي</label><input class="in" id="qe" inputmode="numeric" value="${esc(jobNo(v))}"></div><div>` : '<div style="margin-top:10px"><div>'}<label class="lab">رقم الموبايل</label><input class="in" id="qp" inputmode="tel" dir="ltr" value="${esc(v.phone || '')}"></div></div>
-      <div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button>${q && q.st === 'wait' ? '<button class="btn danger" data-act="profcancel">الغي الطلب</button>' : ''}<button class="btn pen" data-act="profok">ابعت للأدمن</button></div>`);
+      <div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button>${q && q.st === 'wait' ? '<button class="btn danger" data-act="profcancel">إلغي الطلب</button>' : ''}<button class="btn pen" data-act="profok">ابعت للأدمن</button></div>`);
   }
   function profOk() {
     const u = me(), name = (($('#qn').value || '').trim()).replace(/\s+/g, ' '), emp = $('#qe') ? L.normNum($('#qe').value.trim()) : u.emp, phone = phoneKey($('#qp').value);
@@ -482,9 +487,10 @@
       h += `<div class="banner info inst"><span>${ios ? 'عشان تثبّته على الآيفون: من Safari دوس زرار المشاركة <b>⬆</b> وبعدين <b>Add to Home Screen</b>.' : window.__installEvt ? 'تقدر تثبّت البرنامج على الكمبيوتر وتفتحه من أيقونة.' : 'تقدر تثبّته من قايمة Chrome أو Edge: <b>Install Hudhud</b>.'}</span>${!ios && window.__installEvt ? '<button class="btn sm pen" data-act="install">ثبّت</button>' : ''}<button class="ib3 xs" data-act="noinst" aria-label="اقفل">×</button></div>`;
     }
     h += cardBanner() + updBanner();
+    if (window.CLOCK && CLOCK.text()) h += `<div class="banner bad">${esc(CLOCK.text())}</div>`;
     if (isAdmin()) { const ev = secEvents(); if (ev.length) h += `<button class="banner bad wide" data-act="go" data-v="users">تنبيه أمان: ${esc(ev.map(e => e.short).join(' · '))} ← راجع</button>`; }
     if (window.MPAGE) h += MPAGE.banner();   // the manifolds' requests (mfpage.js)
-    if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${n === 1 ? 'طلب' : n + ' طلبات'} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
+    if (isAdmin()) { const n = nReqs(); if (n) h += `<button class="banner info wide" data-act="go" data-v="users">فيه ${cntWord(n, 'طلب', 'طلبين', 'طلبات', 'طلب')} من المستخدمين مستني${n === 1 ? '' : 'ة'} ردك ←</button>`; }
     if (canWells() && window.AVP) h += AVP.banner();   // what the app asks about the wells (avpage.js)
     if (canWells()) h += `<div class="card"><label class="lab">اليوم اللي بتشوفه <em>(المهندس والأدمن بس يقدروا يفتحوا أيام فاتت ويعدّلوها)</em></label><input class="in" type="date" id="vday" value="${d}" max="${curDay()}"></div>`;
     else if (d !== curDay()) VDAY = null;
@@ -509,7 +515,7 @@
   function homeFind(d) {
     const match = wellMatch(V.hq), ws = WELLS.filter(w => match(w)).sort((x, y) => L.natural(x.n, y.n));
     const vis = ws.filter(w => !w.hid), hid = ws.filter(w => w.hid);
-    let h = vis.length ? `<section class="sec"><h3>${vis.length === 1 ? 'بير واحد' : vis.length + ' بير'}${vis.length > 40 ? ' <small>اكتب أكتر عشان تقلّل</small>' : ''}</h3>${vis.slice(0, 40).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>` : '';
+    let h = vis.length ? `<section class="sec"><h3>${wellsWord(vis.length)}${vis.length > 40 ? ' <small>اكتب أكتر عشان تقلّل</small>' : ''}</h3>${vis.slice(0, 40).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>` : '';
     if (hid.length) h += `<section class="sec"><h3>آبار مش في القايمة <small>لو لقيت واحد مفتوح سجّله</small></h3>${hid.slice(0, 20).map(w => wellRow(w, d, { chip: 1, area: 1 })).join('')}</section>`;
     if (!ws.length) h += `<p class="empty">مفيش بير بالاسم ده</p>`;
     return h;
@@ -522,11 +528,11 @@
     const nT = tks.length, tDone = tks.filter(t => D.d[t.id] && D.d[t.id].v !== '').length;
     const chW = visibleWells(a.id).filter(w => dataCh(w).length), nC = chW.reduce((n, w) => n + dataCh(w).length, 0), cDone = chW.reduce((n, w) => { const cv = chemOf(d, w.id); return n + dataCh(w).filter(c => (cv[c] ?? '') !== '').length; }, 0);
     const pl = planFor(d, a.id), todo = pl.tasks.filter(t => !t.done).length + pl.maint.length + pl.work.length;
-    const nu = unseen(d, [a.id]).length, smp = S.samples.filter(s => s.day === d && sampleArea(s) === a.id), sW = smp.filter(s => s.kind === 'W').length;
+    const nu = unseen(d, [a.id]).length;
     let h = `<header class="top slim"><div class="wrap"><button class="ib" data-act="go" data-v="home" aria-label="رجوع">${ic('back')}</button><div class="tt"><h1>${esc(a.n)}</h1></div>
       <button class="fbtn ${tab === 'dt' ? 'on' : ''}" data-act="stab" data-v="dt">${ic('list')}المتابعة${nu ? `<b class="nbdg">${nu}</b>` : todo ? `<span class="fcnt">${todo}</span>` : ''}</button>${isAdmin() ? '<span class="tag" style="color:#f2f3f5;border-color:#f2f3f5">أدمن</span>' : ''}</div></header><main class="wrap">`;
     const tile = (k, label, big, sub) => `<button class="atab ${tab === k ? 'on' : ''}" data-act="stab" data-v="${k}"><span class="al">${label}</span><span class="ab">${big}</span>${sub ? `<span class="as">${sub}</span>` : ''}</button>`;
-    const T = { wells: tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : ''), samples: tile('samples', 'العينات', String(smp.length), smp.length ? Object.entries(SKN).map(([k, n]) => [n, smp.filter(s => (s.kind || 'O') === k).length]).filter(([n, c], i) => c || i < 2).map(([n, c]) => `${n} ${c}`).join(' · ') : 'مفيش لسه'), press: tile('press', 'المانيفولد', pn.n ? `${pn.f}/${pn.n}` : '—', ''), diesel: tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · ')) };
+    const T = { wells: tile('wells', 'الآبار', `${st.done}/${st.total}`, st.down ? `${st.down} واقف` : ''), press: tile('press', 'المانيفولد', pn.n ? `${pn.f}/${pn.n}` : '—', ''), diesel: tile('diesel', nC ? 'الديزل والكيميكال' : 'الديزل', nT + nC ? `${tDone + cDone}/${nT + nC}` : '—', [st.dl ? `${st.dl} ديزل تحت ${S.cfg.dieselMin}%` : '', st.cl ? `${st.cl} كيميكال ناقص` : ''].filter(Boolean).join(' · ')) };
     if (window.MEOH && MEOH.on(a.id)) { const m = MEOH.count(d); T.meoh = tile('meoh', 'الميثانول', m.n ? `${m.f}/${m.n}` : '—', ''); }
     h += `<div class="atabs">${window.ADMX ? ADMX.areaTabs(a, d, T, tile) : Object.values(T).join('')}</div>`;   // the admin's order, hidden tabs, his own tabs
     if (!editable()) h += `<div class="banner">ده يوم قديم. التعديل للمهندس والأدمن بس.</div>`;
@@ -535,7 +541,6 @@
     else if (tab === 'wells') h += areaWells(a, d);
     else if (tab === 'press') h += areaPress(a, d);
     else if (tab === 'diesel') h += areaDiesel(a, d);
-    else if (tab === 'samples') h += areaSamples(a, d);
     else if (tab === 'meoh') h += MEOH.view(a, d);
     else { h += areaDown(a, d); markSeen(d, [a.id]); }
     return h + '</main>' + tabs('home');
@@ -545,12 +550,12 @@
   function wellRow(w, d, opt) {
     opt = opt || {}; const s = wellState(w, d); const sum = s.r ? L.summary(w, s.r) : '';
     const pl = planFor(d, w.a), job = pl.maint.some(m => m.w.includes(w.id)) || pl.work.some(x => x.w === w.id);
-    const tags = [opt.area ? `<span class="tag ar">${esc((areaOf(w.a) || {}).n || '')}</span>` : '', opt.chip ? tchip(w.t) : '', s.open ? `<span class="tag dn">واقف</span>` : '', w.int ? `<span class="tag int">متقطع</span>` : '', w.hid && !w.int && canWells() ? `<span class="tag hid">مخفي</span>` : '', job ? `<span class="tag job">شغل النهارده</span>` : '', opt.dist != null ? `<span class="tag">${opt.dist}</span>` : ''].join('');
+    const tags = [opt.area ? `<span class="tag ar">${esc((areaOf(w.a) || {}).n || '')}</span>` : '', opt.chip ? tchip(w.t) : '', s.open ? `<span class="tag dn">واقف</span>` : '', w.int ? `<span class="tag int">متقطع</span>` : '', w.hid && !w.int && canWells() ? `<span class="tag hid">مخفي</span>` : '', job ? `<span class="tag job">شغل ${tdy(d)}</span>` : '', opt.dist != null ? `<span class="tag">${opt.dist}</span>` : ''].join('');
     const part = !s.open && !s.done && s.p.have > 0 && !w.hid;
-    let sub = !s.open && w.hid && isShut(w, d) ? (w.int ? 'دوره مقفول' : 'مقفول من زمان') + (sum ? ' · ' + esc(sum) : '') : s.open ? `${s.open.r && s.open.r !== 'SI' ? esc(s.open.r) + ' · ' : ''}من ${sinceTxt(s.open.s)}` : sum ? esc(sum) : 'مستني قراية';
+    let sub = !s.open && w.hid && isShut(w, d) ? (w.int ? 'دوره مقفول' : 'مقفول من زمان') + (sum ? ' · ' + esc(sum) : '') : s.open ? `${s.open.r && s.open.r !== 'SI' ? esc(s.open.r) + ' · ' : ''}من ${sinceTxt(s.open.s, untilOf(d))}${sum ? `<br><bdi dir="ltr">${esc(sum)}</bdi>` : ''}` : sum ? esc(sum) : 'مستني قراية';
     if (part) sub += ` · ناقص ${s.p.miss.map(fname).join('، ')}`;
     else if (!s.open && !s.done && s.after && !w.hid) sub += ` · محتاج قراية بعد ما رجع ${hmA(s.after)}`;
-    if (!s.open) { const [s0, e0] = L.dayWindow(d, H()), dm = L.downMs(S.dt, w.id, s0, Math.min(e0, Date.now())); if (dm > 0) sub += ` · وقف ${durTxt(dm)} النهارده`; }
+    if (!s.open) { const [s0, e0] = L.dayWindow(d, H()), dm = L.downMs(S.dt, w.id, s0, Math.min(e0, Date.now())); if (dm > 0) sub += ` · وقف ${durTxt(dm)} ${tdy(d)}`; }
     return `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)} ${tags}</span>
       <span class="ws ${s.open || sum ? '' : 'dim'}">${sub}</span>${s.ck.length ? `<span class="wa">${esc(s.ck.join(' · '))}</span>` : ''}
       <span class="wm">${part ? `<i class="mk pt" aria-label="ناقص">${s.p.have}/${s.p.need}</i>` : s.ck.length ? '<i class="mk wn">!</i>' : s.done ? `<i class="mk ok">${ic('check')}</i>` : '<i class="mk"></i>'}</span></button>`;
@@ -585,7 +590,7 @@
     if (!list.length) h += `<p class="empty">مفيش بير بالاسم ده</p>`;
     return h;
   }
-  // ---- map: wells of the area, the roads from the KML, and the phone's position (no internet needed)
+  // ---- map: the wells of every area (it opens on the area he is in), the roads from the KML, and the phone's position (no internet needed). What it knows of the wells: fieldmap.js
   let POS = null, GEO = null, MAPV = null;
   let LOCT = null;
   const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
@@ -609,16 +614,16 @@
   }
   function geoMsg(e) {
     const m = String(e && (e.message || e) || ''), c = e && e.code;
-    if (c === 1 || /denied|permission/i.test(m)) return { k: 'perm', t: 'التطبيق مش واخد إذن الموقع', how: 'من إعدادات الموبايل: التطبيقات ← Hudhud ← الأذونات ← الموقع ← "السماح أثناء استخدام التطبيق"، وشغّل "استخدام الموقع الدقيق".' };
+    if (c === 1 || /denied|permission/i.test(m)) return { k: 'perm', t: 'البرنامج مش واخد إذن الموقع', how: 'من إعدادات الموبايل: التطبيقات ← Hudhud ← الأذونات ← الموقع ← "السماح أثناء استخدام التطبيق"، وشغّل "استخدام الموقع الدقيق".' };
     if (c === 2 || /disabled|not enabled|unavailable|location services|provider/i.test(m)) return { k: 'off', t: 'الموقع مقفول في الموبايل', how: 'افتح "الموقع" (Location) من الشريط اللي فوق في الموبايل، وجرّب تاني.' };
     if (c === 3 || /timeout|timed out|اتأخر/i.test(m)) return { k: 'slow', t: 'الموبايل مجابش مكانه في الوقت', how: 'لو انت جوه مبنى اطلع برة أو جنب شباك، واستنى دقيقة وجرّب تاني.' };
     return { k: 'other', t: 'مشكلة في الموقع', how: m.slice(0, 140) };
   }
-  // far from the area (at home, in the office): keep the map on the wells and say how far
-  const farKm = () => { if (!POS || !POS.ll || !V.a) return 0; const ws = WELLS.filter(w => w.a === V.a && w.ll); if (!ws.length) return 0; const m = Math.min(...ws.map(w => L.dist(POS.ll, w.ll))); return m > 30000 ? Math.round(m / 1000) : 0; };
+  // far from the field (at home, in the office): keep the map on the wells and say how far
+  const farKm = () => { if (!POS || !POS.ll || !V.a) return 0; const ws = WELLS.filter(FMAP.onMap); if (!ws.length) return 0; const m = Math.min(...ws.map(w => L.dist(POS.ll, w.ll))); return m > 30000 ? Math.round(m / 1000) : 0; };
   function centerOnMe() {
     if (!MAPV || !POS || !POS.ll) return; const km = farKm();
-    if (km) return toast(`انت على بعد ${km} كم من ${areaOf(V.a).n}. الخريطة هتمشي معاك لما توصل.`);
+    if (km) return toast(`انت على بعد ${km} كم من أقرب بير. الخريطة هتمشي معاك لما توصل.`);
     MAPV.cx = POS.ll[0]; MAPV.cy = POS.ll[1]; MAPV.z = Math.max(MAPV.z, 3);
   }
   async function locate(quiet) {
@@ -640,17 +645,18 @@
     clearTimeout(LOCT); if (POS && POS.ll && !POS.err) LOCT = setTimeout(() => { if (V.v === 'area' && S.ui.mode === 'map' && !FM && !document.hidden) locate(true); }, 30000);
   }
   function stopGeo() { clearTimeout(LOCT); }
-  function mapBox(a) {
-    const pts = WELLS.filter(w => w.a === a.id && !w.hid && w.ll).map(w => w.ll); if (!pts.length) return null;
-    let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
-    const px = (x1 - x0) * 0.08 + 0.003, py = (y1 - y0) * 0.08 + 0.003; return [x0 - px, y0 - py, x1 + px, y1 + py];
-  }
   function areaMap(a, d) {
-    if (!MAPV || MAPV.a !== a.id) { const b = mapBox(a); MAPV = b ? { a: a.id, b, z: 1, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2 } : null; }
+    if (!MAPV || MAPV.a !== a.id) { const b = FMAP.areaBox(a.id) || FMAP.allBox(); MAPV = b ? { a: a.id, b, z: 1, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2 } : null; }
     if (!MAPV) return '<p class="empty">مفيش إحداثيات للآبار دي</p>';
-    return `<div class="mapw"><div id="map">${mapSvg(a, d)}</div><div class="mapbtns"><button class="ib2" data-act="mz" data-v="1" aria-label="تكبير">+</button><button class="ib2" data-act="mz" data-v="-1" aria-label="تصغير">−</button><button class="ib2" data-act="mme" aria-label="مكاني">◎</button><button class="ib2 meas ${MAPV.meas ? 'on' : ''}" data-act="mmeas" aria-label="المسافة من مكاني لبير">📏</button><button class="ib2" data-act="mfit" aria-label="المنطقة كلها">⤢</button><button class="ib2 north" data-act="mnorth" aria-label="الشمال لفوق"><span id="ncomp" style="transform:rotate(${MAPV.rot || 0}deg)">N</span></button></div></div>
+    return `<div class="search"><input id="mq" placeholder="روح لبير في أي منطقة" value="${esc(V.mq || '')}" autocomplete="off" dir="ltr"></div><div id="mres"></div><div class="mapw"><div id="map">${mapSvg(a, d)}</div><div class="mapbtns"><button class="ib2" data-act="mz" data-v="1" aria-label="تكبير">+</button><button class="ib2" data-act="mz" data-v="-1" aria-label="تصغير">−</button><button class="ib2" data-act="mme" aria-label="مكاني">◎</button><button class="ib2 meas ${MAPV.meas ? 'on' : ''}" data-act="mmeas" aria-label="المسافة من مكاني لبير، أو بين بيرين">📏</button><button class="ib2" data-act="mfit" aria-label="الفيلد كله، أو المنطقة">⤢</button><button class="ib2 north" data-act="mnorth" aria-label="الشمال لفوق"><span id="ncomp" style="transform:rotate(${MAPV.rot || 0}deg)">N</span></button></div></div>
       <div id="mapinfo">${mapInfo(a, d)}</div>`;
   }
+  // the zoom that shows a box whole; the furthest he may zoom out (a little more than the whole field)
+  function zoomOf(b) { const u = mapScale().base / MAPV.z, k = Math.cos((b[1] + b[3]) / 2 * Math.PI / 180); return Math.min(1000 / ((b[2] - b[0]) * k), 1000 / (b[3] - b[1])) / u; }
+  const zClamp = z => { const b = FMAP.allBox(); return Math.max(Math.min(0.5, b ? zoomOf(b) * 0.7 : 0.5), Math.min(40, z)); };
+  const showBox = b => { MAPV.z = zClamp(zoomOf(b)); MAPV.cx = (b[0] + b[2]) / 2; MAPV.cy = (b[1] + b[3]) / 2; };
+  // the whole field; when that is what is on the screen, the area
+  function mapFit() { const b = FMAP.allBox(), all = b && zClamp(zoomOf(b)), on = b && Math.abs(MAPV.z / all - 1) < 0.001 && Math.abs(MAPV.cx - (b[0] + b[2]) / 2) < 1e-6; MAPV.rot = 0; showBox(on || !b ? MAPV.b : b); }
   function mapScale() { const k = Math.cos(MAPV.cy * Math.PI / 180), b = MAPV.b; return { k, base: Math.min(1000 / ((b[2] - b[0]) * k), 1000 / (b[3] - b[1])) * MAPV.z }; }
   function mapInv(sx, sy) {
     const { k, base } = mapScale(), th = (MAPV.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th), dx = sx - 500, dy = sy - 500;
@@ -667,9 +673,18 @@
   function mapContent(a, d) {
     const pr = mapProj(); let g = '';
     for (const r of SEED.roads || []) g += `<polyline points="${r.map(p => pr(p).map(v => v.toFixed(1)).join(',')).join(' ')}" class="road"/>`;
-    for (const w of WELLS.filter(x => x.a === a.id && !x.hid && x.ll)) {
-      const [x, y] = pr(w.ll); if (x < -60 || x > 1060 || y < -60 || y > 1060) continue; const s = wellState(w, d);
-      g += `<g class="wpt t-${w.t}${s.done ? ' done' : ''}${s.open ? ' down' : ''}" data-act="mw" data-w="${w.id}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="16"/>${MAPV.z >= 1.5 || MAPV.sel === w.id ? `<text x="${(x + 22).toFixed(1)}" y="${(y + 7).toFixed(1)}">${esc(w.n)}</text>` : ''}</g>`;
+    const two = MAPV.meas && MAPV.mode === 'two' ? (MAPV.two || []).map(FMAP.point).filter(Boolean) : [], out = ([x, y]) => x < -60 || x > 1060 || y < -60 || y > 1060, far = MAPV.z < 0.6, sel = two.length ? '' : MAPV.sel;
+    for (const r of FMAP.refs()) { const p = pr(r.ll); if (out(p)) continue; const [x, y] = p.map(v => +v.toFixed(1)), on = sel === r.id; g += `<g class="rpt${on ? ' sel' : ''}" data-act="mw" data-w="${esc(r.id)}"><circle cx="${x}" cy="${y}" r="${on ? 15 : far ? 6 : 9}"/>${MAPV.z >= 3 || on ? `<text x="${x + 20}" y="${y + 7}">${esc(r.n)}</text>` : ''}</g>`; }
+    // the other areas' wells under his own, the one he picked over them all (a hidden well is on the map only while it is the one he went to)
+    const lay = w => w.id === sel ? 2 : w.a === a.id ? 1 : 0;
+    for (const w of WELLS.filter(x => FMAP.onMap(x) || (x.ll && (x.id === sel || two.some(t => t.id === x.id)))).sort((x, y) => lay(x) - lay(y))) {
+      const [x, y] = pr(w.ll); if (out([x, y])) continue; const s = wellState(w, d), on = w.id === sel, own = w.a === a.id;
+      g += `<g class="wpt t-${w.t}${s.done ? ' done' : ''}${s.open ? ' down' : ''}${own ? '' : ' far'}" data-act="mw" data-w="${w.id}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${on ? 20 : far ? 9 : own ? 16 : 13}"/>${MAPV.z >= 1.5 || on ? `<text x="${(x + 24).toFixed(1)}" y="${(y + 7).toFixed(1)}">${esc(w.n)}</text>` : ''}</g>`;
+    }
+    if (far) g += FMAP.names(a.id, pr);
+    if (two.length) {
+      const q = two.map(t => pr(t.ll)); if (q[1]) { g += `<line x1="${q[0][0].toFixed(1)}" y1="${q[0][1].toFixed(1)}" x2="${q[1][0].toFixed(1)}" y2="${q[1][1].toFixed(1)}" class="mline"/>`; const mx = (q[0][0] + q[1][0]) / 2, my = (q[0][1] + q[1][1]) / 2; if (Math.abs(mx) < 3000 && Math.abs(my) < 3000) g += `<text x="${mx.toFixed(1)}" y="${(my - 20).toFixed(1)}" class="mlab">${fmtDist(L.dist(two[0].ll, two[1].ll))}</text>`; }
+      two.forEach((t, i) => { const [x, y] = q[i].map(v => +v.toFixed(1)); if (!out([x, y])) g += `<g class="tw2"><circle cx="${x}" cy="${y}" r="24"/><text x="${x}" y="${y + 9}">${i + 1}</text><text x="${x}" y="${y + 56}" class="tw3">${esc(t.n)}</text></g>`; });
     }
     const mw = measWell();
     if (mw) { // arrow from me to the well, with the distance in the middle
@@ -682,27 +697,45 @@
     return g;
   }
   function mapSvg(a, d) { return `<svg viewBox="0 0 1000 1000" class="map" role="img" aria-label="خريطة الآبار">${mapContent(a, d)}</svg>`; }
-  const measWell = () => MAPV && MAPV.meas && POS && POS.ll && MAPV.sel && WBY[MAPV.sel] && WBY[MAPV.sel].ll ? WBY[MAPV.sel] : null;
+  const measWell = () => MAPV && MAPV.meas && MAPV.mode !== 'two' && POS && POS.ll && MAPV.sel ? FMAP.point(MAPV.sel) : null;
   const bearTxt = b => ['الشمال', 'الشمال الشرقي', 'الشرق', 'الجنوب الشرقي', 'الجنوب', 'الجنوب الغربي', 'الغرب', 'الشمال الغربي'][Math.round(b / 45) % 8];
   function fitMeToWell(w) { // show me and the well together
     if (!MAPV || !POS || !POS.ll || !w.ll || farKm()) return;
     const { k, base } = mapScale(), b1 = base / MAPV.z, span = Math.max(Math.abs(w.ll[0] - POS.ll[0]) * k, Math.abs(w.ll[1] - POS.ll[1])) * b1;
-    MAPV.cx = (w.ll[0] + POS.ll[0]) / 2; MAPV.cy = (w.ll[1] + POS.ll[1]) / 2; MAPV.z = Math.max(0.5, Math.min(12, 650 / Math.max(span, 1)));
+    MAPV.cx = (w.ll[0] + POS.ll[0]) / 2; MAPV.cy = (w.ll[1] + POS.ll[1]) / 2; MAPV.z = zClamp(Math.min(12, 650 / Math.max(span, 1)));
   }
+  function fitTwo(p, q) { const b1 = mapScale().base / MAPV.z, k = Math.cos((p.ll[1] + q.ll[1]) / 2 * Math.PI / 180), span = Math.max(Math.abs(p.ll[0] - q.ll[0]) * k, Math.abs(p.ll[1] - q.ll[1])) * b1; MAPV.z = zClamp(Math.min(12, 560 / Math.max(span, 1))); keepAnchor([(p.ll[0] + q.ll[0]) / 2, (p.ll[1] + q.ll[1]) / 2], [575, 500]); }   // (a little to the right: the buttons are on the left)
+  // a point he tapped on the map, or went to from the search (go: the map moves to it)
+  function mapPick(id, go) {
+    const p = MAPV && FMAP.point(id); if (!p) return; let mid = !!MAPV.meas;
+    if (MAPV.meas && MAPV.mode === 'two') { const t = (MAPV.two || []).filter(x => FMAP.point(x)); if (t.length === 1 && t[0] === id) return; MAPV.two = t.length === 1 ? [t[0], id] : [id]; if (MAPV.two.length === 2) fitTwo(FMAP.point(t[0]), p); else if (go) goTo(p); }
+    else { MAPV.sel = id; if (MAPV.meas) { if (POS && POS.ll) fitMeToWell(p); else toast('لسه مكانك متحددش، استنى ثواني'); } if (go && (!MAPV.meas || !POS || !POS.ll || farKm())) { goTo(p); mid = true; } }
+    drawMapOnly(); const i = mid ? $('.mapw') : $('#mapinfo'); if (i) i.scrollIntoView({ behavior: 'smooth', block: mid ? 'center' : 'nearest' });
+  }
+  // about 8 km across, or as near as it already is
+  function goTo(p) { MAPV.cx = p.ll[0]; MAPV.cy = p.ll[1]; MAPV.z = Math.max(MAPV.z, zClamp(1000 / (8 / 111.2) / (mapScale().base / MAPV.z))); }
   function mapInfo(a, d) {
     let h = '';
+    if (MAPV.meas) h += `<div class="seg modes mmode">${[['me', 'من مكاني'], ['two', 'بين بيرين']].map(([k, t]) => `<button class="${(MAPV.mode || 'me') === k ? 'on' : ''}" aria-pressed="${(MAPV.mode || 'me') === k}" data-act="mmode" data-v="${k}">${t}</button>`).join('')}</div>`;
+    if (MAPV.meas && MAPV.mode === 'two') {   // from one well to another: no GPS, wherever he is
+      const [A, B] = (MAPV.two || []).map(FMAP.point).filter(Boolean), nm = p => `<b dir="ltr">${esc(p.n)}</b> (${esc(FMAP.where(p))})`;
+      return h + (B ? `<div class="meascard"><span class="ml">من ${nm(A)} لـ ${nm(B)}</span><span class="mv">${fmtDist(L.dist(A.ll, B.ll))} <span class="mar">${arrow(L.bearing(A.ll, B.ll))}</span></span><span class="ms">ناحية ${bearTxt(L.bearing(A.ll, B.ll))} · في خط مستقيم · من غير GPS</span></div><p class="mute" style="margin:10px 2px">عشان تقيس بين بيرين تانيين دوس على البير الأول وبعده التاني.</p>`
+        : `<div class="meascard"><span class="ml">${A ? `الأول ${nm(A)}. دوس على البير التاني` : 'دوس على البير الأول'}</span><span class="ms">على الخريطة، أو اكتب اسمه في البحث اللي فوقها</span></div>`);
+    }
     if (MAPV.meas) {
       const w = measWell();
       h += w ? `<div class="meascard"><span class="ml">من مكانك لـ <b dir="ltr">${esc(w.n)}</b></span><span class="mv">${fmtDist(L.dist(POS.ll, w.ll))} <span class="mar">${arrow(L.bearing(POS.ll, w.ll))}</span></span><span class="ms">ناحية ${bearTxt(L.bearing(POS.ll, w.ll))} · دقة الـ GPS ${POS.acc} متر · المسافة في خط مستقيم</span></div>`
-        : `<div class="meascard"><span class="ml">${POS && POS.ll ? 'اضغط على البير اللي عاوز تعرف المسافة ليه' : GEO ? 'بيحدد مكانك… من غير نت أول مرة ممكن تاخد دقيقة' : 'لسه مكانك متحددش. اضغط ◎'}</span><span class="ms">علشان تقفل المسافة اضغط 📏 تاني</span></div>`;
+        : `<div class="meascard"><span class="ml">${POS && POS.ll ? 'دوس على البير اللي عاوز تعرف المسافة ليه' : GEO ? 'بيحدد مكانك… من غير نت أول مرة ممكن تاخد دقيقة' : 'لسه مكانك متحددش. دوس ◎'}</span><span class="ms">عشان تقفل المسافة دوس 📏 تاني</span></div>`;
     }
-    if (MAPV.sel && WBY[MAPV.sel]) { const w = WBY[MAPV.sel]; h += `<section class="sec"><h3>${esc(w.n)} <small>${esc(TYPE_AR[w.t])}</small></h3>${wellRow(w, d, { chip: 1, dist: POS && POS.ll && w.ll ? fmtDist(L.dist(POS.ll, w.ll)) : null })}</section>`; }
+    const P = MAPV.sel && FMAP.point(MAPV.sel), dst = P && POS && POS.ll ? fmtDist(L.dist(POS.ll, P.ll)) : null;
+    if (P && P.w) h += awayBit(P.w, d) + `<section class="sec"><h3>${esc(P.n)} <small>${esc(TYPE_AR[P.w.t])}</small></h3>${wellRow(P.w, d, { chip: 1, area: P.w.a !== a.id, dist: dst })}</section>`;
+    else if (P) h += `<section class="sec"><h3><bdi dir="ltr">${esc(P.n)}</bdi> <small>من ملف KML</small></h3><div class="pbody">${dst ? `<b>على بعد ${dst} ${arrow(L.bearing(POS.ll, P.ll))}</b><br>` : ''}<span class="mute">للمكان بس: مالوش قراية ولا بيتحسب ناقص<br><bdi dir="ltr">${P.ll[1].toFixed(5)}, ${P.ll[0].toFixed(5)}</bdi></span></div></section>`;
     const km = farKm();
-    if (POS && POS.ll && km) h += `<div class="banner" style="margin-top:10px">مكانك اتحدد، بس انت على بعد ${km} كم من ${esc(a.n)}، فالخريطة فاضلة على الآبار. لما توصل المنطقة هتلاقي نفسك على الخريطة وأقرب آبار ليك.</div>`;
+    if (POS && POS.ll && km) h += `<div class="banner" style="margin-top:10px">مكانك اتحدد، بس انت على بعد ${km} كم من أقرب بير، فالخريطة فاضلة على الآبار. لما توصل الفيلد هتلاقي نفسك على الخريطة وأقرب آبار ليك.</div>`;
     else if (POS && POS.ll) {
-      const near = WELLS.filter(w => w.a === a.id && !w.hid && w.ll).map(w => ({ w, m: L.dist(POS.ll, w.ll) })).sort((x, y) => x.m - y.m).slice(0, 6);
-      h += `<section class="sec"><h3>أقرب آبار ليك <small>دقة الـ GPS ${POS.acc} متر</small></h3>${near.map(x => wellRow(x.w, d, { chip: 1, dist: fmtDist(x.m) + ' ' + arrow(L.bearing(POS.ll, x.w.ll)) })).join('')}</section>`;
-    } else h += `<p class="mute" style="margin:10px 2px">${GEO ? 'بيدوّر على مكانك… لو مفيش نت، أول مرة الـ GPS ممكن ياخد لحد دقيقة، خليك في مكان مكشوف.' : POS && POS.err ? '<b>مش قادر أجيب مكانك: ' + esc(POS.err.t || POS.err) + '.</b> ' + esc(POS.err.how || '') + ' وبعدها اضغط ◎ تاني.' : 'اضغط ◎ علشان تشوف مكانك وأقرب آبار ليك.'}</p>`;
+      const near = WELLS.filter(FMAP.onMap).map(w => ({ w, m: L.dist(POS.ll, w.ll) })).sort((x, y) => x.m - y.m).slice(0, 6);
+      h += `<section class="sec"><h3>أقرب آبار ليك <small>دقة الـ GPS ${POS.acc} متر</small></h3>${near.map(x => wellRow(x.w, d, { chip: 1, area: x.w.a !== a.id, dist: fmtDist(x.m) + ' ' + arrow(L.bearing(POS.ll, x.w.ll)) })).join('')}</section>`;
+    } else h += `<p class="mute" style="margin:10px 2px">${GEO ? 'بيدوّر على مكانك… لو مفيش نت، أول مرة الـ GPS ممكن ياخد لحد دقيقة، خليك في مكان مكشوف.' : POS && POS.err ? '<b>مش قادر أجيب مكانك: ' + esc(POS.err.t || POS.err) + '.</b> ' + esc(POS.err.how || '') + ' وبعدها دوس ◎ تاني.' : 'دوس ◎ عشان تشوف مكانك وأقرب آبار ليك.'}</p>`;
     return h;
   }
   const fmtDist = m => m < 1000 ? Math.round(m / 10) * 10 + ' م' : (m / 1000).toFixed(1) + ' كم';
@@ -713,36 +746,10 @@
     if (i && !noInfo) i.innerHTML = mapInfo(a, viewDay());
   }
   const ptAr = hd => { const m = /^Point (\d+)$/.exec(hd || ''); return m ? 'النقطة ' + m[1] : ''; };   // «Point 11» is «النقطة 11» on the phone
-  // the readings of a manifold's lines, and of everything in the area's «المانيفولد» tab (with the pressures that live inside a manifold's card, pbox.js): n boxes, f written
-  const linesN = (p, d) => { const x = dayGet(d).p[p.id]; return { n: p.h.length, f: p.h.filter(hd => x && (x.h[hd || '-'] ?? '') !== '').length }; };
-  function pressN(aid, d) { const l = SEED.points.filter(p => p.a === aid).map(p => linesN(p, d)).concat(window.PBOX ? [PBOX.all(aid, d)] : []); return { n: l.reduce((s, x) => s + x.n, 0), f: l.reduce((s, x) => s + x.f, 0) }; }
-  // the numbers on the screen after a box is written (the page is not drawn again: the keyboard stays)
-  function pressCounts() {
-    if (V.v !== 'area') return; const d = viewDay(), put = (s, c) => { const el = $(s); if (el && c.n) el.textContent = `${c.f}/${c.n}`; }; put('.atab[data-v=press] .ab', pressN(V.a, d));
-    if (!window.PBOX || PBOX.area() !== V.a) return; const p = SEED.points.find(q => q.id === PBOX.host()); if (p) put('[data-mc=lines]', linesN(p, d)); for (const k in PBOX.NAME) put(`[data-mc=${k}]`, PBOX.count(k, d));
-  }
-  function areaPress(a, d) {
-    const D = dayGet(d), ro = editable() ? '' : 'disabled';
-    const ps = SEED.points.filter(p => p.a === a.id).sort((x, y) => x.o - y.o);
-    const mb = window.MPAGE ? MPAGE.areaBit(a.id) : '';
-    if (!ps.length) return mb + '<p class="empty">مفيش نقط ضغط في المنطقة دي</p>';
-    let h = mb + `<button class="btn wa2 wide" style="margin-top:12px" data-act="pimg">${ic('share')} ابعت المانيفولد صورة</button>`; const kinds = [...new Set(ps.map(p => p.kind))];
-    for (const k of kinds) {
-      h += `<section class="sec"><h3>${esc(k)}</h3>`;
-      for (const p of ps.filter(x => x.kind === k)) {
-        const box = !!window.PBOX && PBOX.area() === a.id && PBOX.host() === p.id, sel = box && PBOX.on(a.id, V.mt) ? V.mt : '', ln = linesN(p, d);   // the two pressures of pbox.js are tabs inside their manifold, and go out in its picture
-        h += `<div class="mfh"><b dir="ltr">${esc(p.n)}</b><button class="btn sm wa2" data-act="pimg" data-p="${esc(p.id)}" aria-label="ابعت ${esc(p.n)}">${ic('share')} ابعته</button></div>`;
-        if (box) h += PBOX.strip(sel, d, `${ln.f}/${ln.n}`);
-        if (sel) { h += PBOX.view(sel, d); continue; }
-        for (const hd of p.h) {
-        const x = D.p[p.id], v = x && x.h[hd || '-'];
-        h += `<div class="irow"><span class="nm">${ptAr(hd) ? esc(ptAr(hd)) : hd ? `Header ${esc(hd)}` : 'الضغط'}</span><input inputmode="decimal" data-pt="${p.id}" data-h="${esc(hd || '-')}" value="${esc(v ?? '')}" ${ro}><span class="u">psi</span></div>`;
-        }
-      }
-      h += '</section>';
-    }
-    return h;
-  }
+  // the area's «المانيفولد» tab (mflist.js, with the pressures of pbox.js inside their manifold): the count of its tile, the numbers on the screen after a box is written, the page
+  const pressN = (aid, d) => window.MLIST ? MLIST.total(aid, d) : { n: 0, f: 0 };
+  const pressCounts = () => { if (V.v === 'area' && window.MLIST) MLIST.counts(V.a, viewDay()); };
+  const areaPress = (a, d) => window.MLIST ? MLIST.view(a, d) : '';
   const areaTanks = aid => TANKS.filter(t => t.a === aid && (!t.w.length || t.w.some(id => WBY[id] && !WBY[id].hid)));
   function areaDiesel(a, d) {
     const D = dayGet(d), ro = editable() ? '' : 'disabled';
@@ -795,11 +802,11 @@
     const add = k => cp ? `<button class="linkbtn" data-act="pladd" data-k="${k}"${many ? '' : ` data-a="${aids[0]}"`}>+ ${{ maint: 'صيانة', work: 'شغل على بير', tasks: 'مهمة' }[k]}</button>` : '';
     const M = all('maint'), Wk = all('work'), T = all('tasks');
     let h = `<section class="sec plan"><h3>صيانات اليوم <small>المهندس · ${M.length}</small></h3>`;
-    h += M.length ? M.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><span class="pt">${ar(aid)}${esc(MAINT[it.k])}${it.st ? ' · البير هيقف' : ''}${it.at ? ` · ${esc(hmWords(it.at))}` : ''}<small>${it.w.map(nm).join(' · ')}${it.n ? ' — ' + esc(it.n) : ''}</small></span>${del('maint', it, aid)}</div>`).join('') : '<p class="empty">مفيش صيانات النهارده</p>';
+    h += M.length ? M.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><span class="pt">${ar(aid)}${esc(MAINT[it.k])}${it.st ? ' · البير هيقف' : ''}${it.at ? ` · ${esc(hmWords(it.at))}` : ''}<small>${it.w.map(nm).join(' · ')}${it.n ? ' — ' + esc(it.n) : ''}</small></span>${del('maint', it, aid)}</div>`).join('') : `<p class="empty">مفيش صيانات ${tdy(d)}</p>`;
     h += add('maint') + `</section><section class="sec plan"><h3>شغل على الآبار <small>${Wk.length}</small></h3>`;
-    h += Wk.length ? Wk.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><span class="pt">${ar(aid)}${nm(it.w)} · ${esc(it.k)}${it.st ? ' · البير هيقف' : ''}<small>${it.n ? esc(it.n) : ''}</small></span>${del('work', it, aid)}</div>`).join('') : '<p class="empty">مفيش شغل على آبار النهارده</p>';
+    h += Wk.length ? Wk.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><span class="pt">${ar(aid)}${nm(it.w)} · ${esc(it.k)}${it.st ? ' · البير هيقف' : ''}<small>${it.n ? esc(it.n) : ''}</small></span>${del('work', it, aid)}</div>`).join('') : `<p class="empty">مفيش شغل على آبار ${tdy(d)}</p>`;
     h += add('work') + `</section><section class="sec plan"><h3>مهام مطلوبة <small>${T.filter(x => x.it.done).length}/${T.length}</small></h3>`;
-    h += T.length ? T.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><label class="tk"><input type="checkbox" data-task="${it.id}" data-a="${aid}" ${it.done ? 'checked' : ''} ${editable() ? '' : 'disabled'}><span class="pt">${ar(aid)}${esc(it.x)}${it.w ? ' · ' + nm(it.w) : ''}<small>${it.done ? 'خلصت · ' + esc(it.done.byn || '') + ' ' + hmA(it.done.t) : esc(it.byn || '')}</small></span></label>${del('tasks', it, aid)}</div>`).join('') : '<p class="empty">مفيش مهام النهارده</p>';
+    h += T.length ? T.map(({ it, aid }) => `<div class="pitem${fresh(it)}"><label class="tk"><input type="checkbox" data-task="${it.id}" data-a="${aid}" ${it.done ? 'checked' : ''} ${editable() ? '' : 'disabled'}><span class="pt">${ar(aid)}${esc(it.x)}${it.w ? ' · ' + nm(it.w) : ''}<small>${it.done ? 'خلصت · ' + esc(it.done.byn || '') + ' ' + hmA(it.done.t) : esc(it.byn || '')}</small></span></label>${del('tasks', it, aid)}</div>`).join('') : `<p class="empty">مفيش مهام ${tdy(d)}</p>`;
     return h + add('tasks') + '</section>';
   }
   // the distribution on المتابعة: a small card with the counts; the whole thing opens on its own page
@@ -809,7 +816,7 @@
     const tot = groups.reduce((n, g) => n + g.k, 0), mine = groups.filter(g => g.me).map(g => g.n);
     const yd = L.addDays(d, -1), copy = canStaff() && editable() && !tot && (ids.some(id => planFor(yd, id).staff.length) || jobsFor(yd).length);
     return `<button class="sec scard" data-act="go" data-v="staff"><span class="sch"><b>توزيعة الأفراد</b><small>${tot ? (tot === 1 ? 'فرد واحد' : tot === 2 ? 'فردين' : tot + (tot <= 10 ? ' أفراد' : ' فرد')) : ''}</small><span class="chev">${ic('back')}</span></span>
-      ${tot ? `<span class="scl">${groups.filter(g => g.k).map(g => `<span class="scg"><b>${esc(g.n)}</b> ${g.k}</span>`).join('')}</span>` : `<span class="mute">لسه محدش اتوزع النهارده${copy ? ' · دوس هنا وخد توزيعة امبارح' : ''}</span>`}
+      ${tot ? `<span class="scl">${groups.filter(g => g.k).map(g => `<span class="scg"><b>${esc(g.n)}</b> ${g.k}</span>`).join('')}</span>` : `<span class="mute">${d === curDay() ? 'لسه محدش اتوزع النهارده' : 'محدش اتوزع اليوم ده'}${copy ? ' · دوس هنا وخد توزيعة اليوم اللي قبله' : ''}</span>`}
       ${mine.length ? `<span class="scme">انت في: <b>${mine.map(esc).join(' و')}</b></span>` : ''}</button>`;
   }
   function vStaff() {
@@ -822,13 +829,13 @@
     return h + '</div></section></main>' + tabs('follow');
   }
   function vFollow() {
-    const d = viewDay(), cp = canPlan() && editable(), ids = SEED.areas.map(a => a.id), now = Date.now();
+    const d = viewDay(), cp = canPlan() && editable(), ids = SEED.areas.map(a => a.id), now = untilOf(d);
     let h = top('المتابعة', dayLine()) + '<main class="wrap">';
     if (!editable()) h += `<div class="banner">ده يوم قديم. التعديل للمهندس والأدمن بس.</div>`;
     h += staffCard(d) + planSections(ids, d, cp, true) + (canPlan() ? rigHtml() : '');
-    const open = WELLS.filter(w => !w.hid).map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e);
+    const open = WELLS.filter(w => !w.hid).map(w => ({ w, e: openOn(w.id, d) })).filter(x => x.e);
     const sp = downSplit(open, now);
-    h += `<section class="sec"><h3>واقف دلوقتي <small>${sp.now.length}${downLost(sp.now, d, now)}</small></h3>${downRows(sp.now, d, true, now)}</section>${downCards(sp, '')}`;
+    h += `<section class="sec"><h3>${d === curDay() ? 'واقف دلوقتي' : 'واقف آخر اليوم ده'} <small>${sp.now.length}${downLost(sp.now, d, now)}</small></h3>${downRows(sp.now, d, true, now)}</section>${downCards(sp, '')}`;
     markSeen(d, ids);
     return h + '</main>' + tabs('follow');
   }
@@ -836,11 +843,11 @@
   const DAY_MS = 864e5;
   function downSplit(list, now) { const r = { now: [], long: [] }; for (const x of list) (now - x.e.s > DAY_MS ? r.long : r.now).push(x); return r; }
   function downLost(list, d, now) { if (!canPlan()) return ''; const s0 = L.dayWindow(d, H())[0], v = list.reduce((a, { w, e }) => { const l = loss(w, Math.max(e.s, s0), now); return l ? { b: a.b + l.b, g: a.g + l.g } : a; }, { b: 0, g: 0 });
-    return v.b > 0 || v.g > 0 ? ' · ضاع النهارده ' + [v.b > 0 ? bblTxt(v.b) : '', v.g > 0 ? gasTxt(v.g) + ' غاز' : ''].filter(Boolean).join(' و ') : ''; }
+    return v.b > 0 || v.g > 0 ? ` · ضاع ${tdy(d)} ` + [v.b > 0 ? bblTxt(v.b) : '', v.g > 0 ? gasTxt(v.g) + ' غاز' : ''].filter(Boolean).join(' و ') : ''; }
   function downRows(list, d, withArea, now, empty) {
     const s0 = L.dayWindow(d, H())[0];
     if (!list.length) return `<p class="empty">${empty || 'مفيش آبار واقفة من أقل من 24 ساعة'}</p>`;
-    return list.map(({ w, e }) => `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)} ${withArea ? `<span class="tag">${esc(areaOf(w.a).n)}</span>` : '<span class="tag dn">واقف</span>'}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">من ${hmA(e.s)} · بقاله ${durTxt(now - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), now)) + ' النهارده' : ''}</span><span class="wm"></span></button>`).join('');
+    return list.map(({ w, e }) => `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)} ${withArea ? `<span class="tag">${esc(areaOf(w.a).n)}</span>` : '<span class="tag dn">واقف</span>'}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">من ${hmA(e.s)} · بقاله ${durTxt(now - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), now)) + ' ' + tdy(d) : ''}</span><span class="wm"></span></button>`).join('');
   }
   const DOWNS = { long: 'واقف من أكتر من 24 ساعة' };
   function downCards(sp, aid) {
@@ -848,8 +855,8 @@
     return card('long');
   }
   function vDowns() {
-    const now = Date.now(), d = viewDay(), aid = V.da || '', k = 'long';
-    const open = WELLS.filter(w => !w.hid && (!aid || w.a === aid)).map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e);
+    const d = viewDay(), now = untilOf(d), aid = V.da || '', k = 'long';
+    const open = WELLS.filter(w => !w.hid && (!aid || w.a === aid)).map(w => ({ w, e: openOn(w.id, d) })).filter(x => x.e);
     const list = downSplit(open, now)[k].sort((x, y) => x.e.s - y.e.s);
     let h = top(DOWNS[k], (aid ? esc(areaOf(aid).n) + ' · ' : '') + dayLine(), 'follow');
     if (aid) h = h.replace('data-act="go" data-v="follow"', `data-act="area" data-a="${esc(aid)}" data-t="dt"`);
@@ -922,7 +929,7 @@
   function stopLists(a, d, now) {
     const [s0, e0] = L.dayWindow(d, H()), yd = L.addDays(d, -1), y0 = L.dayWindow(yd, H())[0], T = Math.min(e0, now), act = d === curDay() && editable();
     const mine = new Set(WELLS.filter(w => w.a === a.id && !w.hid).map(w => w.id));
-    const at = ts => { const pd = L.prodDay(ts, H()); return (pd === d ? '' : pd === yd ? 'امبارح ' : pd === L.addDays(d, 1) ? 'تاني يوم ' : esc(arDay(pd)) + ' ') + hmA(ts); };
+    const at = ts => { const pd = L.prodDay(ts, H()); return (pd === d ? '' : pd === yd ? (d === curDay() ? 'امبارح ' : 'اليوم اللي قبله ') : pd === L.addDays(d, 1) ? 'تاني يوم ' : esc(arDay(pd)) + ' ') + hmA(ts); };
     const why = e => [e.r === 'SI' ? '' : e.r === L.INTERMITTENT ? 'متقطع' : e.r, evNote(e)].filter(Boolean).map(esc).join(' · ');
     const row = (w, sub, when, btn) => `<div class="srow"><button class="srw" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)}</span>${sub ? `<span class="ws">${sub}</span>` : ''}${when ? `<span class="wa">${when}</span>` : ''}</button>${btn || ''}</div>`;
     // 1. the jobs that stop a well, until a stop of it is written (the job's, one that started after the job was written, or the well stopped now)
@@ -933,39 +940,40 @@
       const done = S.dt.some(e => e.w === w.id && (e.mid === j.it.id || (e.s <= T && (e.e == null || e.e > T)) || (e.s >= s0 && e.s < e0 && e.s >= (j.it.t || 0) - 18e5)));
       if (!done) need.push(Object.assign({ w }, j));
     }
-    let h = `<section class="sec"><h3>محتاج يتقفل النهارده <small>${need.length}</small></h3>`;
+    let h = `<section class="sec"><h3>محتاج يتقفل ${tdy(d)} <small>${need.length}</small></h3>`;
     h += need.length ? need.map(x => row(x.w, esc(jobName(x.k, x.it)) + (x.it.n ? ' · ' + esc(x.it.n) : ''), '', act ? `<button class="btn danger sm sbt" data-act="jdown" data-w="${x.w.id}" data-k="${x.k}" data-i="${x.it.id}">اتقفل</button>` : '')).join('')
-      : '<p class="empty">مفيش آبار محتاجة تتقفل النهارده</p>';
+      : `<p class="empty">مفيش آبار محتاجة تتقفل ${tdy(d)}</p>`;
     // 2. stopped today or yesterday and still stopped
     const st = S.dt.filter(e => mine.has(e.w) && e.s >= y0 && e.s <= T && (e.e == null || e.e > T)).sort((x, y) => y.s - x.s);
-    h += `</section><section class="sec"><h3>الآبار الواقفة <small>${st.length}${downLost(st.map(e => ({ w: WBY[e.w], e })), d, now)}</small></h3>`;
+    h += `</section><section class="sec"><h3>الآبار الواقفة <small>${st.length}${downLost(st.map(e => ({ w: WBY[e.w], e })), d, T)}</small></h3>`;
     h += st.length ? st.map(e => row(WBY[e.w], why(e), `من ${at(e.s)} ← ${e.e ? at(e.e) : 'لسه واقف'}`, act && e.e == null ? `<button class="btn sm sbt sup" data-act="jup" data-w="${e.w}">هل اشتغل؟</button>` : '')).join('')
-      : '<p class="empty">مفيش آبار واقفة من النهارده أو امبارح</p>';
+      : `<p class="empty">مفيش آبار واقفة من ${d === curDay() ? 'النهارده أو امبارح' : 'اليوم ده أو اللي قبله'}</p>`;
     // 3. ran again today
     const bk = S.dt.filter(e => mine.has(e.w) && e.e != null && e.e >= s0 && e.e < e0).sort((x, y) => y.e - x.e);
-    h += `</section><section class="sec"><h3>وقفت ورجعت تشتغل النهارده <small>${bk.length}</small></h3>`;
+    h += `</section><section class="sec"><h3>وقفت ورجعت تشتغل ${tdy(d)} <small>${bk.length}</small></h3>`;
     h += bk.length ? bk.map(e => row(WBY[e.w], why(e), `من ${at(e.s)} ← ${at(e.e)}`)).join('') : '<p class="empty">لسه مفيش</p>';
     return h + '</section>';
   }
   function areaDown(a, d) {
-    const now = Date.now(), [s0, e0] = L.dayWindow(d, H()), cp = canPlan() && editable(), cs = canStaff() && editable();
+    const now = untilOf(d), [s0, e0] = L.dayWindow(d, H()), cp = canPlan() && editable(), cs = canStaff() && editable();
     // each section with its key: the admin hides some and puts them in his order (admx.js)
     const P = [], secs = (x, keys) => { const y = x.split('</section>').filter(t => t.trim()); keys.forEach((k, i) => P.push([k, y[i] ? y[i] + '</section>' : ''])); };
     const out = () => window.ADMX ? ADMX.orderSecs(P) : P.map(x => x[1]).join('');
     P.push(['staff', `<section class="sec plan"><h3>المتابعة · الأفراد <small>${esc(a.n)}</small></h3><div class="pbody">${staffBlock(a.id, d, cs, false)}</div></section>`]);
+    if (window.SAMP) P.push(['smp', SAMP.part(a.id, d)]);
     secs(planSections([a.id], d, cp, false), ['maint', 'work', 'tasks']); secs(stopLists(a, d, now), ['need', 'stopped', 'back']);
     const ws = WELLS.filter(w => w.a === a.id && !w.hid);
-    const sp = downSplit(ws.map(w => ({ w, e: L.openEvent(S.dt, w.id) })).filter(x => x.e), now);
+    const sp = downSplit(ws.map(w => ({ w, e: openOn(w.id, d) })).filter(x => x.e), now);
     if (!canPlan()) return out();   // the technician: the older stops are in the wells list
     // the engineer and the admin: the stopped for more than a day, every stop of the day with its hours, and the hours online
     P.push(['downs', downCards(sp, a.id)]);
     const today = S.dt.filter(e => WBY[e.w] && WBY[e.w].a === a.id && e.s < e0 && (e.e == null || e.e > s0)).sort((x, y) => y.s - x.s);
-    let h = `<section class="sec"><h3>وقفات النهارده <small>${today.length}</small></h3>`;
-    h += today.length ? today.map(e => { const w = WBY[e.w]; return `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">${hmA(e.s)} ← ${e.e ? hmA(e.e) : 'لسه واقف'} · ${durTxt((e.e || now) - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), Math.min(e.e || now, e0, now))) : ''}</span><span class="wm"></span></button>`; }).join('') : '<p class="empty">مفيش وقفات النهارده</p>';
+    let h = `<section class="sec"><h3>وقفات ${tdy(d)} <small>${today.length}</small></h3>`;
+    h += today.length ? today.map(e => { const w = WBY[e.w]; return `<button class="wrow" data-act="well" data-w="${w.id}"><span class="wn">${esc(w.n)}</span><span class="ws">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''}</span><span class="wa">${hmA(e.s)} ← ${e.e ? hmA(e.e) : 'لسه واقف'} · ${durTxt((e.e || Date.now()) - e.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(e.s, s0), Math.min(e.e || now, e0, now))) : ''}</span><span class="wm"></span></button>`; }).join('') : `<p class="empty">مفيش وقفات ${tdy(d)}</p>`;
     P.push(['today', h + '</section>']);
-    h = `<section class="sec"><h3>ساعات التشغيل <small>من ${H()} الصبح لحد دلوقتي · الوقوف بالساعات الكاملة</small></h3>`;
+    h = `<section class="sec"><h3>ساعات التشغيل <small>من ${H()} الصبح ${d === curDay() ? 'لحد دلوقتي' : `لـ ${H()} الصبح اللي بعده`} · الوقوف بالساعات الكاملة</small></h3>`;
     const rows = visibleWells(a.id).map(w => ({ w, u: L.uptime(S.dt, w.id, d, H(), now, L.hfixOf(S, d, w.id)) })).filter(x => x.u.down > 0);
-    h += rows.length ? rows.map(({ w, u }) => `<div class="irow"><span class="nm">${esc(w.n)}<small>شغال ${u.up} من ${u.span} ساعة${u.fix ? ' · اتعدلت من التقرير' : ''}</small></span></div>`).join('') : '<p class="empty">كل الآبار شغالة طول الوقت لحد دلوقتي</p>';
+    h += rows.length ? rows.map(({ w, u }) => `<div class="irow"><span class="nm">${esc(w.n)}<small>شغال ${u.up} من ${u.span > 2 ? hrsWord(u.span) : u.span + ' ساعة'}${u.fix ? ' · اتعدلت من التقرير' : ''}</small></span></div>`).join('') : `<p class="empty">${d === curDay() ? 'كل الآبار شغالة طول الوقت لحد دلوقتي' : 'كل الآبار كانت شغالة اليوم كله'}</p>`;
     P.push(['hours', h + '</section>']);
     return out();
   }
@@ -974,7 +982,7 @@
   function ppHtml(t, have) {
     PP = { t, sel: [], q: '', have: new Set(have) };
     const any = Object.values(S.users).some(u => u.u !== ADM() && !isPending(u));
-    return `${any ? `<label class="lab">من المسجلين على التطبيق</label><div class="wp"><input class="in wpq" id="ppq" placeholder="ابحث بالاسم أو الرقم" autocomplete="off"><div id="pps">${ppSel()}</div><div class="wpl" id="ppl">${ppList()}</div></div>` : ''}
+    return `${any ? `<label class="lab">من المسجلين على البرنامج</label><div class="wp"><input class="in wpq" id="ppq" placeholder="ابحث بالاسم أو الرقم" autocomplete="off"><div id="pps">${ppSel()}</div><div class="wpl" id="ppl">${ppList()}</div></div>` : ''}
       <label class="lab" style="margin-top:12px">${any ? 'أو اكتب اسم مش مسجل' : 'الاسم'}</label><input class="in" id="stn" placeholder="الاسم" autocomplete="off">
       <input class="in" id="stp" inputmode="tel" dir="ltr" placeholder="رقم التليفون (اختياري)" autocomplete="off" style="margin-top:8px">`;
   }
@@ -1025,7 +1033,7 @@
   // the distribution as one picture on WhatsApp: every box under the other, so it reads clearly
   async function doStaffImage() {
     const d = viewDay(), groups = areasOrdered().map(a => ({ title: a.n, people: planFor(d, a.id).staff.map(staffP) })).concat(jobsFor(d).map(j => ({ title: j.k, job: 1, people: j.staff.map(staffP) })));
-    if (!groups.some(g => g.people.length)) return toast('لسه محدش اتوزع النهارده');
+    if (!groups.some(g => g.people.length)) return toast(d === curDay() ? 'لسه محدش اتوزع النهارده' : 'محدش اتوزع اليوم ده');
     toast('بيجهز الصورة…');
     try { const jpeg = await PDF.staffImage('توزيعة الأفراد', 'يوم الإنتاج: ' + arDay(d) + ' · من ' + H() + ' الصبح', groups); await shareFile(`tawzee3_${d}.jpg`, jpeg, 'image/jpeg'); }
     catch (e) { toast('حصلت مشكلة في الصورة: ' + (e.message || e)); }
@@ -1076,17 +1084,6 @@
       <div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">بعدين</button><button class="btn pen" data-act="gofollow" data-a="${list[0].aid}">افتح المتابعة</button></div>`);
   }
   // ---------------- samples, inside each area ----------------
-  function areaSamples(a, d) {
-    const list = S.samples.filter(s => s.day === d && sampleArea(s) === a.id).sort((x, y) => y.ts - x.ts), sel = V.sw ? WBY[V.sw] : null;
-    let h = '<div class="card" style="margin-top:12px"><h3 style="margin:0 0 8px">عينة جديدة</h3>';
-    h += `<label class="lab">البير أو النقطة</label>${sel ? `<div class="picked">${tchip(sel.t)} <b>${esc(sel.n)}</b><button class="btn sm" data-act="sclear">غيّر</button></div>`
-      : `<input class="in" id="sq" placeholder="ابحث باسم البير، زي 13 أو NEAG" value="${esc(V.sq || '')}" autocomplete="off" dir="ltr"><div id="sres">${sampleResults(a.id)}</div>`}
-      <label class="lab" style="margin-top:12px">نوع العينة</label><div class="seg" id="sk">${Object.entries(SKN).map(([k, n]) => `<button type="button" class="${(V.sk || 'O') === k ? 'on' : ''}" data-act="sk" data-v="${k}">${n}</button>`).join('')}</div>
-      <label class="lab" style="margin-top:12px">كومنت</label><input class="in" id="sn" placeholder="اختياري">
-      <p class="mute">الوقت واسمك بيتسجلوا لوحدهم.</p><button class="btn pen wide" data-act="ssave" ${editable() ? '' : 'disabled'}>سجّل العينة</button></div>`;
-    h += `<p class="h2">عينات النهارده (${list.length})</p><div class="card">${list.length ? list.map(s => { const w = WBY[s.w]; return `<div class="lrow"><span class="nm">${esc(w ? w.n : s.pt)}<small>${SKN[s.kind] || 'زيت'} · ${hmA(s.ts)} · ${esc(s.byn || '')}${s.n ? ' · ' + esc(s.n) : ''}</small></span></div>`; }).join('') : '<p class="empty">مفيش عينات لسه</p>'}</div>`;
-    return h;
-  }
   // ---------------- a well picker: the search box and the list under it, always both ----------------
   let WP = null; // { ws, multi, sel, q, none, first, many, onPick }
   function wpHtml(o) {
@@ -1106,7 +1103,7 @@
     if (WP.sel[0] === '__first') return `<div class="wpchips"><span class="wpc">${esc(WP.first)}</span></div>`;
     const ws = WP.sel.map(id => WBY[id]).filter(Boolean);
     if (!ws.length) return WP.multi ? '<p class="mute wph">اختار بير أو أكتر</p>' : '';
-    return `<div class="wpchips">${ws.map(w => WP.multi ? `<button type="button" class="wpc" data-act="wpk" data-w="${w.id}"><b dir="ltr">${esc(w.n)}</b> ✕</button>` : `<span class="wpc"><b dir="ltr">${esc(w.n)}</b></span>`).join('')}${WP.multi && ws.length > 1 ? `<span class="mute">${ws.length} آبار</span>` : ''}</div>`;
+    return `<div class="wpchips">${ws.map(w => WP.multi ? `<button type="button" class="wpc" data-act="wpk" data-w="${w.id}"><b dir="ltr">${esc(w.n)}</b> ✕</button>` : `<span class="wpc"><b dir="ltr">${esc(w.n)}</b></span>`).join('')}${WP.multi && ws.length > 1 ? `<span class="mute">${wellsWord(ws.length)}</span>` : ''}</div>`;
   }
   function wpRefresh(top) { const l = $('#wpl'), x = $('#wps'); if (l) { const st = l.scrollTop; l.innerHTML = wpList(); l.scrollTop = top ? 0 : st; } if (x) x.innerHTML = wpSel(); }
   function wpPick(id) {
@@ -1173,7 +1170,18 @@
   }
   // ---------------- well form ----------------
   // every box saves itself when you leave it (no save button); the back arrow only closes the screen
-  let FM = null; // {w, v, n, a0, aud, why, ro}
+  let FM = null; // {w, v, n, b, bn, d, a0, aud, why, ro}: v and n are what is on the page, b and bn what the reading of day d had when the page last looked at it
+  /* another phone's reading of this well came while its page is open: the boxes nobody touched on the page take what came. Without this the page would save its old copy of them over it (and the
+     change log would say that somebody emptied them). -> true when the page changed */
+  function formTake() {
+    if (!FM) return false; if (FM.d !== viewDay()) { FM.d = viewDay(); FM.b = {}; FM.bn = ''; }   // (a new production day began with the page open: all that is on it is his)
+    const r = dayGet(FM.d).r[FM.w.id], v = (r && r.v) || {}, n = (r && r.n) || '', t = x => x == null ? '' : String(x), out = [];
+    for (const k of new Set([...Object.keys(FM.v), ...Object.keys(FM.b), ...Object.keys(v)])) if (t(FM.v[k]) === t(FM.b[k]) && t(v[k]) !== t(FM.b[k])) { if (v[k] == null) delete FM.v[k]; else FM.v[k] = v[k]; out.push(k); }
+    if (FM.n.trim() === FM.bn && n !== FM.bn) { FM.n = n; out.push('n'); }
+    FM.b = Object.assign({}, v); FM.bn = n; if (!out.length) return false;
+    for (const k of out) { const el = k === 'n' ? $('#fn') : formEl.querySelector(`input[data-f="${k}"]`); if (el && el !== document.activeElement) el.value = k === 'n' ? n : t(v[k]); }
+    return true;
+  }
   function openWell(id, why) {
     const w = WBY[id]; if (!w) return;
     // an old day (the admin only): the reason is asked once, before anything changes
@@ -1182,7 +1190,7 @@
       return modal(`<h3>${esc(w.n)} · يوم قديم</h3><p class="mute" style="margin-top:0">${esc(arDay(viewDay()))}. لو هتعدّل، اكتب السبب. بيتسجل في سجل التعديلات.</p><input class="in" id="mt" placeholder="سبب التعديل"><div class="btns" style="margin-top:12px"><button class="btn" data-act="wview" data-w="${w.id}">فرجة بس</button><button class="btn pen" data-act="mok">افتح للتعديل</button></div>`);
     }
     const r = dayGet(viewDay()).r[id];
-    FM = { w, v: Object.assign({}, r ? r.v : {}), n: r ? r.n || '' : '', a0: {}, aud: {}, why: why || '', ro: why === null };
+    FM = { w, v: Object.assign({}, r ? r.v : {}), n: r ? r.n || '' : '', b: Object.assign({}, r ? r.v : {}), bn: r ? r.n || '' : '', d: viewDay(), a0: {}, aud: {}, why: why || '', ro: why === null };
     renderForm(); formEl.hidden = false; document.body.classList.add('lock'); history.pushState({ f: 1 }, '');
   }
   const formRo = () => !FM || FM.ro || !editable();
@@ -1215,16 +1223,20 @@
     closeForm(true);
   }
   function savedTick() { const el = $('#fsv'); if (!el) return; el.innerHTML = ic('check') + 'اتحفظ'; el.classList.add('on'); clearTimeout(savedTick.t); savedTick.t = setTimeout(() => el.classList.remove('on'), 1800); }
+  // a number nobody can read («72..0»): the box is red, and it is not saved
+  const badNum = (k, x) => !!L.FIELDS[k] && !L.FIELDS[k].k && x != null && x !== '' && !L.noVal(String(x)) && L.toNum(x) == null;
+  // under the hertz: the number of the panel that the one in the box is the half of
+  const hzNote = v => FM && FM.hz && FM.hz[1] === v ? `نص <bdi dir="ltr">${esc(FM.hz[0])}</bdi> اللي على البانل` : '';
   function fieldHtml(w, k, prev, ro, rq) {
     const F = L.FIELDS[k], v = FM.v[k] ?? '', star = rq && rq.includes(k) ? '<b class="rq" title="إجباري">★</b>' : '';
     if (F.k === 'csg') return `<div class="fwide"><span class="lab">CSG Status</span><div class="seg csgb" data-csg>${[['F', 'Open to flare', 'مفتوح فلير'], ['P', 'Open to production', 'مفتوح برودكشن'], ['C', 'Closed', 'مقفول']].map(([c, l, ar]) => `<button type="button" class="${v === c ? 'on' : ''}" data-act="csg" data-v="${c}" ${ro}><b>${ar}</b><small dir="ltr">${l}</small></button>`).join('')}</div></div>`;
     const eng = canWells(), pv = eng && prev ? prev.r.v[k] : null, dx = eng && prev ? L.deviations(w, { v: { [k]: v } }, prev.r, S.cfg)[k] : null;   // the last value: not for the technician (it is not copied)
     const dv = dx ? (dx.p == null ? 'اتغيرت' : (dx.p > 0 ? '+' : '') + dx.p + '%') : '';
-    return `<label class="fld${star ? ' must' : ''}"><span class="lab"><span>${star}<bdi dir="ltr">${esc(F.l)}</bdi></span> ${F.u ? `<em dir="ltr">${esc(F.u)}</em>` : ''}${F.sub ? `<small class="lsub" dir="ltr">${esc(F.sub)}</small>` : ''}</span><input inputmode="decimal" data-f="${k}" value="${esc(v)}" ${ro} autocomplete="off"><span class="prev" data-pv="${k}">${pv != null && pv !== '' ? `آخر مرة ${esc(pv)}` : ''}${dv ? ` <span class="w">${dv}</span>` : ''}</span></label>`;
+    return `<label class="fld${star ? ' must' : ''}"><span class="lab"><span>${star}<bdi dir="ltr">${esc(F.l)}</bdi></span> ${F.u ? `<em dir="ltr">${esc(F.u)}</em>` : ''}${F.sub ? `<small class="lsub" dir="ltr">${esc(F.sub)}</small>` : ''}</span><input inputmode="decimal" data-f="${k}"${badNum(k, v) ? ' class="bad"' : ''} value="${esc(v)}" ${ro} autocomplete="off"><span class="prev" data-pv="${k}">${k === 'HZ' && hzNote(v) ? hzNote(v) + ' · ' : ''}${pv != null && pv !== '' ? `آخر مرة ${esc(pv)}` : ''}${dv ? ` <span class="w">${dv}</span>` : ''}</span></label>`;
   }
   // what the reading still needs (★ fields), and when the well ran again today: a reading after that time
   function needHtml(w) {
-    const d = viewDay(); if (w.int || L.openEvent(S.dt, w.id) || isShut(w, d)) return '';   // a shut well has nothing it must have, nor one that turns over by itself (nobody follows it)
+    const d = viewDay(); if (w.int || openOn(w.id, d) || isShut(w, d)) return '';   // a shut well has nothing it must have, nor one that turns over by itself (nobody follows it)
     const st = wellState(w, d), p = st.p;
     let h = '';
     if (st.after && !p.done) h += `<div class="banner info">البير رجع اشتغل الساعة ${hmA(st.after)}. القراية لازم تبقى بعد كده: اكتب الأرقام الجديدة${p.any || (st.r && Object.keys(st.r.v || {}).length) ? ` أو دوس <button class="linkbtn inl" data-act="rdfresh">الأرقام دي بعد ما رجع</button>` : ''}</div>`;
@@ -1253,7 +1265,7 @@
     const pl = planFor(d, w.a), M = pl.maint.filter(m => m.w.includes(w.id)), Wk = pl.work.filter(x => x.w === w.id), T = pl.tasks.filter(x => x.w === w.id);
     if (!M.length && !Wk.length && !T.length) return '';
     const by = (it, n) => (n || it.byn) ? `<small>${n ? esc(n) : ''}${n && it.byn ? ' · ' : ''}${it.byn ? 'من ' + esc(it.byn) : ''}</small>` : '';
-    let h = '<div class="jobs"><p class="evh">شغل النهارده على البير</p>';
+    let h = `<div class="jobs"><p class="evh">شغل ${tdy(d)} على البير</p>`;
     const sbtn = (k, it, lab) => { const logged = evs.some(x => x.mid === it.id); return stops(k, it) && !ro && !e && !logged ? `<button class="btn danger sm" data-act="mdown" data-k="${k}" data-i="${it.id}">${lab}</button>` : logged ? '<span class="mute">اتسجلت الوقفة</span>' : ''; };
     for (const m of M) h += `<div class="job"><span class="jt">${esc(MAINT[m.k])}${m.st ? ' · البير هيقف' : ''}${by(m, m.n)}</span>${sbtn('maint', m, 'البير وقف للصيانة')}</div>`;
     for (const x of Wk) h += `<div class="job"><span class="jt">${esc(x.k)}${x.st ? ' · البير هيقف' : ''}${by(x, x.n)}</span>${sbtn('work', x, 'البير وقف للشغل')}</div>`;
@@ -1277,22 +1289,22 @@
     const head = t.gw ? `<span><b>${n(t.gas)}</b> MMSCFD غاز${t.bopd > 0 ? ` · ${n(t.bopd)} برميل كوندنسيت` : ''}</span>` : `<span><b>${n(t.bopd)}</b> برميل زيت في اليوم</span>`;
     return `<div class="prod"><div class="prh">${head}<small>${t.gw ? 'بير غاز · ' : ''}آخر تست ${esc(t.d)} · ${esc(SRC_AR[t.src] || '')}</small></div>
       <div class="prs">BFPD ${n(t.bfpd)} · W.C ${n(t.wc)}%${t.gw ? '' : ` · غاز ${n(t.gas)} MMSCFD`}</div>
-      <div class="prs">كل ساعة وقوف = <b>${lossTxt(loss(w, 0, 3600000))}</b>${lost.b > 0 || lost.g > 0 ? ` · ضاع النهارده <b>${lossTxt(lost)}</b>` : ''}${rp ? ` · تقرير الإنتاج: ${bblTxt(rp)}` : ''}</div></div>`;
+      <div class="prs">كل ساعة وقوف = <b>${lossTxt(loss(w, 0, 3600000))}</b>${lost.b > 0 || lost.g > 0 ? ` · ضاع ${tdy(d)} <b>${lossTxt(lost)}</b>` : ''}${rp ? ` · تقرير الإنتاج: ${bblTxt(rp)}` : ''}</div></div>`;
   }
   function statusHtml(w, ro) {
-    const e = L.openEvent(S.dt, w.id), d = viewDay(), evs = dayEvents(w.id, d), [s0, e0] = L.dayWindow(d, H()), now = Date.now();
+    const d = viewDay(), e = openOn(w.id, d), evs = dayEvents(w.id, d), [s0, e0] = L.dayWindow(d, H()), now = Date.now();   // (e: on a day gone, the stop it was down with at its end)
     let h = jobsHtml(w, d, e, evs, ro);
-    if (w.int) { const op = !isShut(w, d); return h + `<div class="stbox${op ? '' : ' dn'}"><div class="stq"><span class="stl">${op ? 'بير متقطع: دوره يتفتح (12 ساعة)' : '<span class="dot dn"></span>بير متقطع: دوره مقفول'}</span></div><p class="mute" style="margin:4px 0 0">البرنامج بيعكسه لوحده كل يوم في الميل والأفوسيت، ومش محتاج تفتحه أو تقفله هنا.</p></div>` + prodHtml(w, d); }
+    if (w.int) { const op = !isShut(w, d); return h + `<div class="stbox${op ? '' : ' dn'}"><div class="stq"><span class="stl">${op ? 'بير متقطع: دوره يتفتح (12 ساعة)' : '<span class="dot dn"></span>بير متقطع: دوره مقفول'}</span></div><p class="mute" style="margin:4px 0 0">البرنامج بيعكسه لوحده كل يوم في الميل والأفوزيت، ومش محتاج تفتحه أو تقفله هنا.</p></div>` + prodHtml(w, d); }
     const ran = evs.some(x => x.e);   // the well ran part of today: today's stops are listed
-    if (e) h += `<div class="stbox dn"><div class="stq"><span class="stl"><span class="dot dn"></span>واقف من ${L.stamp(e.s)}</span>${!ran && canEditEv(e) ? `<button class="ib3" data-act="evedit" data-e="${e.id}" aria-label="تعديل">✎</button>` : ''}</div><p class="mute" style="margin:4px 0 8px">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''} · بقاله ${durTxt(now - e.s)}</p>
-      ${ro ? '' : '<div class="stq"><span class="stl">البير رجع اشتغل؟</span><button class="btn pen sm" data-act="up">أيوه، رجع</button></div>'}`;
+    if (e) h += `<div class="stbox dn"><div class="stq"><span class="stl"><span class="dot dn"></span>${e.e ? 'كان واقف' : 'واقف'} من ${L.stamp(e.s)}${e.e ? ` لحد ${L.stamp(e.e)}` : ''}</span>${!ran && canEditEv(e) ? `<button class="ib3" data-act="evedit" data-e="${e.id}" aria-label="تعديل">✎</button>` : ''}</div><p class="mute" style="margin:4px 0 8px">${esc(e.r)}${evNote(e) ? ' · ' + esc(evNote(e)) : ''} · ${e.e ? durTxt(e.e - e.s) : 'بقاله ' + durTxt(now - e.s)}</p>
+      ${ro || e.e ? '' : '<div class="stq"><span class="stl">البير رجع اشتغل؟</span><button class="btn pen sm" data-act="up">أيوه، رجع</button></div>'}`;
     else if (hidOff(w)) h += `<div class="stbox dn"><div class="stq"><span class="stl"><span class="dot dn"></span>مقفول من زمان</span></div>${ro ? '' : '<div class="stq"><span class="stl">لقيته مفتوح؟</span><button class="btn pen sm" data-act="hidopen">أيوه، مفتوح</button></div>'}`;
     else h += `<div class="stbox"><div class="stq"><span class="stl">البير شغال؟</span>${ro ? '<span class="mute">أيوه</span>' : `<div class="seg qseg"><button class="on" type="button" disabled>أيوه</button><button type="button" class="no" data-act="down">لأ، واقف</button></div>`}</div>`;
     if (ran) {
       const dm = L.downMs(S.dt, w.id, s0, Math.min(e0, now)), span = Math.min(e0, now) - s0, up = span - dm;
-      h += `<div class="evs"><p class="evh">النهارده وقف <b>${durTxt(dm)}</b>${up >= 60000 ? ` · اشتغل ${durTxt(up)}` : ''}</p>${evs.map(x => `<div class="ev"><span class="evt">${esc(x.r)}${evNote(x) ? ' · ' + esc(evNote(x)) : ''}<small>${hmA(x.s)} ← ${x.e ? hmA(x.e) : 'لسه واقف'} · ${durTxt((x.e || now) - x.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(x.s, s0), Math.min(x.e || now, e0, now))) : ''}${x.byn ? ' · ' + esc(x.byn) : ''}</small></span>${canEditEv(x) ? `<button class="ib3" data-act="evedit" data-e="${x.id}" aria-label="تعديل">✎</button>` : ''}</div>`).join('')}</div>`;
+      h += `<div class="evs"><p class="evh">${tdy(d)} وقف <b>${durTxt(dm)}</b>${up >= 60000 ? ` · اشتغل ${durTxt(up)}` : ''}</p>${evs.map(x => `<div class="ev"><span class="evt">${esc(x.r)}${evNote(x) ? ' · ' + esc(evNote(x)) : ''}<small>${hmA(x.s)} ← ${x.e ? hmA(x.e) : 'لسه واقف'} · ${durTxt((x.e || now) - x.s)}${testOf(w) ? ' · ' + lossTxt(loss(w, Math.max(x.s, s0), Math.min(x.e || now, e0, now))) : ''}${x.byn ? ' · ' + esc(x.byn) : ''}</small></span>${canEditEv(x) ? `<button class="ib3" data-act="evedit" data-e="${x.id}" aria-label="تعديل">✎</button>` : ''}</div>`).join('')}</div>`;
     }
-    { const fx = S.hfix && S.hfix[d] && S.hfix[d][w.id]; if (fx) h += `<p class="hfx">الساعات اتعدلت من التقرير: <b>${esc(String(fx.h))}</b> ساعة تشغيل${fx.byn ? ` <span class="mute">· ${esc(fx.byn)}</span>` : ''}</p>`; }
+    { const fx = L.hfixRec(S, d, w.id); if (fx) h += `<p class="hfx">الساعات اتعدلت من التقرير: <b>${esc(String(fx.h))}</b> ساعة تشغيل${fx.byn ? ` <span class="mute">· ${esc(fx.byn)}</span>` : ''}</p>`; }
     if (!ro && !e && !hidOff(w)) h += `<button class="linkbtn" data-act="evadd">+ سجّل وقفة حصلت وخلصت</button>`;
     return h + '</div>' + prodHtml(w, d);
   }
@@ -1318,6 +1330,9 @@
     let fs = L.fieldsOf(w.t, S.cfg); if (w.t === 'GL' && w.k > 0) fs = fs.filter(k => k !== 'GINJ');
     const sub = [T.n, w.sec !== T.n ? w.sec : '', w.p ? 'في الورقة: ' + w.p : ''].filter(Boolean).join(' · ');
     let h = `<header class="fhead"><div class="wrap"><button class="ib" data-act="fclose" aria-label="رجوع">${ic('back')}</button><div class="tt"><h2 class="fname">${esc(w.n)}</h2><p class="sub">${esc(sub)}</p></div><span class="fsv" id="fsv" aria-live="polite"></span></div></header><div class="fbody"><div class="wrap">`;
+    if (window.SAMP) h += SAMP.strip(w, d, FM.tab || '');   // its reading | its samples (samples.js)
+    h += awayBit(w, d);
+    if (FM.tab && window.SAMP) { formEl.innerHTML = h + SAMP.page(w, d, !!ro) + '</div></div>'; return; }
     h += statusHtml(w, ro);
     if (canWells()) h += `<button class="linkbtn" data-act="wedit" data-w="${w.id}">✎ بيانات البير: النوع، التارجت، الفاكتور، يظهر ولا لأ، المولد، الكيميكال</button>`;
     if (w.hid && !w.int && !canWells()) h += '<div class="banner">البير ده مش في قايمة المنطقة. اللي هتكتبه بيتحفظ عادي، والمهندس هيتسأل يظهره ولا لأ.</div>';
@@ -1341,15 +1356,31 @@
     h += ro ? (FM.ro ? '<p class="mute center">فتحته فرجة بس، مفيش حاجة هتتغير.</p>' : '') : `<p class="mute center autosv">${ic('check')} كل خانة بتتحفظ لوحدها أول ما تخرج منها. مفيش زرار حفظ.</p>`;
     formEl.innerHTML = h + `</div></div>`;
   }
+  /* a well's page left open while the production day turned (06:00): what is in its boxes is the day before's, saved there. Only what was typed since goes with the new day; the other
+     boxes are the new day's (empty, or what somebody wrote in them). FM.b and FM.bn: what day FM.d had when the page was opened or last saved. true when the page has to be drawn again (newDay) */
+  function formDay() {
+    if (!FM || FM.d === viewDay()) return !!(FM && FM.turn);
+    const r = dayGet(viewDay()).r[FM.w.id] || {}, ov = FM.b, fn = $('#fn'), n = String(fn ? fn.value : FM.n).trim(), v = Object.assign({}, r.v || {});
+    for (const k of new Set([...Object.keys(ov), ...Object.keys(FM.v)])) if ((FM.v[k] ?? '') !== (ov[k] ?? '') && (FM.v[k] ?? '') !== '') v[k] = FM.v[k];
+    FM = Object.assign(FM, { d: viewDay(), v, n: n === FM.bn.trim() ? r.n || '' : n, b: Object.assign({}, r.v || {}), bn: r.n || '', a0: {}, aud: {}, turn: 1 }); delete FM.hidAud; if (fn) fn.value = FM.n;
+    return true;
+  }
+  // (after the box that was left is saved, and with the cursor in the box it went to)
+  const newDay = () => setTimeout(() => {
+    if (!FM || !FM.turn) return; const a = document.activeElement, k = a && formEl.contains(a) && a.dataset ? a.dataset.f : ''; FM.turn = 0; renderForm();
+    const b = k && formEl.querySelector(`[data-f="${k}"]`); if (b) b.focus(); toast('بدأ يوم إنتاج جديد. قراية امبارح محفوظة على يومها');
+  }, 0);
   function refreshCalc() { const c = $('#calc'); if (c && FM) c.innerHTML = calcHtml(FM.w); }
   // the readings and the comment: one record for the well, written again each time a box is left
   function commitReading() {
-    if (formRo()) return;
+    if (formRo()) return; if (formDay()) newDay();
     const w = FM.w, d = viewDay();
-    const v = {}; for (const [k, x] of Object.entries(FM.v)) if (x !== '' && x != null) v[k] = String(x);
-    const fn = $('#fn'), n = (fn ? fn.value : FM.n).trim();
+    { const fn = $('#fn'); if (fn) FM.n = fn.value; } formTake();
+    // (a box with a broken number is red and keeps what was saved in it before, L.readFix)
+    const was = (dayGet(d).r[w.id] || {}).v || {}, v = {}; for (const [k, x] of Object.entries(FM.v)) if (badNum(k, x)) { if (was[k] != null) v[k] = String(was[k]); } else if (x !== '' && x != null) v[k] = String(x);
+    const n = FM.n.trim();
     const res = REPO.field.saveReading({ day: d, well: w, v, n, fm: FM, why: FM.why, base: w0(w), now: d === curDay(), noscan: w.t === 'WIW' && w.m === L.NOSCAN });
-    if (!res) return;
+    if (!res) return; { const r = dayGet(d).r[w.id]; FM.b = Object.assign({}, r ? r.v : {}); FM.bn = r ? r.n || '' : ''; }
     if (res.injm) { FM.v.INJM = 'E'; const b = document.querySelector('[data-act=injm][data-v=E]'); if (b) b.classList.add('on'); }
     save(); savedTick(); const nd = $('#need'); if (nd) nd.innerHTML = needHtml(w);
   }
@@ -1366,6 +1397,7 @@
   function chemSaved(fm, c, part, x) { if (fm) return savedTick(); const mn = L.chemMin(S.cfg, c); toast(part === 'v' && x != null && x < mn ? `اتحفظ. ${L.CHEM_N[c] || c} تحت ${mn}%` : 'اتحفظ'); }
   function saveChemInput(t) {
     const fm = formEl.contains(t) ? FM : null; if (fm ? formRo() : !editable()) return;
+    if (fm && formDay()) newDay();
     const part = t.dataset.chp, c = t.dataset.chc, v = L.normNum(t.value).trim(), x = L.toNum(v);
     if (v !== '' && chemBad(part, x)) { t.classList.add('bad'); toast(CHBAD[part]); return; }
     t.classList.remove('bad');
@@ -1373,6 +1405,7 @@
   }
   function saveChemTime(tin) {
     const fm = formEl.contains(tin) ? FM : null; if (fm ? formRo() : !editable()) return;
+    if (fm && formDay()) newDay();
     const v = readTime(tin.id), ins = tin.querySelectorAll('input');
     if (v === null) { ins.forEach(i => i.classList.add('bad')); return toast(BADTIME); }
     ins.forEach(i => i.classList.remove('bad'));
@@ -1428,10 +1461,10 @@
   }
   function tWatch(...ids) { for (const id of ids) { const el = document.getElementById(id); if (el) el.addEventListener('input', () => tPrev(id)); tPrev(id); } }
   function dayEvents(wid, d) { const [s0, e0] = L.dayWindow(d, H()); return S.dt.filter(e => e.w === wid && e.s < e0 && (e.e == null || e.e > s0)).sort((a, b) => a.s - b.s); }
-  const hrsWord = h => h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : h + (h <= 10 ? ' ساعات' : ' ساعة');
-  const durTxt = ms => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return m + ' دقيقة'; const h = Math.floor(m / 60), r = m % 60;
+  const { cntWord, hrsWord, daysWord, minsWord, wellsWord, cellsWord } = L;   // a count with its noun
+  const durTxt = ms => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return minsWord(m); const h = Math.floor(m / 60), r = m % 60;
     if (h >= 24) { const d = Math.floor(h / 24), rh = h % 24; return (d === 1 ? 'يوم' : d === 2 ? 'يومين' : d + (d <= 10 ? ' أيام' : ' يوم')) + (rh ? ' و' + hrsWord(rh) : ''); }   // a day or more: days and hours
-    return hrsWord(h) + (r ? ' و' + r + ' دقيقة' : ''); };
+    return hrsWord(h) + (r ? ' و' + minsWord(r) : ''); };
   const canEditEv = x => editable() && (isAdmin() || canPlan() || (x.by === S.me && (L.prodDay(x.s, H()) === curDay() || (x.t && L.prodDay(x.t, H()) === curDay()))));   // own stop, of today or written today
   /* the reasons of a stop: the technician's short list (with "another reason" in his words); the engineer, the head and the
      admin pick from Avocet's list, the one the report uses too, and set the reason of any stop */
@@ -1446,15 +1479,17 @@
       <label>وقف الساعة</label>${timeInput('efr', x ? x.s : null)}${dayPick('efr', x ? L.prodDay(x.s, H()) : null)}<label>رجع الساعة</label>${timeInput('eto', x && x.e ? x.e : null)}${dayPick('eto', x && x.e ? L.prodDay(x.e, H()) : null)}
       ${x && !x.e ? '<p class="mute">سيب "رجع الساعة" فاضية لو البير لسه واقف.</p>' : ''}
       <div class="btns" style="margin-top:14px">${x ? '<button class="btn danger" data-act="evdel">امسح</button>' : ''}<button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="evok">حفظ</button></div>`);
-    MEV = id || null; $('#er').onchange = () => { $('#ero').hidden = $('#er').value !== L.OTHER; }; tWatch('efr', 'eto');
+    MEV = id || null; MEV0 = x ? { s: x.s, e: x.e } : null; $('#er').onchange = () => { $('#ero').hidden = $('#er').value !== L.OTHER; }; tWatch('efr', 'eto');
   }
-  let MEV = null;
+  let MEV = null, MEV0 = null;   // the stop in the box, and its times when the box opened
   function evOk() {
     const w = FM.w, x = MEV ? S.dt.find(e => e.id === MEV) : null, r = $('#er').value, o = ($('#eot') ? $('#eot').value : '').trim();
     const re = RULES.stopReasonErr(r, o, L.OTHER); if (re) return toast(re);
     const fv = readTime('efr'), tv = readTime('eto'); if (fv === null || tv === null) return toast(BADTIME);
     if (!fv) return toast('اكتب وقف الساعة كام');
-    const s0 = tsOn(fv, pickedDay('efr')), e0 = tv ? tsOn(tv, pickedDay('eto')) : null;
+    let s0 = tsOn(fv, pickedDay('efr')), e0 = tv ? tsOn(tv, pickedDay('eto')) : null;
+    // a time he left as it was is the stop's own, with its seconds; and if «رجع اشتغل» came from another phone while the box was open, it stays
+    const kept = (a, b) => a == null || b == null ? a == null && b == null : Math.abs(a - b) < 60000; if (x && MEV0) { if (kept(s0, MEV0.s)) s0 = x.s; if (kept(e0, MEV0.e)) e0 = x.e; }
     const te = RULES.stopTimeErr({ s: s0, e: e0, isEdit: !!x, wellId: w.id, editId: MEV, stops: S.dt, now: Date.now() }); if (te) return toast(te);
     const rr = r === L.OTHER ? 'Other' : r;
     if (x) REPO.field.editStop(x.id, { r: rr, o: r === L.OTHER ? o : engReasons() ? x.o || (x.r !== rr && x.r !== 'Other' && !engReasons().includes(L.avocet(x.r)) ? x.r : '') : '', s: s0, e: e0 }, { ref: w.id, refn: w.n, f: 'تعديل وقفة', a: `${x.r} ${hm(x.s)}-${x.e ? hm(x.e) : 'لسه'}`, b: `${rr} ${hm(s0)}-${e0 ? hm(e0) : 'لسه'}`, day: viewDay() });
@@ -1504,55 +1539,42 @@
     save(); closeModal(); afterBox(); toast(w.hid ? 'اتسجل، والمهندس هيتسأل يظهره ولا لأ' : 'اتسجل');
   }
 
-  // ---------------- samples ----------------
-  function sampleResults(aid) {
-    const q = latinDigits(V.sq || '').trim();
-    const m = WELLS.filter(w => !w.hid && (!aid || w.a === aid) && wellMatch(q)(w)).sort((a, b) => L.natural(a.n, b.n));
-    return `<div class="wpl">${m.map(w => `<button type="button" class="wpi" data-act="spick" data-w="${w.id}">${tchip(w.t)} <b dir="ltr">${esc(w.n)}</b>${aid ? '' : `<span class="mute">${esc(areaOf(w.a).n)}</span>`}</button>`).join('')}${q && !m.length ? '<p class="empty">مفيش بير بالاسم ده</p>' : ''}</div>
-      ${q ? `<div class="picks"><button class="pick other" data-act="sother">نقطة مش بير: <b dir="auto">${esc(q)}</b> <span class="mute">(محطة، خط، فاصل…)</span></button></div>` : '<p class="mute" style="margin:6px 2px 0">لو العينة من نقطة مش بير (محطة، خط، فاصل) اكتب اسمها فوق.</p>'}`;
-  }
-  function saveSample() {
-    const w = V.sw || null, pt = V.spt || ''; if (!w && !pt) return toast('اختار البير أو النقطة');
-    const kind = $('#sk .on').dataset.v; const ts = Date.now();
-    const sid = uid(), aid = w && WBY[w] ? WBY[w].a : (V.v === 'area' ? V.a : ''); REPO.field.addSample({ id: sid, ts, day: curDay(), a: aid, w, pt, kind, n: ($('#sn').value || '').trim() });
-    V.sw = null; V.spt = ''; V.sq = ''; save(); render(); toast('اتسجلت العينة');
-  }
   // ---------------- export ----------------
+  /* «إرسال الداتا»: one line for each thing that goes out: its name, the ؟ that explains it (help.js), what he has to know now, and its button for the day it is usually sent for.
+     The arrow opens a line in its place, one at a time (V.so): another day, the areas, the settings behind it. What he picks stays in V when the line closes (V.sel, from, to, pmd, avd), and the
+     button of the closed line sends that. The survey sheet goes out as pictures first (the owner, 29 December 2026); a technician has the sheet's boxes open, and no day. */
+  const areaFull = a => /^منطقة /.test(a.n) ? a.n : 'منطقة ' + a.n, dayS = d => `${arDay(d).split('،')[0]} ${+d.slice(8)}/${+d.slice(5, 7)}`;
+  const dayChip = (id, v, max, lab) => `<label class="dchip"><span>${lab ? `<small>${lab}</small> ` : ''}${esc(dayS(v))}</span>${ic('chev')}<input type="date" id="${id}" value="${v}" max="${max}" aria-label="${lab ? lab + ' يوم' : 'يوم الإنتاج'}"></label>`;
+  const expSel = () => V.sel || [S.ui.lastArea || SEED.areas[0].id];
   function vExport() {
-    const d = curDay(), from = V.from || d, to = V.to || d, sel = V.sel || [S.ui.lastArea || SEED.areas[0].id];
-    let h = top('إرسال الداتا', BKW('للشيت، أو PDF على الواتساب، أو Excel')) + '<main class="wrap">';
-    h += `<div class="card"><h3 style="margin:0 0 6px">${BKW('الشيت')}</h3><p style="margin:0 0 10px" data-sync>${syncLine()}</p>${SYNC.url() ? `<button class="btn pen wide" data-act="syncnow">${canPlan() ? 'Update' : 'ابعت واستلم القرايات'}</button><p class="mute" style="margin-bottom:0">التطبيق بيبعت لوحده كل شوية لما يلاقي نت. الزرار ده لو عاوز تبعت حالًا.</p>` : BKW('<p class="mute" style="margin:0">لما الأدمن يحط رابط الشيت، القرايات هتتبعت لوحدها.</p>')}</div><div class="card">`;
-    h += (canPlan() ? `<div class="two"><div><label class="lab">من يوم</label><input class="in" type="date" id="ef" value="${from}" max="${d}"></div><div><label class="lab">لحد يوم</label><input class="in" type="date" id="et" value="${to}" max="${d}"></div></div>` : `<p class="lab" style="margin:0">داتا النهارده: ${esc(arDay(d))}</p>`) + `
-      <p class="lab" style="margin-top:14px">المناطق</p>${SEED.areas.map(a => `<label class="ck"><input type="checkbox" data-ea="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}>${esc(a.n)}</label>`).join('')}
-      <button class="btn wa wide" style="margin-top:12px" data-act="pdf">${ic('share')} ابعت PDF على الواتساب</button>
-      <button class="btn wa2 wide" style="margin-top:8px" data-act="img">${ic('share')} ابعت صور على الواتساب</button>
-      <button class="btn wide" style="margin-top:8px" data-act="xlsx">${ic('dl')} طلّع ملف Excel</button></div>
-      <p class="mute">الـ PDF فيه صفحة لكل منطقة (صفحتين لو الكومنتات كتير): جدول لكل نوع بير وجنب كل بير نسبة الديزل، والمانيفولد، والكيميكال، ووقفات اليوم، والكومنتات. الآبار المقفولة من قبل اليوم مش بتظهر، وورقة الديزل لوحدها بتتبعت من تابة الديزل. الصور نفس الصفحات بس كل صفحة صورة، أسهل تتفتح على الموبايل. لما تدوس، اختار واتساب من القايمة اللي هتظهر.</p>
-      <p class="mute">الـ Excel فيه تابة لكل نوع بير، وتابة للديزل بنفس شكل ورقة الديزل، والكيميكال، والداون تايم وساعات التشغيل، والعينات${isAdmin() ? '، وسجل التعديلات' : ''}.</p>`;
-    if (canPlan() && SEED.avocet) h += `<div class="card"><h3 style="margin:0 0 6px">الأفوسيت وتقرير الإنتاج</h3>
-      <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="avd" value="${avDay()}" max="${d}">
-      <p class="avs" id="avs">${avStatus(avDay())}</p>
-      <button class="btn pen wide" data-act="avocet">${ic('share')} ابعت شيت الأفوسيت</button>
-      <div class="btns" style="margin-top:8px"><button class="btn hasb" data-act="go" data-v="avw">آبار الأفوسيت${avAskN() ? ` <b class="nbdg">${avAskN()}</b>` : ''}</button><button class="btn" data-act="repread">تقرير الإنتاج</button></div>
-      <p class="mute">نفس شكل تابات السيرفاي القديم بالأزرق، وفوق كل تابة زرار COPY. بيطلع ملف مضغوط (ZIP): ابعته لميل الشركة، فك الضغط، وافتح الملف (لو الإكسل سأل عن الماكرو اختار Enable). اللي مدخلش النهارده بياخد آخر قراية للبير وبيبقى أصفر، والأحمر ناقص، والبرتقاني بعيد عن اللي قبله، وتابة «مراجعة» فيها كل خانة منهم وتاريخها. لو طلّعته لنفس اليوم تاني، اللي اتغير بيبقى بنفسجي.</p>
-      <p class="mute" style="margin-bottom:0">تقرير الإنتاج: بيطلع جاهز بنفس شكل آخر تقرير اترفع، بقرايات اليوم والداون تايم والكومنتات، وتنقله في التقرير بزرار واحد.</p></div>`;
-    if (canPlan() && window.PMAIL && SEED.wf) h += `<div class="card"><h3 style="margin:0 0 6px">ميل الإنتاج اليومي</h3>
-      <label class="lab">يوم الإنتاج</label><input class="in" type="date" id="pmd" value="${pmDay()}" max="${d}">
-      <p class="avs" id="pms">${pmStatus(pmDay())}</p>
-      <button class="btn pen wide" data-act="pmail">${ic('share')} اعمل الميل</button>
-      <div class="btns" style="margin-top:8px"><button class="btn" data-act="irot">الآبار المتقطعة</button>${SEED.pmfix && SEED.pmfix.truck ? '<button class="btn" data-act="mtk">التركة</button>' : ''}<button class="btn" data-act="wfx">شبكة الـ WF</button></div>
-      <p class="mute" style="margin-bottom:0">بالشكل الجديد أو بالشكل القديم بتاع Outlook، تختار وانت فاتح الميل. فيه: شغل المهندس على الآبار، والمتقطع، والـ Deferred Production، وجدول شبكة الـ WF، والعينات. اللي البرنامج مش عارفه بيفضل ** بالأصفر، تكمّله في Outlook.</p></div>`;
-    return h + '</main>' + tabs('export');
+    const d = curDay(), eng = canPlan(), from = V.from || d, to = V.to || d, sel = expSel(), so = V.so, Q = HELP.btn;
+    let h = top('إرسال الداتا', '') + '<main class="wrap">';
+    const line = `<p data-sync>${syncLine()}</p>`, sb = SYNC.url() ? `<button class="btn pen${eng ? '' : ' wide'}" data-act="syncnow">${eng ? 'Update' : 'ابعت واستلم القرايات'}</button>` : '';
+    h += `<div class="card snsy${eng ? '' : ' two'}">${line}${eng ? sb + Q('sync') : Q('sync') + sb}${sb ? '' : `<p class="mute">${BKW('لما الأدمن يحط رابط الشيت، القرايات هتتبعت لوحدها.')}</p>`}</div>`;
+    const areas = `<div class="snar">${SEED.areas.map(a => `<label><input type="checkbox" data-ea="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}><span>${esc(areaFull(a))}</span></label>`).join('')}</div>`;
+    const sheet = `${areas}<div class="snb"><button class="btn wa m" data-act="img">${ic('share')} صور</button><button class="btn wa2" data-act="pdf">PDF</button><button class="btn" data-act="xlsx">Excel</button></div>`;
+    if (!eng) return h + `<div class="card snc"><div class="snh"><h3>ورقة السيرفاي</h3>${Q('survey')}</div>${sheet}</div></main>` + tabs('export');
+    /* k: the line's key ('' it does not open), sub: under its name, btn: its button, body: what the arrow opens; bare: the button is among what is open, so the line has none then */
+    const row = (k, act, name, hk, sub, btn, body, bare) => { const o = so === k; return `<div class="snr${o ? ' on' : ''}" data-act="${act}" data-k="${k}"><div class="snt"><div class="snn"><b>${name}</b>${Q(hk)}</div><p>${sub}</p></div>${o && bare ? '' : btn}${body ? `<button type="button" class="snv" data-act="snd" data-k="${k}" aria-expanded="${o}" aria-label="${o ? 'اقفل' : 'افتح'} ${name}">${ic('chev')}</button>` : ''}</div>${o && body ? `<div class="sno">${body}</div>` : ''}`; };
+    const set = (act, n, sub, more) => `<button type="button" class="snset" data-act="${act}"${more || ''}><span><b>${n}</b>${sub ? `<small>${sub}</small>` : ''}</span>${ic('chev')}</button>`;
+    const day1 = from === to ? (from === d ? 'النهارده' : esc(dayS(from))) : `من ${esc(dayS(from))} لـ ${esc(dayS(to))}`, n = sel.length;
+    const what = n === SEED.areas.length ? 'كل المناطق' : n === 1 ? esc(areaFull(areaOf(sel[0]) || SEED.areas[0])) : n ? L.cntWord(n, 'منطقة', 'منطقتين', 'مناطق', 'منطقة') : 'مفيش منطقة مختارة';
+    h += '<section class="sec sns">' + row('sv', 'snd', 'ورقة السيرفاي', 'survey', `${day1} · ${what}`, `<button class="btn wa" data-act="img">${ic('share')} صور</button>`, `<div class="sndy">${dayChip('ef', from, d, 'من')}${dayChip('et', to, d, 'لحد')}</div>${sheet}`, true);
+    if (window.PMAIL && SEED.wf) { const x = pmDay(), t = pmTruck(x); h += row('pm', 'snd', 'ميل الإنتاج', 'mail', esc(dayS(x)), '<button class="btn pen" data-act="pmail">اعمل الميل</button>', `<div class="sndy"><span>يوم الإنتاج</span>${dayChip('pmd', x, d)}</div>${set('irot', 'الآبار المتقطعة', pmRot(x))}${t ? set('mtk', 'التركة', t) : ''}${set('wfx', 'شبكة الـ WF', 'المصادر والآبار اللي عليها')}`); }
+    if (SEED.avocet) {
+      const x = avDay(), q = avAskN(), bdg = q ? HELP.warn(L.cntWord(q, 'بير محتاج ردك', 'بيرين محتاجين ردك', 'آبار محتاجة ردك', 'بير محتاج ردك')) : '';
+      h += row('av', 'snd', 'الأفوزيت', 'avocet', `${esc(dayS(x))}${avStatus(x)}${bdg}`, '<button class="btn pen" data-act="avocet">ابعت الشيت</button>', `<div class="sndy"><span>يوم الإنتاج</span>${dayChip('avd', x, d)}</div>${set('go', 'آبار الأفوزيت', bdg || 'الترتيب، والبيانات الثابتة، وضيف بير', ' data-v="avw"')}`)
+        + row('rp', 'repread', 'تقرير الإنتاج', 'report', 'جاهز على آخر تقرير اترفع', '<button class="btn pen" data-act="repread">افتح</button>', '');
+    }
+    return h + '</section></main>' + tabs('export');
   }
   const avAskN = () => window.AVP ? wellAsks().filter(q => q.q === 'new' || q.q === 'type').length : 0;
   // the Avocet sheet: for the production day that ended (the report of a day comes the next morning)
   const avDay = () => { if (V.avd) return V.avd; const h = new Date().getHours(); return h >= H() && h < 12 ? L.addDays(curDay(), -1) : curDay(); };
+  // the wells that stopped that day, when its sheet was made last, and that the day is not over
   function avStatus(d) {
-    const [a, b] = L.dayWindow(d, H()), down = new Set(S.dt.filter(e => WBY[e.w] && !WBY[e.w].hid && e.s < b && (e.e == null || e.e > a)).map(e => e.w)).size;
-    let s = `ساعات التشغيل وأسباب الوقفات من وقفات البرنامج: <b>${down}</b> بير ${down === 1 ? 'وقف' : 'وقفوا'} في اليوم ده.`;
-    if (d >= curDay()) s += '<br><b class="warn">اليوم ده لسه مخلصش</b>: البير الواقف دلوقتي محسوب واقف لحد ' + H() + ' الصبح، والشغال شغال. لو حصل تغيير بالليل طلّع الشيت تاني الصبح.';
-    const p = (S.avs || {})[d]; if (p && p.t) s += `<br>آخر مرة طلّعت شيت Avocet لليوم ده: <b>${new Date(p.t).toDateString() === new Date().toDateString() ? hm(p.t) : L.stamp(p.t)}</b>${p.byn && p.by !== S.me ? ' (' + esc(p.byn) + ')' : ''}. اللي اتغير من ساعتها هيبقى بنفسجي.`;
-    return s;
+    const [a, b] = L.dayWindow(d, H()), n = new Set(S.dt.filter(e => WBY[e.w] && !WBY[e.w].hid && e.s < b && (e.e == null || e.e > a)).map(e => e.w)).size, p = (S.avs || {})[d];
+    return `<br>${n ? `${L.wellsWord(n)} ${n === 1 ? 'وقف' : 'وقفوا'}` : 'مفيش وقفات'}${p && p.t ? ` · اتطلّع ${new Date(p.t).toDateString() === new Date().toDateString() ? hmA(p.t) : L.stamp(p.t)}${p.byn && p.by !== S.me ? ' (' + esc(p.byn) + ')' : ''}` : ''}${d >= curDay() ? HELP.warn('اليوم لسه مخلصش') : ''}`;
   }
   async function doAvocet(done) {
     const d = done || ($('#avd') && $('#avd').value) || avDay();
@@ -1567,8 +1589,8 @@
     if (r !== 'ok') return;
     // what this sheet had: the next sheet of the same day shows what changed since, and what it stands on is not lost for the next ones
     REPO.config.saveAvocet(d, res.snap.r, L.addDays(curDay(), -30), res.snap.k);
-    save(); const s = $('#avs'); if (s) s.innerHTML = avStatus(avDay());
-    const msg = [prev ? (res.changes.length ? `اتغير ${res.changes.length} من آخر مرة (بنفسجي)` : 'مفيش حاجة اتغيرت من آخر مرة') : '', res.stats.r ? `${res.stats.r} خانة حمرا` : ''].filter(Boolean).join('، ');
+    save(); if (V.v === 'export') render();
+    const msg = [prev ? (res.part ? 'شيت الأفوزيت اللي فات مش محفوظ فيه القرايات: انسخ التابات كلها' : res.changes.length ? `اتغير ${cellsWord(res.changes.length)} من آخر مرة (بنفسجي)` : 'مفيش حاجة اتغيرت من آخر مرة') : '', res.stats.r ? cntWord(res.stats.r, 'خانة حمرا', 'خانتين حمر', 'خانات حمرا', 'خانة حمرا') : ''].filter(Boolean).join('، ');
     if (msg) toast(msg);
   }
   // the production report among the day's files (dayfiles.js): the one its own page makes (reports.js); before the report's look is on this device, the readings on the rows of the newest report the app knows
@@ -1582,17 +1604,17 @@
     try { res = AV.report({ S, A: avList(), L, wells: WELLS, day: d, H: H(), now: Date.now(), ord, causes: (SEED.repx || {}).causes, ref: SEED.ref, rot: rotNow(), net: wfNet() }); }
     catch (e) { return toast('حصلت مشكلة في قرايات التقرير: ' + (e.message || e)); }
     const r = await shareFile(`AG_OIL_REPORT_readings_${L.addDays(d, 1)}.xlsx`, XLSX.buildXlsx(res.sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    if (r === 'ok' && res.stats.r) toast(`فيه ${res.stats.r} خانة حمرا: راجعها في تابة «مراجعة»`);
+    if (r === 'ok' && res.stats.r) toast(`فيه ${cntWord(res.stats.r, 'خانة حمرا', 'خانتين حمر', 'خانات حمرا', 'خانة حمرا')}: راجعها في تابة «مراجعة»`);
   }
   function exportOpts() {
-    const from = $('#ef') ? $('#ef').value : curDay(), to = $('#et') ? $('#et').value : curDay(), areas = [...document.querySelectorAll('[data-ea]:checked')].map(x => x.dataset.ea);
+    const from = canPlan() ? V.from || curDay() : curDay(), to = canPlan() ? V.to || curDay() : curDay(), areas = SEED.areas.map(a => a.id).filter(id => expSel().includes(id));
     if (!from || !to || from > to) { toast('راجع التاريخ'); return null; } if (!areas.length) { toast('اختار منطقة على الأقل'); return null; }
     if (L.addDays(from, 31) < to) { toast('أقصى مدة شهر'); return null; }
     return { from, to, areas, audit: isAdmin(), now: Date.now() };
   }
   async function doExport() {
     const o = exportOpts(); if (!o) return;
-    const sheets = L.exportSheets(S, SEEDX(), WELLS, o);
+    const sheets = L.exportSheets(S, SEEDX(), WELLS, Object.assign({ rot: rotNow() }, o));
     if (!sheets.length) return toast('مفيش داتا في الأيام دي');
     const bytes = XLSX.buildXlsx(sheets); const name = `ag-survey_${o.from}${o.to !== o.from ? '_' + o.to : ''}.xlsx`;
     await shareFile(name, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -1620,7 +1642,7 @@
   }
   // the manifolds of an area, or one of them (pid)
   function doPressImage(aid, d, pid) {
-    const a = areaOf(aid), ps = SEED.points.filter(p => p.a === aid && (!pid || p.id === pid)).sort((x, y) => x.o - y.o); if (!ps.length) return;
+    const a = areaOf(aid), hid = !pid && window.MLIST ? MLIST.hidden(aid) : new Set(), ps = SEED.points.filter(p => p.a === aid && (!pid || p.id === pid) && !hid.has(p.id)).sort((x, y) => x.o - y.o); if (!ps.length) return;
     const D = dayGet(d), Y = dayGet(L.addDays(d, -1)), g = (Q, p, hd) => { const x = (Q.p || {})[p.id]; return x ? x.h[hd || '-'] ?? '' : ''; }, by = new Set(), en = canWells(); for (const p of ps) { const x = D.p[p.id]; if (x && x.byn) by.add(x.byn); }
     const hn = hd => !hd ? (en ? 'Pressure' : 'الضغط') : en ? (/^[A-Z]$/.test(hd) ? 'Header ' + hd : hd) : ptAr(hd) || 'Header ' + hd;
     const rows = ps.flatMap(p => p.h.map(hd => (pid ? [hn(hd)] : [p.n, hd ? hn(hd).replace('Header ', '') : '—']).concat([g(D, p, hd), g(Y, p, hd)])).concat(window.PBOX && PBOX.area() === aid && PBOX.host() === p.id ? PBOX.extra(d, en, !!pid, by) : []));   // (the chemical pump and the oil process, in the picture of their manifold)
@@ -1678,7 +1700,7 @@
     avocet: d => onDay(d, doAvocet), report: d => onDay(d, doRepRead),
     survey: async d => [{ name: `survey_${d}.pdf`, bytes: await PDF.buildPdf(S, SEEDX(), WELLS, L, { from: d, to: d, areas: SEED.areas.map(a => a.id), now: Date.now() }) }],
     diesel: d => caught(async () => { for (const a of SEED.areas) if (areaTanks(a.id).some(t => dayGet(d).d[t.id])) await dieselImage(a.id, d); }),
-    excel: d => { const sh = L.exportSheets(S, SEEDX(), WELLS, { from: d, to: d, areas: SEED.areas.map(a => a.id), audit: false, now: Date.now() }); return sh.length ? [{ name: `ag-survey_${d}.xlsx`, bytes: XLSX.buildXlsx(sh) }] : []; },   // (without the change log, whoever makes it: the log is the admin's to see)
+    excel: d => { const sh = L.exportSheets(S, SEEDX(), WELLS, { from: d, to: d, areas: SEED.areas.map(a => a.id), audit: false, now: Date.now(), rot: rotNow() }); return sh.length ? [{ name: `ag-survey_${d}.xlsx`, bytes: XLSX.buildXlsx(sh) }] : []; },   // (without the change log, whoever makes it: the log is the admin's to see)
   };
   // the Avocet sheet and the report's readings read their day from the screen's own box
   async function onDay(d, fn) { const b = $('#avd'), t = b && b.value, v = V.avd; V.avd = d; if (b) b.value = d; try { return await caught(fn); } finally { V.avd = v; if (b) b.value = t; } }
@@ -1714,12 +1736,9 @@
   const pmBuild = d => PMAIL.build({ S, L, AV, A: avList(), ref: SEED.ref, wells: WELLS, day: d, H: H(), now: Date.now(), net: wfNet(), rot: rotNow(), testOf: w => (S.tests && S.tests[w.id]) || null, pmail: SEED.pmail, fix: SEED.pmfix, mtk: mtkNow(), fmt: pmFmt() });
   // the look of the email this phone uses: the new one, or the one the engineers typed in Outlook
   const pmFmt = () => S.ui.pmf === 'old' ? 'old' : 'new';
-  function pmStatus(d) {
-    const r = PMAIL.rotOn(rotNow(), d, L), nm = ids => PMAIL.names(ids.map(id => WBY[id]).filter(Boolean));
-    const tk = PMAIL.truckOn(mtkNow(), d), tn = SEED.pmfix && SEED.pmfix.truck ? SEED.pmfix.truck.n : '';
-    return (r ? `الآبار المتقطعة يوم ${esc(arDay(d))}: <b>بتتفتح</b> <bdi dir="ltr">${esc(nm(r.open))}</bdi>، و<b>بتتقفل</b> <bdi dir="ltr">${esc(nm(r.shut))}</bdi>.` : 'حركة الآبار المتقطعة واقفة: مش هتطلع في الميل.')
-      + (tn ? `<br>تركة <bdi dir="ltr">${esc(tn)}</bdi>: ${tk == null ? 'واقفة' : tk ? `<b>فيه تركة</b> (${esc(String(mtkNow().bbl))} برميل)` : '<b>مفيش تركة</b>'}.` : '');
-  }
+  // the intermittent wells' turn that day, and the oil truck: what the lines of its settings say
+  function pmRot(d) { const r = PMAIL.rotOn(rotNow(), d, L), nm = ids => `<bdi dir="ltr">${esc(PMAIL.names(ids.map(id => WBY[id]).filter(Boolean)))}</bdi>`; return r ? `بتتفتح: ${nm(r.open)}<br>بتتقفل: ${nm(r.shut)}` : 'حركتهم واقفة: مش هتطلع في الميل'; }
+  function pmTruck(d) { const tn = SEED.pmfix && SEED.pmfix.truck ? SEED.pmfix.truck.n : '', tk = tn ? PMAIL.truckOn(mtkNow(), d) : null; return tn ? `<bdi dir="ltr">${esc(tn)}</bdi>: ${tk == null ? 'واقفة' : tk ? `فيه تركة (${esc(String(mtkNow().bbl))} برميل)` : 'مفيش تركة'}` : ''; }
   let PM = null;   // the email shown: { d, m }
   function vPmail() {
     const d = pmDay(); let m;
@@ -1728,19 +1747,12 @@
     const n = m.notes;
     const desk = pmDesk();
     let h = top('ميل الإنتاج', `<bdi dir="ltr">${esc(m.subject)}</bdi>`, 'export').replace('data-act="go" data-v="export"', `data-act="pmback"`).replace('<div class="wrap">', `<div class="wrap${desk ? ' pmwide' : ''}">`) + `<main class="wrap${desk ? ' pmwide' : ''}">`;
-    h += `<div class="card"><span class="lab">شكل الميل</span><div class="seg" style="margin:0 0 12px">${[['new', 'الجديد'], ['old', 'القديم']].map(([k, l]) => `<button type="button" class="${pmFmt() === k ? 'on' : ''}" aria-pressed="${pmFmt() === k}" data-act="pmfmt" data-v="${k}">${l}</button>`).join('')}</div>
-      <p style="margin:0 0 4px">رايح لـ ${m.to.length} في To و${m.cc.length} في Cc، زي آخر ميل.</p>
+    const more = `رايح لـ ${m.to.length} في To و${m.cc.length} في Cc، زي آخر ميل.`, Bt = (act, t, cls) => `<button class="btn ${cls || ''}" data-act="${act}">${t}</button>`;
+    h += `<div class="card snc"><div class="snh"><div class="seg" role="group" aria-label="شكل الميل">${[['new', 'الشكل الجديد'], ['old', 'القديم']].map(([k, l]) => `<button type="button" class="${pmFmt() === k ? 'on' : ''}" aria-pressed="${pmFmt() === k}" data-act="pmfmt" data-v="${k}">${l}</button>`).join('')}</div>${HELP.btn(desk ? 'pmdesk' : 'pmphone', '', more)}</div>
       ${window.PMC ? PMC.bit(m) : ''}
-      ${n.loose.length ? `<p class="mute" style="margin:0 0 10px"><b dir="ltr">${esc(n.loose.join(', '))}</b>: ${n.loose.length > 1 ? 'نزلوا' : 'نزل'} في جدول الـ Water Flood لوحد${n.loose.length > 1 ? 'هم، ومش مربوطين' : 'ه، ومش مربوط'} على «شبكة الحقن» لسه.</p>` : ''}
-      ${desk ? `<div class="btns pmbtns"><button class="btn pen" data-act="pmsend">${ic('dl')} نزّل الميل وافتحه في Outlook</button><button class="btn" data-act="pmcopy">انسخ الميل</button><button class="btn" data-act="pmsubj">انسخ العنوان</button><button class="btn" data-act="pmgmail">افتحه في الجيميل</button><button class="btn" data-act="pmzip">نزّله ملف مضغوط</button></div>
-      <ol class="pmhow"><li>دوس «نزّل الميل»، وافتح الملف اللي نزل (من تحت في المتصفح، أو من Downloads).</li><li>بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول.</li><li>بص على اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</li></ol>
-      <p class="mute" style="margin-bottom:0">لو الملف فتح في Outlook كميل للقراية بس: دوس «انسخ الميل»، وافتح ميل جديد في Outlook، والزق بـ Ctrl+V، وحط العنوان بـ «انسخ العنوان» والناس. «افتحه في الجيميل» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس جواه Ctrl+V واكتب رايح لمين.</p></div>`
-      : `<button class="btn pen wide" data-act="pmzip">${ic('share')} ابعته ملف مضغوط (ZIP)</button>
-      <button class="btn wide" style="margin-top:8px" data-act="pmgmail">افتحه في ميل جديد (Gmail)</button>
-      <button class="btn wide" style="margin-top:8px" data-act="pmsend">ابعته ملف Outlook من غير ضغط</button>
-      ${Cap ? '' : '<button class="btn wide" style="margin-top:8px" data-act="pmcopy">انسخ الميل وألزقه في Outlook</button>'}
-      <p class="mute">«افتحه في ميل جديد» بينسخ الميل ويفتح ميل جديد بالعنوان: دوس دوسة طويلة جواه واختار «لصق»، واكتب رايح لمين. لو الجداول اتلخبطت، ابعته ملف مضغوط.</p>
-      <p class="mute" style="margin-bottom:0">الملف المضغوط ابعته لميل الشركة بتاعك، وعلى الكمبيوتر افتحه ودوس دوستين على الملف اللي جواه: بيفتح في Outlook ميل جديد فيه العنوان والناس والجداول. بص على اللي بالأصفر، وعدّل اللي محتاجه، ودوس Send.</p></div>`}`;
+      ${n.loose.length ? `<p class="snl">${HELP.warn(`<bdi dir="ltr">${esc(n.loose.join(', '))}</bdi> مش ${n.loose.length > 1 ? 'مربوطين' : 'مربوط'} على «شبكة الحقن»`)}</p>` : ''}
+      ${desk ? `<div class="snb">${Bt('pmsend', `${ic('dl')} نزّل الميل وافتحه في Outlook`, 'pen m')}${Bt('pmcopy', 'انسخ الميل')}${Bt('pmsubj', 'انسخ العنوان')}${Bt('pmgmail', 'افتحه في الجيميل')}${Bt('pmzip', 'ملف مضغوط')}</div>`
+      : `${Bt('pmzip', `${ic('share')} ابعته ملف مضغوط (ZIP)`, 'pen wide')}<div class="snb" style="margin-top:8px">${Bt('pmgmail', 'Gmail')}${Bt('pmsend', 'Outlook')}${Cap ? '' : Bt('pmcopy', 'انسخ')}</div>`}</div>`;
     h += `<div class="pmv" id="pmv"><iframe id="pmf" title="الميل" sandbox="allow-same-origin" srcdoc="${esc(m.html)}"></iframe></div>`;
     return h + '</main>' + tabs('export');
   }
@@ -1782,7 +1794,7 @@
     IR = IR && IR.d === d ? IR : { a: r.a.slice(), b: r.b.slice(), open: on && on.open === r.b && r.b.length ? 'b' : 'a', on: r.on ? 1 : 0, oil: Object.assign({ a: '', b: '' }, r.oil || {}), d };
     const grp = k => `<div class="irg"><div class="irh"><b>المجموعة ${k === 'a' ? 1 : 2}</b><button type="button" class="linkbtn" data-act="irpick" data-k="${k}">عدّل الآبار</button></div><p dir="ltr" class="irw">${esc(PMAIL.names(IR[k].map(id => WBY[id]).filter(Boolean)) || '—')}</p>
       <label class="iro">إنتاجها النظري لما تتفتح <input class="in" inputmode="decimal" data-iroil="${k}" value="${esc(String(IR.oil[k] ?? ''))}"> برميل</label></div>`;
-    modal(`<h3>الآبار المتقطعة</h3><p class="mute" style="margin:0 0 8px">المجموعتين بيتبدّلوا كل يوم: واحدة بتتفتح (12 ساعة) والتانية مقفولة. البرنامج بيقلبهم لوحده كل يوم في الميل والأفوسيت وقرايات التقرير، والآبار دي مخفية عن الفنيين طول ما الحركة شغالة. الإنتاج النظري هو الـ Oil Diff في الميل: + يوم ما المجموعة تتفتح، و- يوم ما تتقفل.</p>
+    modal(`<h3>الآبار المتقطعة</h3><p class="mute" style="margin:0 0 8px">المجموعتين بيتبدّلوا كل يوم: واحدة بتتفتح (12 ساعة) والتانية مقفولة. البرنامج بيقلبهم لوحده كل يوم في الميل والأفوزيت وقرايات التقرير، والآبار دي مخفية عن الفنيين طول ما الحركة شغالة. الإنتاج النظري هو الـ Oil Diff في الميل: + يوم ما المجموعة تتفتح، و- يوم ما تتقفل.</p>
       ${grp('a')}${grp('b')}
       <label class="lab">يوم ${esc(arDay(d))} بتتفتح</label>${tg2('id="irop"', IR.open === 'a', 'المجموعة 1', 'المجموعة 2', 0)}
       <label class="lab" style="margin-top:10px">الحركة</label>${tg2('id="iron"', !!IR.on, 'شغالة', 'واقفة', 0)}
@@ -1847,7 +1859,7 @@
     if (isAdmin()) { const n = nReqs(); h += `<div class="card"><h3 style="margin:0 0 8px">الأدمن</h3><div class="adm3"><button class="btn admb" data-act="go" data-v="users">${ic('users')}<span>المستخدمين</span>${n ? `<b class="nbdg">${n}</b>` : ''}</button><button class="btn admb" data-act="go" data-v="admin">${ic('gear')}<span>الآبار والإعدادات</span></button><button class="btn admb" data-act="go" data-v="audit">${ic('hist')}<span>سجل التعديلات</span></button></div><button class="btn wide" style="margin-top:8px" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button></div>`; }
     else if (canWells()) h += `<div class="card"><h3 style="margin:0 0 8px">المهندس</h3><div class="btns"><button class="btn pen" data-act="go" data-v="rep">${ic('dl')} تحديث من التقارير</button><button class="btn" data-act="go" data-v="admin">${ic('gear')} الآبار والإعدادات</button></div></div>`;
     h += window.LIVE ? LIVE.card() : '';
-    if ((S.errs || []).length) h += `<div class="card"><h3 style="margin:0 0 6px">سجل الأخطاء (${S.errs.length})</h3><p class="mute" style="margin-top:0">التطبيق قابل مشكلة. ابعتلي السجل ده، وبعد ما يتبعت بيتمسح.</p><button class="btn wide" data-act="errsend">ابعت سجل الأخطاء</button></div>`;
+    if ((S.errs || []).length) h += `<div class="card"><h3 style="margin:0 0 6px">سجل الأخطاء (${S.errs.length})</h3><p class="mute" style="margin-top:0">البرنامج قابلته مشكلة. ابعتلي السجل ده، وبعد ما يتبعت بيتمسح.</p><button class="btn wide" data-act="errsend">ابعت سجل الأخطاء</button></div>`;
     h += `<div class="card"><h3 style="margin:0 0 6px">نسخة احتياطية</h3><p class="mute" style="margin-top:0">${SYNC.url() ? BKW('الداتا بتتبعت للشيت لوحدها. النسخة دي لو حبيت تحتفظ بملف على جنب.') : BKW('لحد ما الموبايل يتربط بالشيت، الداتا عليه بس. ابعت نسخة كل كام يوم.')}</p><button class="btn wide" data-act="backup">ابعت نسخة احتياطية</button></div>`;
     return h + '</main>' + tabs('settings');
   }
@@ -1896,7 +1908,7 @@
       <select class="in tsel" data-type="${w.id}">${L.TYPE_ORDER.map(t => `<option value="${t}" ${w.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select>
       ${w.int ? '<div class="tgv"><span class="tag int">متقطع: مخفي ولوحده</span></div>' : `<div class="tgv">${tg2(`data-vis="${w.id}"`, !w.hid, 'ظاهر', 'مخفي', 1)}</div>`}
       <button class="btn sm" data-act="wedit" data-w="${w.id}">تعديل</button></div>`).join('');
-    h += acc('wells', `${esc(areaOf(aid).n)} · ${all.length} بير${nh ? ` · ${nh} مخفي` : ''}`, b);
+    h += acc('wells', `${esc(areaOf(aid).n)} · ${wellsWord(all.length)}${nh ? ` · ${nh} مخفي` : ''}`, b);
     if (canWells()) {
       h += acc('gen', `يوم الإنتاج من الساعة ${S.cfg.prodDayStart} · الديزل تحت ${S.cfg.dieselMin}% · فرق الجاز ${S.cfg.gasDiffPct}%`, `<div class="two"><div><label class="lab">يوم الإنتاج بيبدأ الساعة</label><input class="in" id="ch" inputmode="numeric" value="${S.cfg.prodDayStart}"></div><div><label class="lab">تنبيه الديزل تحت %</label><input class="in" id="cd" inputmode="numeric" value="${S.cfg.dieselMin}"></div></div>
       <div class="two" style="margin-top:10px"><div><label class="lab">تنبيه فرق الجاز عن التارجت %</label><input class="in" id="cg" inputmode="numeric" value="${S.cfg.gasDiffPct}"></div><div></div></div>
@@ -1981,8 +1993,8 @@
   }
   function wellEditOk() {
     const w = WBY[MW]; if (!w) return closeModal();
-    const num = id => { const el = $('#' + id); if (!el) return undefined; const x = L.normNum(el.value).trim(); return x === '' ? 0 : L.toNum(x); };
-    const t = $('#wbt').value, tg = num('wbg'), mk = $('#wbm') ? meterRead('wbm', 'wbk') : {}; if (!mk) return;
+    const t = $('#wbt').value, num = id => { const el = $('#' + id); if (!el) return undefined; const x = L.normNum(el.value, t === 'GL').trim(); return x === '' ? 0 : L.toNum(x); };   // (a gas lift well's target is in MMSCFD)
+    const tg = num('wbg'), mk = $('#wbm') ? meterRead('wbm', 'wbk') : {}; if (!mk) return;
     const k = mk.k, m = $('#wbm') ? mk.m : $('#wbsc') ? ($('#wbsc').checked ? '' : L.NOSCAN) : undefined;
     if (tg !== undefined && (tg == null || tg < 0)) return toast('اكتب أرقام صح');
     const ch = [...document.querySelectorAll('[data-wch]:checked')].map(x => x.dataset.wch);
@@ -2043,7 +2055,7 @@
     const key = x => String(x || '').toUpperCase().replace(/[\s_-]/g, ''), dup = WELLS.find(w => key(w.n) === key(n) || (w.p && key(w.p) === key(n)));
     if (dup) return toast(`البير ده موجود في ${areaOf(dup.a).n}${dup.hid ? ' (مخفي، تقدر تظهره)' : ''}`);
     const ll = parseLL($('#nwll').value); if (ll === false) return toast('الإحداثيات: خط العرض وبعده خط الطول، زي 29.79138, 28.55316');
-    const num = id => { const el = $('#' + id); return el ? L.toNum(L.normNum(el.value)) : null; };
+    const num = id => { const el = $('#' + id); return el ? L.toNum(L.normNum(el.value, t === 'GL')) : null; };
     const id = 'n-' + uid(), r = rAfter(aid, WP.sel[0] || '__first', null), o = Math.max(9000, ...WELLS.filter(w => w.a === aid).map(w => w.o || 0)) + 10;
     const w = { id, n, a: aid, t, sec: L.TYPES[t].n, o, r };
     if (ll) w.ll = ll;
@@ -2078,13 +2090,14 @@
   function askText(title, ph, cb) { MCB = () => { const v = ($('#mt').value || '').trim(); if (!v) return toast('اكتب السبب'); closeModal(); cb(v); }; modal(`<h3>${esc(title)}</h3><input class="in" id="mt" placeholder="${esc(ph)}"><div class="btns" style="margin-top:12px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="mok">تمام</button></div>`); }
 
   // ---------------- render + events ----------------
-  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : window.PMC && PMC.has(v) && canPlan() ? PMC.view(v) : v === 'mfd' && window.MPAGE ? MPAGE.view() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'repw' && canPlan() ? REPORTS.wellsPage() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
+  const viewHtml = v => window.ADMX && ADMX.has(v) ? ADMX.view(v) : window.AVP && AVP.has(v) ? AVP.view(v) : window.PMC && PMC.has(v) && canPlan() ? PMC.view(v) : v === 'mfd' && window.MPAGE ? MPAGE.view() : v === 'mford' && window.MLIST ? MLIST.order() : v === 'area' ? vArea() : v === 'follow' ? (seesFollow() ? vFollow() : vHome()) : v === 'staff' ? vStaff() : v === 'downs' ? vDowns() : v === 'rig' ? (canPlan() ? vRig() : vFollow()) : v === 'rigi' ? (canPlan() ? vRigI() : vFollow()) : v === 'export' ? vExport() : v === 'settings' ? vSettings() : v === 'admin' && canWells() ? vAdmin() : v === 'rep' && canWells() ? REPORTS.view() : v === 'repf' && canPlan() ? REPORTS.fill() : v === 'repw' && canPlan() ? REPORTS.wellsPage() : v === 'pmail' && canPlan() ? vPmail() : v === 'audit' && isAdmin() ? vAudit() : v === 'users' && isAdmin() ? USERS.view() : vHome();
   // the list under a search box, drawn again without touching the box: the keyboard stays, and a word it is still writing is not cut
   function drawUnder(t) {
     const box = t.closest('.search'), d = document.createElement('div'); d.innerHTML = viewHtml(V.v); const n = d.querySelector('#' + t.id), nb = n && n.closest('.search'); if (!box || !nb) return;
     while (box.nextSibling) box.nextSibling.remove(); while (nb.nextSibling) box.parentNode.appendChild(nb.nextSibling);
   }
   function render() {
+    if (window.MFULL) MFULL.drawn();   // (a manifold's full page lies over its page: drawn again with it, or closed)
     if (!me()) { stopGeo(); app.innerHTML = vLogin(); return; }
     if (isPending(me())) { stopGeo(); WAITING = true; app.innerHTML = vWait(); return; }
     if (!(V.v === 'area' && (V.tab || 'wells') === 'wells' && S.ui.mode === 'map')) stopGeo();
@@ -2157,6 +2170,11 @@
     if (act === 'devst') { const d = b.dataset.d, stp = b.dataset.s === 'stop', v = ai && (ai.devs || []).find(x => x.dev === d), who = v ? v.users.map(u => (S.users[u] && S.users[u].name) || u).join('، ') : '';
       return confirmBox(stp ? `توقّف موبايل ${who}؟ مش هيبعت ولا يستلم لحد ما ترجّعه.` : `ترجّع موبايل ${who}؟`, stp ? 'وقّفه' : 'رجّعه', () => { REPO.accounts.setDevice(d, stp, now, who, curDay()); if (v) v.st = stp ? 'stop' : 'ok'; save(); render(); SYNC.run(false); }); }
   }
+  // a row that opens in its place (a methanol point, a manifold): what was open above it closes, and the row he tapped stays under his finger. b = the row's button (data-act, data-k)
+  function still(b, draw) {
+    const box = b.getBoundingClientRect ? b.getBoundingClientRect() : null, a = b.dataset.act, k = b.dataset.k; draw(); if (!box) return;
+    const n = [...document.querySelectorAll(`[data-act="${a}"]`)].find(x => x.dataset.k === k); if (n) window.scrollBy(0, n.getBoundingClientRect().top - box.top);
+  }
   function go(v, extra) { V = Object.assign({ v }, extra || {}); render(); window.scrollTo(0, 0); }
 
   document.addEventListener('click', e => {
@@ -2171,17 +2189,16 @@
       case 'mtab': V.mt = b.dataset.v; return render();
       case 'mode': S.ui.mode = b.dataset.v; save(); return render();
       case 'tf': { V.tf = b.dataset.v || null; const box = $('#wlist'), a = V.v === 'area' && areaOf(V.a); if (box && a) box.innerHTML = areaWellsList(a, viewDay()); return; }
-      case 'mmeas': if (MAPV) { MAPV.meas = !MAPV.meas; b.classList.toggle('on', MAPV.meas);
-          if (MAPV.meas) { toast('اضغط على أي بير تعرف المسافة من مكانك ليه'); if (!POS || !POS.ll || POS.err || Date.now() - POS.t > 60000) locate(false); else if (MAPV.sel && WBY[MAPV.sel]) fitMeToWell(WBY[MAPV.sel]); }
+      case 'mmeas': if (MAPV) { MAPV.meas = !MAPV.meas; { const m = $('[data-act=mmeas]'); if (m) m.classList.toggle('on', MAPV.meas); }
+          if (MAPV.meas) { if (farKm()) MAPV.mode = 'two'; if (MAPV.mode === 'two') { MAPV.two = MAPV.sel ? [MAPV.sel] : []; toast(MAPV.two.length ? 'دوس على البير التاني' : 'دوس على البير الأول وبعده التاني'); } else { toast('دوس على أي بير تعرف المسافة من مكانك ليه'); if (!POS || !POS.ll || POS.err || Date.now() - POS.t > 60000) locate(false); else if (MAPV.sel && FMAP.point(MAPV.sel)) fitMeToWell(FMAP.point(MAPV.sel)); } }
           drawMapOnly(); } return;
-      case 'mw': if (MAPV) { MAPV.sel = b.dataset.w; if (MAPV.meas && WBY[MAPV.sel]) { if (POS && POS.ll) fitMeToWell(WBY[MAPV.sel]); else toast('لسه مكانك متحددش، استنى ثواني'); } drawMapOnly(); const i = MAPV.meas ? $('.mapw') : $('#mapinfo'); if (i) i.scrollIntoView({ behavior: 'smooth', block: MAPV.meas ? 'center' : 'nearest' }); } return;
-      case 'mz': if (MAPV) { MAPV.z = Math.max(0.5, Math.min(40, MAPV.z * (b.dataset.v === '1' ? 1.6 : 1 / 1.6))); drawMapOnly(); } return;
+      case 'mmode': if (MAPV && MAPV.meas && (MAPV.mode || 'me') !== b.dataset.v) { MAPV.mode = b.dataset.v; if (MAPV.mode === 'two') MAPV.two = MAPV.sel ? [MAPV.sel] : []; else if (!POS || !POS.ll || POS.err) locate(false); drawMapOnly(); } return;
+      case 'mw': return mapPick(b.dataset.w);
+      case 'mgo': { const p = FMAP.point(b.dataset.w), q = $('#mq'), r = $('#mres'); if (!p) return; V.mq = p.n; if (q) { q.value = p.n; q.blur(); } if (r) r.innerHTML = ''; return mapPick(p.id, true); }
+      case 'mz': if (MAPV) { MAPV.z = zClamp(MAPV.z * (b.dataset.v === '1' ? 1.6 : 1 / 1.6)); drawMapOnly(); } return;
       case 'mnorth': if (MAPV) { MAPV.rot = 0; drawMapOnly(); } return;
       case 'mme': if (MAPV && POS && POS.ll && Date.now() - POS.t < 60000 && !POS.err) { centerOnMe(); drawMapOnly(); } else { toast('بيدوّر على مكانك…'); locate(false); } return;
-      case 'mfit': if (MAPV) { MAPV.z = 1; MAPV.rot = 0; MAPV.cx = (MAPV.b[0] + MAPV.b[2]) / 2; MAPV.cy = (MAPV.b[1] + MAPV.b[3]) / 2; drawMapOnly(); } return;
-      case 'spick': V.sw = b.dataset.w; V.spt = ''; return render();
-      case 'sother': V.sw = null; V.spt = (V.sq || '').trim(); { const r = $('#sres'); if (r) r.innerHTML = `<div class="picked">نقطة: <b dir="auto">${esc(V.spt)}</b></div>`; } return;
-      case 'sclear': V.sw = null; V.spt = ''; return render();
+      case 'mfit': if (MAPV) { mapFit(); drawMapOnly(); } return;
       case 'pdf': return doPdf();
       case 'img': return doImages();
       case 'nwell': return canWells() ? newWellBox(V.a || SEED.areas[0].id) : null;
@@ -2204,6 +2221,7 @@
       case 'errsend': { const n = (S.errs || []).length; return shareFile(`ag-survey-errors_${curDay()}.txt`, new TextEncoder().encode(`v${VERSION}\n` + (S.errs || []).map(x => `${L.stamp(x.t)} [${x.v}] ${x.m}`).join('\n')), 'text/plain').then(r => { if (r === 'ok') { S.errs = (S.errs || []).slice(n); save(); render(); toast('اتبعت السجل واتمسح من الموبايل'); } }); }
       case 'well': return openWell(b.dataset.w);
       case 'fclose': return closeForm();
+      case 'ftab': if (!FM || (FM.tab || '') === b.dataset.v) return; if (!flushForm()) return toast('فيه رقم غلط متحفظش. صلّحه أو امسحه'); FM.tab = b.dataset.v; renderForm(); { const f = formEl.querySelector('.fbody'); if (f) f.scrollTop = 0; formEl.scrollTop = 0; } return;
       case 'oddfix': { closeModal(); const el = FM && formEl.querySelector(`[data-f="${b.dataset.k}"]`); if (el) { el.focus(); try { el.select(); } catch (x) { } } return; }
       case 'wview': closeModal(); return openWell(b.dataset.w, null);
       case 'rqt': { if (!canWells()) return; const t = b.dataset.t, k = b.dataset.k, cur = reqOf(t), nx = cur.includes(k) ? cur.filter(x => x !== k) : L.TYPES[t].f.filter(x => x === k || cur.includes(x));
@@ -2248,7 +2266,7 @@
         return confirmBox(`تحرّر الاسم ${x}؟ أي حد هيقدر يعمل بيه حساب جديد، والحساب القديم مش هيرجع.`, 'حرّر', () => { REPO.accounts.freeName(h, curDay()); save(); render(); SYNC.run(false); toast('اتحرر. يقدر يتسجل بيه تاني'); });
       }
       case 'udel': { if (!isAdmin()) return; const u = S.users[b.dataset.u]; if (!u) return; closeModal(); if (u.u === S.me || u.u === ADM()) return toast('مينفعش تمسح حساب الأدمن');
-        return confirmBox(BKW(`تمسح ${u.name} من التطبيق خالص؟ اسمه ورقمه هيتشالوا من كل الموبايلات ومن الشيت. القرايات اللي كتبها هتفضل من غير اسم.`), 'امسح', () => { scrubUser(u.u); audit('user', '', 'مسح مستخدم', '', '', curDay()); save(); render(); toast('اتمسح'); }); }
+        return confirmBox(BKW(`تمسح ${u.name} من البرنامج خالص؟ اسمه ورقمه هيتشالوا من كل الموبايلات ومن الشيت. القرايات اللي كتبها هتفضل من غير اسم.`), 'امسح', () => { scrubUser(u.u); audit('user', '', 'مسح مستخدم', '', '', curDay()); save(); render(); toast('اتمسح'); }); }
       case 'stcopyall': { if (!canStaff()) return; const d = viewDay(); REPO.plan.copyDay(d, L.addDays(d, -1), SEED.areas.map(a => a.id), uid);
         save(); return render(); }
       case 'plok': return planOk(b.dataset.k);
@@ -2302,8 +2320,6 @@
         if (a === 'uqok') { if (findAccounts(q.phone).some(x => x.u !== id)) return toast('الرقم الجديد عليه حساب تاني'); }
         REPO.accounts.decideProfile(id, a === 'uqok', PROF, curDay()); save(); render(); SYNC.run(false); return toast(a === 'uqok' ? 'اتغيرت البيانات' : 'اترفض الطلب'); }
       case 'ureqdel': { const id = b.dataset.u; if (!isAdmin() || !REPO.accounts.dropResetRequest(id)) return; save(); return render(); }
-      case 'sk': V.sk = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return;
-      case 'ssave': return saveSample();
       case 'xlsx': return doExport();
       case 'avocet': return canPlan() ? doAvocet() : null;
       case 'pmail': return canPlan() ? go('pmail', { pmd: ($('#pmd') && $('#pmd').value) || pmDay() }) : null;
@@ -2324,6 +2340,8 @@
       case 'mtkok': return canPlan() ? mtkOk() : null;
       case 'wfxok': return canPlan() ? wfxOk() : null;
       case 'repread': return canPlan() ? go('repf') : null;
+      case 'xhelp': return HELP.open(b.dataset.k, b.dataset.x);
+      case 'snd': V.so = V.so === b.dataset.k ? '' : b.dataset.k; return render();
       case 'backup': return backup();
       case 'aarea': V.a = b.dataset.a; V.q = ''; return render();
       case 'accall': { S.ui.acc = {}; if (b.dataset.v === '1') for (const el of document.querySelectorAll('details.acc')) S.ui.acc[el.dataset.acc] = 1; save(); return render(); }
@@ -2343,21 +2361,22 @@
   const latinDigits = v => String(v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
   document.addEventListener('compositionstart', () => { COMPOSING = true; }, true);
   document.addEventListener('compositionend', e => { COMPOSING = false; const t = e.target; if (t && typeof t.value === 'string') t.dispatchEvent(new Event('input', { bubbles: true })); }, true);
+  const boxNum = t => L.normNum(t.value, t.dataset.f === 'GINJ');   // (the gas has three decimals: a comma there is the point)
   const NUMBOX = t => !!(t.dataset && (t.dataset.f || t.dataset.ftk || t.dataset.chw || t.dataset.pt || t.dataset.tk)) || !!(t.closest && t.closest('.tin'));
   document.addEventListener('input', e => {
     const t = e.target, comp = COMPOSING || e.isComposing;
     const setV = n => { if (comp || n === t.value) return; let p = null; try { p = t.selectionStart; } catch (x) { } t.value = n; try { if (p != null) t.setSelectionRange(Math.min(p, n.length), Math.min(p, n.length)); } catch (x) { } };
     if (!comp && typeof t.value === 'string' && t.type !== 'file' && !NUMBOX(t) && /[٠-٩۰-۹]/.test(t.value)) setV(latinDigits(t.value));   // names, search, notes: English digits
-    if (t.dataset.f && FM) { const n = L.normNum(t.value); setV(n); FM.v[t.dataset.f] = n; if (['DS', 'DIFF', 'GINJ', 'INJ'].includes(t.dataset.f)) refreshCalc(); return; }
-    if (t.dataset.ftk && FM) { const n = L.normNum(t.value); setV(n); const x = L.toNum(n); t.classList.toggle('bad', n !== '' && (x == null || x < 0 || x > 100)); t.classList.toggle('low', x != null && x <= 100 && x < S.cfg.dieselMin); return; }
-    if (t.dataset.chw && t.dataset.chp) { const n = L.normNum(t.value); setV(n); const x = L.toNum(n), part = t.dataset.chp; t.classList.toggle('bad', n.trim() !== '' && chemBad(part, x)); if (part === 'v') t.classList.toggle('low', x != null && x >= 0 && x <= 100 && x < L.chemMin(S.cfg, t.dataset.chc)); return; }
+    if (t.dataset.f && FM) { const n = boxNum(t); setV(L.typedNum(t.value)); FM.v[t.dataset.f] = n; if (['DS', 'DIFF', 'GINJ', 'INJ'].includes(t.dataset.f)) refreshCalc(); return; }
+    if (t.dataset.ftk && FM) { const n = L.normNum(t.value); setV(L.typedNum(t.value)); const x = L.toNum(n); t.classList.toggle('bad', n !== '' && (x == null || x < 0 || x > 100)); t.classList.toggle('low', x != null && x <= 100 && x < S.cfg.dieselMin); return; }
+    if (t.dataset.chw && t.dataset.chp) { const n = L.normNum(t.value); setV(L.typedNum(t.value)); const x = L.toNum(n), part = t.dataset.chp; t.classList.toggle('bad', n.trim() !== '' && chemBad(part, x)); if (part === 'v') t.classList.toggle('low', x != null && x >= 0 && x <= 100 && x < L.chemMin(S.cfg, t.dataset.chc)); return; }
     if (t.closest && t.closest('.tin[data-chp]')) { const n = L.normNum(t.value); setV(n); t.classList.remove('bad'); return; }
     if (t.id === 'ppq' && PP) { PP.q = t.value; ppRefresh(true); return; }
     if (t.id === 'wpq' && WP) { WP.q = t.value; wpRefresh(true); return; }
-    if (t.id === 'sq') { V.sq = t.value; V.spt = ''; const r = $('#sres'); if (r) r.innerHTML = sampleResults(V.v === 'area' ? V.a : null); return; }
     if (t.id === 'fn' && FM) { FM.n = t.value; return; }
-    if (t.dataset.pt || t.dataset.tk) { const n = L.normNum(t.value); setV(n); if (t.dataset.tk) { const x = L.toNum(n); t.classList.toggle('bad', n !== '' && (x == null || x < 0 || x > 100)); t.classList.toggle('low', x != null && x <= 100 && x < S.cfg.dieselMin); } return; }
+    if (t.dataset.pt || t.dataset.tk) { const n = L.normNum(t.value); setV(L.typedNum(t.value)); if (t.dataset.tk) { const x = L.toNum(n); t.classList.toggle('bad', n !== '' && (x == null || x < 0 || x > 100)); t.classList.toggle('low', x != null && x <= 100 && x < S.cfg.dieselMin); } return; }
     if (t.id === 'hq') { V.hq = t.value; const box = $('#hlist'); if (box && V.v === 'home') box.innerHTML = homeBody(viewDay()); return; }
+    if (t.id === 'mq') { V.mq = t.value; const r = $('#mres'); if (r) r.innerHTML = FMAP.results(V.mq); return; }
     if (t.id === 'q') { V.q = t.value; if (V.q) V.tf = null; const box = $('#wlist'), a = V.v === 'area' && areaOf(V.a); if (box && a) box.innerHTML = areaWellsList(a, viewDay()); return; }
     if (t.id === 'uq') return USERS.typed(t);
     if (t.id === 'aq') { V.q = t.value; return drawUnder(t); }
@@ -2365,8 +2384,9 @@
   });
   document.addEventListener('change', e => {
     const t = e.target;
-    if (typeof t.value === 'string' && t.type !== 'file' && /[٠-٩۰-۹٫،]/.test(t.value)) { const n = NUMBOX(t) ? L.normNum(t.value) : latinDigits(t.value); if (n !== t.value) t.value = n; }
-    if (t.dataset.pt) { const x = L.toNum(t.value); if (t.value !== '' && x == null) { toast('اكتب رقم'); return; } setPoint(t.dataset.pt, t.dataset.h, t.value, viewDay()); pressCounts(); return toast('اتحفظ'); }
+    if (typeof t.value === 'string' && t.type !== 'file' && /[٠-٩۰-۹٫،,]/.test(t.value)) { const n = NUMBOX(t) ? boxNum(t) : latinDigits(t.value); if (n !== t.value) t.value = n; }
+    if (NUMBOX(t) && L.noVal(t.value)) { t.value = ''; if (t.dataset.f && FM) FM.v[t.dataset.f] = ''; }   // «--» is «no reading»: an empty box
+    if (t.dataset.pt) { const x = L.toNum(t.value), bad = t.value !== '' && x == null; t.classList.toggle('bad', bad); if (bad) return toast('الرقم ده فيه غلطة ومتحفظش. صلّحه أو امسحه'); setPoint(t.dataset.pt, t.dataset.h, t.value, viewDay()); pressCounts(); return toast('اتحفظ'); }
     if (t.dataset.tk) { const x = L.toNum(t.value); if (t.value !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); } t.classList.remove('bad'); if (!setTank(t.dataset.tk, t.value, viewDay())) return; save(); return toast(x != null && x < S.cfg.dieselMin ? `اتحفظ. الديزل تحت ${S.cfg.dieselMin}%` : 'اتحفظ'); }
     if (t.dataset.chw && t.dataset.chp) return saveChemInput(t);
     if (t.dataset.chw && t.dataset.chr) {
@@ -2378,7 +2398,7 @@
     { const tin = t.closest && t.closest('.tin[data-chp]'); if (tin) return saveChemTime(tin); }
     // the well screen: each box is saved when it is left
     if (t.dataset.devk) {
-      if (!canWells()) return; const k = t.dataset.devk, f = t.dataset.devp, raw = L.normNum(t.value).trim(), x = raw === '' ? null : L.toNum(raw);
+      if (!canWells()) return; const k = t.dataset.devk, f = t.dataset.devp, raw = L.normNum(t.value, k === 'GINJ').trim(), x = raw === '' ? null : L.toNum(raw);
       if (raw !== '' && (x == null || x < 0 || (f === 'p' && x > 1000))) { t.classList.add('bad'); return toast(f === 'p' ? 'النسبة رقم من 1 لـ 1000' : 'الفرق رقم موجب'); }
       t.classList.remove('bad'); if (raw !== t.value) t.value = raw;
       const cur = L.devLim(S.cfg, k), nx = { p: cur.p > 0 ? cur.p : null, a: cur.a > 0 ? cur.a : null }; nx[f] = x > 0 ? x : null;
@@ -2387,16 +2407,23 @@
       return toast(`${fname(k)}: ${nx.p || nx.a ? 'يسأل لو ' + limTxt(nx) : 'مش هيسأل (غير الصفر الزيادة)'}`);
     }
     if (FM && formEl.contains(t)) {
+      if (t.dataset.f && !formRo()) {
+        const k = t.dataset.f, bad = badNum(k, t.value); t.classList.toggle('bad', bad);
+        if (bad) toast('الرقم ده فيه غلطة ومتحفظش. صلّحه أو امسحه');   // (the other boxes are saved all the same, below)
+        else if (k === 'HZ') { const h = L.hzFix(t.value); if (h !== t.value) { FM.hz = [t.value, h]; t.value = FM.v.HZ = h; const p = formEl.querySelector('[data-pv="HZ"]'); if (p) p.innerHTML = hzNote(h); toast(`اتسجل ${h}: نص الـ ${FM.hz[0]} اللي على البانل`); } }
+      }
       if (t.dataset.f || t.id === 'fn') return commitReading();
-      if (t.dataset.ftk) { if (formRo()) return; const v = L.normNum(t.value).trim(), x = L.toNum(v); if (v !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); }
+      if (t.dataset.ftk) { if (formRo()) return; if (formDay()) newDay(); const v = L.normNum(t.value).trim(), x = L.toNum(v); if (v !== '' && (x == null || x < 0 || x > 100)) { t.classList.add('bad'); return toast('نسبة الديزل لازم تبقى من 0 لـ 100'); }
         t.classList.remove('bad'); if (setTank(t.dataset.ftk, v, viewDay(), FM.why, FM)) { save(); savedTick(); if (x != null && x < S.cfg.dieselMin) toast(`الديزل تحت ${S.cfg.dieselMin}%`); } return; }
     }
     if (t.id === 'vday') { if (!canWells()) return; VDAY = t.value && t.value !== curDay() ? t.value : null; return render(); }
     if (t.dataset.vis) { if (!canWells()) return; return setEdit(t.dataset.vis, 'hid', t.checked ? 0 : 1); }
     if (t.dataset.type) { if (!canWells()) return; setEdit(t.dataset.type, 't', t.value); return toast('اتغير النوع'); }
     if (/^r[pf](f|day)$/.test(t.id) || t.dataset.rphn) return REPORTS.change(t);
-    if (t.id === 'pmd') { V.pmd = t.value || V.pmd; const p = $('#pms'); if (p) p.innerHTML = pmStatus(pmDay()); return; }
-    if (t.id === 'avd') { V.avd = t.value || null; const s = $('#avs'); if (s) s.innerHTML = avStatus(avDay()); return; }
+    if (t.id === 'pmd') { V.pmd = t.value || V.pmd; return render(); }
+    if (t.id === 'avd') { V.avd = t.value || null; return render(); }
+    if (t.id === 'ef' || t.id === 'et') { const o = t.id === 'ef' ? ['from', 'to'] : ['to', 'from'], x = t.value && t.value <= curDay() ? t.value : null; V[o[0]] = x; const y = V[o[1]] || curDay(); if (x && (t.id === 'ef' ? x > y : x < y)) V[o[1]] = x; return render(); }   // (a first day after the last one takes it along)
+    if (t.dataset.ea) { const l = expSel().filter(x => x !== t.dataset.ea); if (t.checked) l.push(t.dataset.ea); V.sel = l; return render(); }
     if (t.dataset.task) { const aid = t.dataset.a || V.a; if (!REPO.plan.taskDone(viewDay(), aid, t.dataset.task, t.checked, areaOf(aid).n)) return; save(); return render(); }
     if (t.id === 'jk') { const w = $('#jkw'); if (w) { w.hidden = t.value !== '__o'; if (!w.hidden) $('#jko').focus(); } return; }
   });
@@ -2416,7 +2443,7 @@
     if (GST.kind === 'pan' && pts.length === 1) { if (!GST.moved && Math.hypot(p[0] - GST.p0[0], p[1] - GST.p0[1]) < 14) return; GST.moved = true; keepAnchor(GST.anchor, p); }
     else if (GST.kind === 'pinch' && pts.length >= 2) {
       const [a, b] = pts, mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dd = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-      MAPV.z = Math.max(0.5, Math.min(40, GST.z0 * dd / GST.d0)); MAPV.rot = ((GST.r0 + (ang - GST.a0) * 180 / Math.PI) % 360 + 360) % 360; keepAnchor(GST.anchor, mid);
+      MAPV.z = zClamp(GST.z0 * dd / GST.d0); MAPV.rot = ((GST.r0 + (ang - GST.a0) * 180 / Math.PI) % 360 + 360) % 360; keepAnchor(GST.anchor, mid);
     } else return;
     e.preventDefault(); redraw();
   }, { passive: false });
@@ -2428,7 +2455,12 @@
   }
   document.addEventListener('pointerup', pointerEnd); document.addEventListener('pointercancel', pointerEnd);
   document.addEventListener('click', e => { if (NOCLICK && e.target.closest('svg.map')) { e.stopPropagation(); e.preventDefault(); } }, true);
-  document.addEventListener('wheel', e => { if (!MAPV || !e.target.closest('svg.map')) return; e.preventDefault(); const p = svgPt(e), an = mapInv(p[0], p[1]); MAPV.z = Math.max(0.5, Math.min(40, MAPV.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); keepAnchor(an, p); redraw(); }, { passive: false });
+  // a finger beside a point (they are small on the whole field): the nearest one, within the width of a finger
+  document.addEventListener('click', e => {
+    if (!MAPV || !e.target.closest || !e.target.closest('svg.map') || e.target.closest('[data-act]')) return; const p = svgPt(e); if (!p) return; const pr = mapProj(); let id = '', best = 55;
+    for (const x of WELLS.filter(FMAP.onMap).concat(FMAP.refs())) { const [a, b] = pr(x.ll), m = Math.hypot(a - p[0], b - p[1]) + (x.t ? 0 : 6); if (m < best) { best = m; id = x.id; } } if (id) mapPick(id);
+  });
+  document.addEventListener('wheel', e => { if (!MAPV || !e.target.closest('svg.map')) return; e.preventDefault(); const p = svgPt(e), an = mapInv(p[0], p[1]); MAPV.z = zClamp(MAPV.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2)); keepAnchor(an, p); redraw(); }, { passive: false });
   // the manifold drawing: one finger moves it (past its edge the page moves), two fingers zoom it in and out around them
   const MFP = new Map(); let MFG = null, MFNOCLICK = false;
   const mfZ = () => MPAGE.zoom();
@@ -2465,23 +2497,25 @@
     const k = e.target && e.target.dataset && e.target.dataset.acc; if (k) { S.ui.acc = S.ui.acc || {}; if (e.target.open) S.ui.acc[k] = 1; else delete S.ui.acc[k]; save(); } }, true);   // the admin page's boxes stay as he left them
   document.addEventListener('pointerup', mfEnd); document.addEventListener('pointercancel', mfEnd);
   document.addEventListener('click', e => { if (MFNOCLICK && e.target.closest && e.target.closest('#mfw')) { e.stopPropagation(); e.preventDefault(); } }, true);
-  document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const id = e.target.id; if (id === 'lp') doLogin(); else if (id === 'ac') doActivate(); else if (id === 'fk2') forgot2(); else if (id === 'fu') forgot1(); });
+  document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const id = e.target.id; if (id === 'lp') doLogin(); else if (id === 'ac') doActivate(); else if (id === 'fk2') forgot2(); else if (id === 'fu') forgot1(); else if (id === 'mq') { const f = $('#mres [data-act=mgo]'); if (f) f.click(); } });
   // a tap or a key press: the person is using the app, so the quiet poll goes back to every minute (it asks nothing by itself: SYNC.touch)
   document.addEventListener('pointerdown', () => SYNC.touch(), { capture: true, passive: true });
   document.addEventListener('keydown', () => SYNC.touch(), { capture: true, passive: true });
   window.addEventListener('popstate', () => { if (FM) { closeForm(); if (FM) history.pushState({ f: 1 }, ''); } });   // «متأكد؟» kept the page open
   // Android back button
-  if (Cap && Cap.App) Cap.App.addListener('backButton', () => { if (!modalEl.hidden) return closeModal(); if (FM) return closeForm();
+  if (Cap && Cap.App) Cap.App.addListener('backButton', () => { if (!modalEl.hidden) return closeModal(); if (FM) return closeForm(); if (window.MFULL && MFULL.isOpen()) return MFULL.close();
     if (!me()) { if (V.auth) { V = { v: 'home', lu: V.lu }; return render(); } return Cap.App.exitApp(); }
     if (V.v === 'downs' && V.da) return go('area', { a: V.da, tab: 'dt' });
     if (V.v === 'rigi') return go('rig');
     if (V.v === 'pmail') return go('export', { pmd: V.pmd }); if (V.v === 'pmc') return go('pmail', { pmd: V.pmd });
     if (V.v === 'settings' && V.st) return go('settings');
     if (V.v === 'users' && V.u && isAdmin()) return USERS.back();
+    if ((V.v === 'mfd' || V.v === 'mford') && window.MLIST) return V.v === 'mfd' ? MPAGE.back() : go('area', { a: V.a, tab: 'press' });
     if (V.v === 'repw') return go('repf'); if (V.v === 'avw' || V.v === 'repf') return go('export');
     if (window.ADMX && ADMX.has(V.v)) return go('admin');
     if (V.v !== 'home' && !isPending(me())) return go(['admin', 'audit', 'users', 'rep'].includes(V.v) ? 'settings' : ['staff', 'downs', 'rig'].includes(V.v) ? 'follow' : 'home'); Cap.App.exitApp(); });
   // a new production day starts while the app is open
+  setInterval(() => { const f = document.activeElement; if (FM && modalEl.hidden && !(f && formEl.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName)) && formDay()) newDay(); }, 60000);   // (a page nobody is writing in when the day turns)
   setInterval(() => { if (!FM && modalEl.hidden && me() && !VDAY && V.v !== 'pmail' && document.activeElement === document.body) render(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { flushForm(); bgStash(); saveNow(); } });
 
@@ -2498,7 +2532,7 @@
       await P.createChannel({ id: 'hudhud', name: 'هدهد', description: 'الآبار الواقفة والصيانات والمهام', importance: 5, visibility: 1, vibration: true, lights: true });
       await P.addListener('registration', t => { if (t && t.value && S.sync.push !== t.value) { S.sync.push = t.value; save(); SYNC.schedule(800); } });
       await P.addListener('registrationError', e => logErr('push: ' + JSON.stringify(e)));
-      await P.addListener('pushNotificationReceived', n => { toast([n.title, n.body].filter(Boolean).join(': ')); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { } SYNC.run(false); });
+      await P.addListener('pushNotificationReceived', n => { toast([n.title, n.body].filter(Boolean).join(': ')); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { } SYNC.run(false); if (window.LIVE && n.data && n.data.go === 'live') LIVE.told(); });
       await P.addListener('pushNotificationActionPerformed', a => pushGo((a && a.notification && a.notification.data) || {}));
       let st = await P.checkPermissions(); if (st.receive === 'prompt' || st.receive === 'prompt-with-rationale') st = await P.requestPermissions();
       if (st.receive === 'granted') await P.register(); else S.ui.pushNo = 1;
@@ -2512,6 +2546,7 @@
     if (d.go === 'users' && isAdmin()) return go('users');
     if (d.go === 'area' && areaOf(d.a)) { V = { v: 'area', a: d.a, tab: 'dt' }; render(); return window.scrollTo(0, 0); }
     go('home');
+    if (d.go === 'live' && window.LIVE) LIVE.told();   // a new copy of the screens is there: it is fetched now
     if (d.go === 'update') Promise.resolve(SYNC.run(false)).catch(() => { }).then(() => { if (updOn()) { render(); updNow(false); } });   // the update's notification: the download starts
   }
 
@@ -2657,21 +2692,22 @@
   // the engineer changed the meter, the factor, the target or the type of the well that is open on this phone: its page asks for the new fields
   // (not while a box is being written in: the next round does it; what is written stays)
   function formWell() {
-    const w = FM && WBY[FM.w.id], f = document.activeElement;
-    if (!w || !['t', 'm', 'k', 'tg'].some(k => (w[k] || '') !== (FM.w[k] || '')) || (f && formEl.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName))) return;
+    const took = formTake(), w = FM && WBY[FM.w.id], f = document.activeElement;   // (a reading of this well that came: in its boxes now, the rest of the page with the next draw)
+    if (!w || !(took || ['t', 'm', 'k', 'tg'].some(k => (w[k] || '') !== (FM.w[k] || ''))) || (f && formEl.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName))) return;
     FM.w = w; renderForm();
   }
   function syncDone(r) {
     if (r.cfgChanged) rebuildWells();
+    if (r.stops && me() && REPO.field.endTwins(r.stops)) save();   // (one stop written on two phones and ended on one of them)
     if (me() && !SYNC.status().err) { shutOnce(); onceNow(); }
-    formWell();
+    if (formDay()) newDay(); formWell();
     if (r.usersChanged) seedAdmin();
     const quiet = !FM && modalEl.hidden && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
     if (WAITING && me() && !isPending(me())) { WAITING = false; V = { v: 'home' }; render(); setTimeout(pushInit, 1500); toast('اتفعّل حسابك. أهلاً ' + firstName(me().name)); }
     else if (!me() && !app.querySelector('.auth')) { if (FM) { FM = null; formEl.hidden = true; formEl.innerHTML = ''; document.body.classList.remove('lock'); } closeModal(); V = { v: 'home' }; render(); }   // this account was removed on another phone
     else if (r.got && me() && quiet) render();
-    if (r.repChanged && canWells()) { const last = Object.values(S.reps || {}).sort((a, b) => b.t - a.t)[0]; if (last && last.t > (S.ui.rpSeen || 0)) { S.ui.rpSeen = last.t; save(); toast(`${last.byn || 'حد'} عمل مقارنة مع تقرير يوم ${last.day}: اتقفل ${last.close.length} بير`); } }
-    if (isAdmin()) { const n = nReqs(); if (n > (S.ui.nreq || 0)) toast(n === 1 ? 'فيه طلب جديد في المستخدمين' : `فيه ${n} طلبات في المستخدمين`); if (n !== (S.ui.nreq || 0)) { S.ui.nreq = n; save(); } }
+    if (r.repChanged && canWells()) { const last = Object.values(S.reps || {}).sort((a, b) => b.t - a.t)[0]; if (last && last.t > (S.ui.rpSeen || 0)) { S.ui.rpSeen = last.t; save(); toast(`${last.byn || 'حد'} عمل مقارنة مع تقرير يوم ${last.day}: اتقفل ${wellsWord(last.close.length)}`); } }
+    if (isAdmin()) { const n = nReqs(); if (n > (S.ui.nreq || 0)) toast(n === 1 ? 'فيه طلب جديد في المستخدمين' : `فيه ${cntWord(n, 'طلب', 'طلبين', 'طلبات', 'طلب')} في المستخدمين`); if (n !== (S.ui.nreq || 0)) { S.ui.nreq = n; save(); } }
     document.querySelectorAll('[data-sync]').forEach(el => el.innerHTML = syncLine());
     if (isAdmin()) secCheck();   // security first
     if (r.got) checkAlerts();
@@ -2697,8 +2733,8 @@
   // what admx.js (the network, the KML, the tabs) uses of the app. mark = a person's change of a record (a stop goes through the hook of the injectors);
   // put = the app's own write (the injectors' stops: no hook); stampBy / audit = the repository's. BKW = the backend's name in a text (admx.js wraps its one text that names the backend).
   // admx.js writes S.cfg.tabs, D.cv[k] and S.cfg.wfx itself: a known exception to the layers, see docs/migration/ADMX-EXCEPTION.md
-  window.APPX = { get S() { return S; }, get V() { return V; }, get WELLS() { return WELLS; }, get WBY() { return WBY; }, SEED, L, esc, ic, top, tabs, modal, closeModal, toast, confirmBox, render, go, save,
-    mark: REPO.mark, put: REPO.put, stampBy: REPO.stamp, BKW, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, rebuildWells, rAfter, setEdit, me, shareFile, cmpImage, pressCounts, avList, avDirty: () => { AVLIST = null; }, wellAsks,
+  window.APPX = { get S() { return S; }, get V() { return V; }, get WELLS() { return WELLS; }, get WBY() { return WBY; }, SEED, L, esc, ic, top, tabs, modal, closeModal, toast, confirmBox, render, go, still, save,
+    mark: REPO.mark, put: REPO.put, hold: REPO.hold, stampBy: REPO.stamp, BKW, uid, audit, curDay, viewDay, editable, canPlan, canWells, isAdmin, areaOf, hmA, durTxt, tchip, arDay, tdy, latinDigits, redraw: afterBox, rebuildWells, rAfter, setEdit, me, shareFile, cmpImage, pressCounts, ptAr, avList, avDirty: () => { AVLIST = null; }, wellAsks,
     people: { ADM, ROLES, PROF, TRIES, roleOf, roleName, isPending, pendingReqs, secEvents, secSeen },   // (users.js)
     TYPE_AR, logErr, rotNow, wfNet,   // (reports.js)
     pmDay, pmBuild, reasonList,   // (pmcheck.js)
@@ -2724,6 +2760,7 @@
     idle: () => !FM && modalEl.hidden && !UPD.st && !SYNC.status().running && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) });
   (async function init() {
     const st = await loadState(); if (st && st.v === 1) S = Object.assign(fresh(), st, { cfg: Object.assign(fresh().cfg, st.cfg || {}), ui: Object.assign(fresh().ui, st.ui || {}) });
+    if (window.CLOCK) CLOCK.start(S.sync && S.sync.clk);   // before anything asks what day it is
     REPO.regroup(S);
     S.ui.mode = 'type'; // the app opens on the list by type
     if (S.ui.errv !== VERSION) { S.errs = []; S.ui.errv = VERSION; } // a new version starts with an empty error log
@@ -2733,7 +2770,7 @@
     REPO.field.srpFixAll();   // v0.6.37: SPM is the pump speed
     for (const d in S.reps) if (d < L.addDays(curDay(), -60)) delete S.reps[d];
     delete S.admin; seedAdmin();
-    SYNC.init({ getS: () => S, save, meta: syncMeta, onDone: syncDone, onGone, seedPart, onSeed, cutDay: () => L.addDays(curDay(), -60), version: VERSION, bgOn: () => !!BG(), before: bgTake, hold: () => WAITING });
+    SYNC.init({ getS: () => S, save, meta: syncMeta, onDone: syncDone, onGone, seedPart, onSeed, cutDay: () => L.addDays(curDay(), -60), version: VERSION, bgOn: () => !!BG(), before: bgTake, hold: () => WAITING, join: REPO.join, joins: JOIN.kindOk, shows: JOIN.shows });
     // the web version: the person already logged in on the first screen (the sheet gave this computer its card)
     if (window.CONFIG && CONFIG.web && Array.isArray(CONFIG.syncUsers) && CONFIG.syncUsers.length && !S.me && S.sync.tok === CONFIG.syncTok) { putUsers(CONFIG.syncUsers); S.me = CONFIG.syncUsers[0].u; S.ui.here = [...new Set([...(S.ui.here || []), S.me])]; save(); }
     for (const h of GONE0) if (!(S.gone && S.gone[h]) && !(S.freed && S.freed[h])) { const x = Object.keys(S.users).find(u => L.uhash(u) === h); if (x) { scrubUser(x); save(); } else { REPO.accounts.rememberGone(h); } } // a phone that never had the person only remembers the hash

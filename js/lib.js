@@ -20,6 +20,21 @@
   };
   // an SRP reading written before v0.6.37 may have the pump speed in SPM only: it is the same value
   const srpFix = v => { if (v && v.SPM != null && v.SPM !== '' && (v.PSPD == null || v.PSPD === '')) v.PSPD = v.SPM; return v; };
+  /* the hertz: the panel of some wells shows twice the real number (104 for 52), so a number of 80 or more is halved, on any well (the admin's rule of Dec 29 2026; 90 before that).
+     A number whose half is still 80 or more (160 up) is no hertz of a panel but a slip of the finger: it stays as it was typed and is asked about. So a half is always under 80 and is never
+     halved again, though every phone does this to its own copy each time it reads it (readFix) */
+  const HZ_MIN = 80;
+  const hzNum = n => { if (typeof n !== 'number' || !(n >= HZ_MIN)) return n; const h = Math.round(n * 50) / 100; return h < HZ_MIN ? h : n; };
+  const hzFix = x => { const n = toNum(x), h = hzNum(n); return h === n ? x : typeof x === 'number' ? h : String(h); };
+  // dashes alone («--») are «no reading»: the same as an empty box
+  const noVal = x => typeof x === 'string' && /^\s*[-\u2010-\u2015\u2212]+\s*$/.test(x);
+  /* a reading's record as this phone keeps it, whichever version wrote it: every phone does it to its own copy (no mark, the records on the server stay as they were written) */
+  function readFix(d) {
+    const v = d && d.v; if (!v || typeof v !== 'object') return d;
+    for (const k in v) if (noVal(v[k])) delete v[k];
+    if (v.HZ != null) { v.HZ = hzFix(v.HZ); if (d.cf && d.cf.HZ != null) d.cf.HZ = String(hzFix(d.cf.HZ)); }
+    srpFix(v); return d;
+  }
   const TYPES = {
     NF: { n: 'Natural Flow', f: ['WHP', 'FLP', 'CSGP', 'CHK', 'SSSV', 'SSV'], key: ['WHP', 'FLP'], req: ['WHP', 'FLP'] },
     PL: { n: 'Plunger Lift', f: ['WHP', 'FLP', 'CSGP'], key: ['WHP', 'FLP', 'CSGP'], req: ['WHP', 'CSGP'] },
@@ -63,9 +78,15 @@
   const avocet = r => AVOCET[r] || r;
   const INTERMITTENT = 'INTERMITTENT PRODUCTION';
 
+  // a number with its noun, as it is said: ساعة، ساعتين، 3 ساعات، 11 ساعة (a fraction: 2.5 ساعة)
+  const cntWord = (n, one, two, few, many) => { const x = Number(n); return x === 1 ? one : x === 2 ? two : n + ' ' + (x % 1 === 0 && x % 100 >= 3 && x % 100 <= 10 ? few : many); };
+  const hrsWord = h => cntWord(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة'), daysWord = n => cntWord(n, 'يوم', 'يومين', 'أيام', 'يوم'), minsWord = m => cntWord(m, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة'), wellsWord = n => cntWord(n, 'بير واحد', 'بيرين', 'آبار', 'بير');
+  const repsWord = n => cntWord(n, 'تقرير واحد', 'تقريرين', 'تقارير', 'تقرير'), cellsWord = n => cntWord(n, 'خانة واحدة', 'خانتين', 'خانات', 'خانة');
   const pad = n => String(n).padStart(2, '0');
   const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const hhmm = ts => { const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  // the time a sample was taken: when it was written down; '' for one an engineer wrote on a day gone (the time is only when he typed it)
+  const sampleHM = (s, h) => prodDay(s.ts, h || 6) === s.day ? hhmm(s.ts) : '';
   const stamp = ts => ts ? ymd(new Date(ts)) + ' ' + hhmm(ts) : '';
   function addDays(day, n) { const [y, m, d] = day.split('-').map(Number); return ymd(new Date(y, m - 1, d + n, 12)); }
   // production day: the day that started at `h` o'clock (default 06:00)
@@ -73,7 +94,15 @@
   function dayWindow(day, h) { const [y, m, d] = day.split('-').map(Number); return [new Date(y, m - 1, d, h).getTime(), new Date(y, m - 1, d + 1, h).getTime()]; }
 
   const AR = '٠١٢٣٤٥٦٧٨٩', FA = '۰۱۲۳۴۵۶۷۸۹';
-  function normNum(s) { return String(s).replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/[۰-۹]/g, d => FA.indexOf(d)).replace(/[٫,،]/g, '.').replace(/[^\d.\-]/g, ''); }
+  const latin = s => String(s).replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/[۰-۹]/g, d => FA.indexOf(d));
+  /* a number as somebody types it -> English digits and a point. A comma before three digits stands between the thousands (1,500 is 1500, ٢٬٠٠٠ is 2000); any other comma is the
+     decimal point (5,5; 0,375). dec: a field of small numbers with three decimals (the gas, in MMSCFD): there a comma is always the point (1,307 is 1.307) */
+  function normNum(s, dec) {
+    s = latin(s); if (!dec && /^\D*[1-9]\d{0,2}([,،]\d{3})+(?![\d,،])/.test(s)) s = s.replace(/[,،]/g, '');
+    return s.replace(/[٫,،]/g, '.').replace(/[^\d.\-]/g, '');
+  }
+  // the same while it is being typed: the comma stays as it is until the box is left (after «1,» nobody knows which one it is)
+  const typedNum = s => latin(s).replace(/٫/g, '.').replace(/[،٬]/g, ',').replace(/[^\d.,\-]/g, '');
   function toNum(v) { if (v === '' || v == null) return null; const s = String(v).trim(); return /^-?\d+(\.\d+)?$/.test(s) || /^-?\.\d+$/.test(s) ? Number(s) : null; }
 
   // Gas injection from orifice readings: Q = sqrt(Diff × (DS + 14.7)) × Factor / 1,000,000  (MMSCFD)
@@ -92,6 +121,8 @@
 
   // downtime events: {id, w, s, e|null, r, o, by, src}
   function openEvent(dt, wid) { let x = null; for (const e of dt) if (e.w === wid && !e.e && (!x || e.s > x.s)) x = e; return x; }
+  // the stop a well was down with at the time t (the newest one that had not ended by then; it may have ended since)
+  function openAt(dt, wid, t) { let x = null; for (const e of dt) if (e.w === wid && e.s < t && (e.e == null || e.e >= t) && (!x || e.s > x.s)) x = e; return x; }
   function downMs(dt, wid, a, b) {
     const iv = dt.filter(e => e.w === wid && e.s < b && (e.e == null || e.e > a)).map(e => [Math.max(e.s, a), Math.min(e.e == null ? b : e.e, b)]).sort((x, y) => x[0] - y[0]);
     let tot = 0, cs = null, ce = null;
@@ -101,13 +132,16 @@
   /* downtime in whole hours, rounded up, as the reports have it (no halves or quarters: an hour and a half down is 2, half an
      hour is 1). A day's stops are added up first, then rounded; under a minute (the seconds of a time written "now") is 0 */
   const wholeH = ms => Math.max(0, Math.ceil((ms - 59999) / 36e5));
+  /* the same for a whole production day from a to b, out of 24: the reports count every day as 24 hours, also the two days of the year when the clocks change (23 hours long at the end of
+     April, 25 at the end of October), so a well that was down all that day is down 24 */
+  const dayDownH = (ms, a, b) => ms >= b - a - 59999 ? 24 : Math.min(24, wholeH(ms));
   /* hours online for a production day (up to `now` for the current day), the downtime in whole hours. fix: the hours online
      an approved report set for that well and day (a whole day only) */
   function uptime(dt, wid, day, h, now, fix) {
     const [a, b0] = dayWindow(day, h); const b = Math.min(b0, now); if (b <= a) return { up: 0, down: 0, span: 0 };
-    const span = (b - a) / 36e5, r1 = v => Math.round(v * 10) / 10;
-    if (typeof fix === 'number' && b === b0) { const up = Math.max(0, Math.min(span, fix)); return { up, down: r1(span - up), span: r1(span), fix: 1 }; }
-    const down = Math.min(wholeH(downMs(dt, wid, a, b)), Math.ceil(span));
+    const whole = b === b0, span = whole ? 24 : (b - a) / 36e5, r1 = v => Math.round(v * 10) / 10;   // (a day that is over has 24 hours, also when the clocks changed)
+    if (typeof fix === 'number' && whole) { const up = Math.max(0, Math.min(span, fix)); return { up, down: r1(span - up), span: r1(span), fix: 1 }; }
+    const ms = downMs(dt, wid, a, b), down = whole ? dayDownH(ms, a, b) : Math.min(wholeH(ms), Math.ceil(span));
     return { up: r1(Math.max(0, span - down)), down, span: r1(span) };
   }
   /* each stop's share of the whole hours of its day: every stop keeps its whole hours and the hours the rounding added go to
@@ -119,8 +153,18 @@
     for (let i = out.length - 1; left < 0 && i >= 0; i--) { const t = Math.min(out[i], -left); out[i] -= t; left += t; }
     return out;
   }
-  // the hours online an approved report set for a well and day (the engineer's choice when the report and the app differ)
-  const hfixOf = (S, day, wid) => { const x = S.hfix && S.hfix[day] && S.hfix[day][wid]; return x && typeof x.h === 'number' ? x.h : undefined; };
+  // a well's hours online on a production day by its stops alone, whole hours (a stop still open counts to the day's end)
+  const stopsH = (S, day, wid) => { const [a, b] = dayWindow(day, (S.cfg || {}).prodDayStart || 6); return 24 - dayDownH(downMs(S.dt || [], wid, a, b), a, b); };
+  /* the hours online an approved report set for a well and day (the engineer's choice when the report and the app differ): the record while it stands, null when there is none or when
+     somebody wrote, changed or deleted a stop of that day after the report: the stops are newer then, and the day is theirs. sh in the record: the hours the stops gave when he
+     approved it. A record without it (of an older version): a stop of that day which was written after the report, or was ended within the day after it (not the stops the report itself made) */
+  function hfixRec(S, day, wid) {
+    const x = S.hfix && S.hfix[day] && S.hfix[day][wid]; if (!x || typeof x.h !== 'number') return null;
+    if (typeof x.sh === 'number') return stopsH(S, day, wid) === x.sh ? x : null;
+    const [a, b] = dayWindow(day, (S.cfg || {}).prodDayStart || 6), late = x.t + 6e4;
+    return (S.dt || []).some(e => e.w === wid && e.s < b && (e.e == null || e.e > a) && !(e.src === 'rep' && e.rd === x.rd) && (e.t > late || (e.up && e.up.t > late && e.e != null && e.e < b))) ? null : x;
+  }
+  const hfixOf = (S, day, wid) => { const x = hfixRec(S, day, wid); return x ? x.h : undefined; };
   function reasonsFor() { return [...SIMPLE_REASONS.map(x => x[0]), OTHER]; }
 
   /* the boxes a type of well asks for: all of its fields without the ones the engineer took away (cfg.fo = { SRP: ['PEAK', ...] }; only those in the type's `opt` can be). The
@@ -174,6 +218,16 @@
     const hitP = hp && (p == null ? d !== 0 : Math.abs(p) >= m.p), hitA = ha && Math.abs(d) >= m.a;
     return hitP || hitA ? { p } : null;
   }
+  /* what a well's reading is compared with: the last number written in each box before that day, whichever day it is from (a reading can leave boxes empty: an injector's volume alone, and its
+     pressure not asked about against a number of the week before). days = S.days -> { d: the newest day with a reading, r: { v, at: { box: its day } } }, null when the well was never read */
+  function lastVals(days, wid, day) {
+    let d0 = null; const v = {}, at = {};
+    for (const d in days) {
+      if (d >= day) continue; const r = days[d].r && days[d].r[wid]; if (!isDone(r)) continue; if (!d0 || d > d0) d0 = d;
+      for (const k in r.v) { const x = r.v[k]; if ((at[k] && at[k] >= d) || !FIELDS[k] || (FIELDS[k].k ? x === '' || x == null : toNum(x) == null)) continue; v[k] = x; at[k] = d; }
+    }
+    return d0 ? { d: d0, r: { v, at } } : null;
+  }
   // the fields of a reading far from the last reading: { field: { p, typo } }
   function deviations(w, r, prev, cfg) {
     const out = {}; if (!r || !r.v || !prev || !prev.v) return out;
@@ -204,12 +258,13 @@
   // the rest: only the engineers see that the well has it, and where it goes in (downhole / surface)
   const CHEMS = [['DEM', 'Demulsifier'], ['AF', 'Anti-foulant'], ['MEOH', 'Methanol'], ['SCI', 'Scale inhibitor'], ['COR', 'Corrosion inhibitor'], ['PAR', 'Paraffin (Wax) inhibitor']];
   const CHEM_N = Object.fromEntries(CHEMS), CHEM_MIN = 30;
-  const CHEM_AR = { DEM: 'كيميكال الفصل', AF: 'مانع الترسيب', MEOH: 'ميثانول', SCI: 'مانع السكيل', COR: 'مانع الكروجن', PAR: 'مانع الشمع' };
+  const CHEM_AR = { DEM: 'كيميكال الفصل', AF: 'مانع الترسيب', MEOH: 'ميثانول', SCI: 'مانع السكيل', COR: 'مانع الكوروجن', PAR: 'مانع الشمع' };
   const CHEM_DATA = ['DEM', 'AF', 'MEOH'], isDataChem = c => CHEM_DATA.includes(c);
   const CHEM_PT = { D: 'Downhole', S: 'Surface' };
   const chemMin = (cfg, c) => { const v = cfg && cfg.chemMin && cfg.chemMin[c]; return typeof v === 'number' ? v : CHEM_MIN; };
   const AREA_N = (seed, id) => (seed.areas.find(a => a.id === id) || { n: id }).n;
   function inRange(day, from, to) { return day >= from && day <= to; }
+  // opt.rot: the intermittent wells' groups: the group whose turn it is ran 12 hours, the other none (as in the email and in Avocet)
   function exportSheets(S, seed, wells, opt) {
     const h = S.cfg.prodDayStart, now = opt.now || Date.now(), sel = new Set(opt.areas), from = opt.from, to = opt.to;
     const byId = Object.fromEntries(wells.map(w => [w.id, w]));
@@ -218,20 +273,20 @@
     const order = ['NF', 'PL', 'ESP', 'SRP', 'WSW', 'WIW', 'GL', 'WTU'];
     for (const t of order) {
       const has = k => days.some(d => wells.some(w => w.t === t && sel.has(w.a) && S.days[d].r[w.id] && ((S.days[d].r[w.id].v || {})[k] ?? '') !== ''));   // a column only when one of these days has it: a box the engineer took away, the shut-in pressure
-      const now = fieldsOf(t, S.cfg), fs = TYPES[t].f.filter(k => now.includes(k) || has(k)).concat(['SIP'].filter(has)), extra = t === 'GL' ? ['Metering', 'Factor', 'Gas Inj (MMSCFD)', 'Target (MMSCFD)', 'Diff %'] : t === 'WIW' ? ['Target (BWPD)', '% of target', 'Inj. reading'] : [];
+      const boxes = fieldsOf(t, S.cfg), fs = TYPES[t].f.filter(k => boxes.includes(k) || has(k)).concat(['SIP'].filter(has)), extra = t === 'GL' ? ['Metering', 'Factor', 'Gas Inj (MMSCFD)', 'Target (MMSCFD)', 'Diff %'] : t === 'WIW' ? ['Target (BWPD)', '% of target', 'Inj. reading'] : [];
       const rows = [['Prod. Day', 'Area', 'Table', 'Well', 'Status', 'Hours online', ...fs.map(k => (FIELDS[k].sub ? `${FIELDS[k].l} (${FIELDS[k].sub})` : FIELDS[k].l) + (FIELDS[k].u ? ` (${FIELDS[k].u})` : '')), ...extra, 'Comment', 'Technician', 'Time']];
       for (const day of days) {
         const D = S.days[day];
         for (const w of wells) {
           if (w.t !== t || !sel.has(w.a)) continue;
-          const r = D.r[w.id], wq = wAt(w, r); const up = uptime(S.dt, w.id, day, h, now, hfixOf(S, day, w.id)); const ev = S.dt.some(e => e.w === w.id && e.s < dayWindow(day, h)[1] && (e.e == null || e.e > dayWindow(day, h)[0]));
+          const r = D.r[w.id], wq = wAt(w, r); const turn = w.int ? rotOn(opt.rot, day) : null, up = turn ? turn.open.includes(w.id) ? { up: 12, down: 12 } : { up: 0, down: 24 } : uptime(S.dt, w.id, day, h, now, hfixOf(S, day, w.id)); const ev = S.dt.some(e => e.w === w.id && e.s < dayWindow(day, h)[1] && (e.e == null || e.e > dayWindow(day, h)[0]));
           if (!r && !ev) continue;
           const vals = fs.map(k => { const v = r && r.v[k]; if (v == null || v === '') return null; if (FIELDS[k].k === 'csg') return CSG[v] || v; const x = toNum(v); return x == null ? v : x; });
           let ex = [];
           if (t === 'GL') { const q = r ? gasValue(wq, r.v) : null; const g = gasDiff(wq, q, S.cfg.gasDiffPct); ex = [wq.m || (wq.k ? 'Orifice' : ''), wq.k || null, q == null ? null : Math.round(q * 1000) / 1000, wq.tg || null, g ? { v: g.d, warn: g.bad } : null]; }
           if (t === 'WIW') { const inj = r ? toNum(r.v.INJ) : null; ex = [wq.tg || null, wq.tg > 0 && inj != null ? Math.round(inj / wq.tg * 1000) / 10 : null, inj == null ? null : INJM[r.v.INJM] || (wq.m === NOSCAN ? 'Estimated' : 'Scanner')]; }
           const [, de] = dayWindow(day, h), atEnd = Math.min(de, now), downNow = S.dt.some(e => e.w === w.id && e.s <= atEnd && (e.e == null || e.e > atEnd));
-          rows.push([{ date: day }, AREA_N(seed, w.a), w.sec, w.n, downNow ? 'Down' : up.down > 0 ? 'Online (partial)' : 'Online', up.up, ...vals, ...ex, r && r.n || '', r && r.byn || '', r ? hhmm(r.t) : '']);
+          rows.push([{ date: day }, AREA_N(seed, w.a), w.sec, w.n, (turn ? !up.up : downNow) ? 'Down' : up.down > 0 ? 'Online (partial)' : 'Online', up.up, ...vals, ...ex, r && r.n || '', r && r.byn || '', r ? hhmm(r.t) : '']);
         }
       }
       if (rows.length > 1) sheets.push({ name: TYPES[t].n, rows, widths: [12, 14, 16, 18, 14, 10, ...fs.map(() => 11), ...extra.map(() => 13), 30, 16, 8] });
@@ -247,7 +302,7 @@
       for (const t of seed.tanks) {
         if (!sel.has(t.a)) continue; const x = S.days[day].d[t.id]; if (!x) continue;
         const same = seed.tanks.filter(q => q.place === t.place && q.a === t.a);
-        const st = t.w.map(id => openEvent(S.dt.filter(e => e.s < end), id) ? 'SI' : 'Flowing').join(' / ');
+        const st = t.w.map(id => openAt(S.dt, id, Math.min(end, now)) ? 'SI' : 'Flowing').join(' / ');   // (at the end of the row's day; now, for today)
         const lv = toNum(x.v);
         ds.push([{ date: day }, AREA_N(seed, t.a), t.grp || '', t.place, t.w.map(id => byId[id] ? byId[id].n : id).join(' + '), st, same.length, same.reduce((s, q) => s + (q.cap || 0), 0) || null, t.code || 'NA', t.cap || null, lv == null ? null : { v: lv, warn: lv < S.cfg.dieselMin }, x.byn || '', hhmm(x.t)]);
       }
@@ -277,7 +332,7 @@
     for (const [wid, es] of byW) for (let d = from; d <= to; d = addDays(d, 1)) {
       const [s, e0] = dayWindow(d, h), b = Math.min(e0, now); if (b <= s) continue;
       const part = es.map(e => Math.max(0, Math.min(e.e == null ? b : e.e, b) - Math.max(e.s, s))); if (!part.some(Boolean)) continue;
-      const sp = wholeSplit(part, wholeH(downMs(es, wid, s, b))); es.forEach((e, i) => share.set(e, share.get(e) + sp[i]));
+      const ms = downMs(es, wid, s, b), sp = wholeSplit(part, b === e0 ? dayDownH(ms, s, b) : wholeH(ms)); es.forEach((e, i) => share.set(e, share.get(e) + sp[i]));
     }
     for (const e of evs) {
       const w = byId[e.w];
@@ -290,7 +345,7 @@
     if (ho.length > 1) sheets.push({ name: 'Hours online', rows: ho, widths: [12, 14, 18, 7, 12, 11, 24] });
     // samples
     const sm = [['Prod. Day', 'Time', 'Point', 'Area', 'Sample', 'Taken by', 'Technician', 'Comment']];
-    for (const s of S.samples) { if (!inRange(s.day, from, to)) continue; const w = byId[s.w]; if (w && !sel.has(w.a)) continue; sm.push([{ date: s.day }, hhmm(s.ts), w ? w.n : s.pt, w ? AREA_N(seed, w.a) : '', ({ W: 'Water', D: 'Diesel' })[s.kind] || 'Oil', s.who, s.byn || '', s.n || '']); }
+    for (const s of S.samples) { if (!inRange(s.day, from, to)) continue; const w = byId[s.w]; if (w && !sel.has(w.a)) continue; sm.push([{ date: s.day }, sampleHM(s, h), w ? w.n : s.pt, w ? AREA_N(seed, w.a) : '', ({ W: 'Water', D: 'Diesel' })[s.kind] || 'Oil', s.who, s.byn || '', s.n || '']); }
     if (sm.length > 1) sheets.push({ name: 'Samples', rows: sm, widths: [12, 7, 22, 14, 8, 14, 16, 30] });
     if (opt.audit) {
       const au = [['When', 'User', 'Prod. Day', 'What', 'Field', 'Old', 'New', 'Reason']];
@@ -308,6 +363,6 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   }
-  const api = { DEV_DEF, DEV_FIELDS, devLim, devOf, devOk, devTxt, srpFix, NOSCAN, INJM, METERS, meterOf, meterHow, meterName, metered, fieldsOf, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, rotOn, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, toNum, gasCalc, gasValue, gasDiff, openEvent, downMs, wholeH, wholeSplit, hfixOf, uptime, reasonsFor, isDone, summary, deviations, checks, exportSheets };
+  const api = { DEV_DEF, DEV_FIELDS, devLim, devOf, devOk, devTxt, srpFix, hzNum, hzFix, HZ_MIN, noVal, readFix, cntWord, hrsWord, daysWord, minsWord, wellsWord, repsWord, cellsWord, NOSCAN, INJM, METERS, meterOf, meterHow, meterName, metered, fieldsOf, reqFields, progress, wAt, uhash, CHEMS, CHEM_N, CHEM_MIN, CHEM_AR, CHEM_DATA, isDataChem, CHEM_PT, chemMin, FIELDS, TYPES, CSG, TYPE_ORDER, SIMPLE_REASONS, avocet, natural, dist, bearing, OTHER, INTERMITTENT, rotOn, ymd, hhmm, stamp, addDays, prodDay, dayWindow, normNum, typedNum, toNum, gasCalc, gasValue, gasDiff, openEvent, openAt, downMs, wholeH, dayDownH, wholeSplit, stopsH, hfixRec, hfixOf, uptime, reasonsFor, isDone, lastVals, sampleHM, summary, deviations, checks, exportSheets };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.L = api;
 })(typeof self !== 'undefined' ? self : this);

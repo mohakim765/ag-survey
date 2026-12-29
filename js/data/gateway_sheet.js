@@ -6,11 +6,12 @@
 
      exchange(url, req) -> reply        one round of the sync: send what changed, get what the others changed.
         req   = { session: { tok, dev }, app, user, cursor, changes: [{ k, t, u, d }], push? }
-        reply = { changes: [{ k, t, u, dev, d }], cursor, more, reset, epoch, renew, admin: { devs, locked } | null, raw }
+        reply = { changes: [{ k, t, u, dev, d }], cursor, more, reset, epoch, renew, admin: { devs, locked } | null, now, raw }
                   cursor/more: where to read from next, and whether there is more to read now
                   reset: the backend lost its history: send everything again
                   epoch: changes when the backend rewrote its history (the phone then reads it again from the start)
                   renew: a new card for this phone; admin: the phones of the people (only for the admin)
+                  now: the backend's time (0: it did not say): the phone's clock is held against it (data/clock.js)
         throws an Error with .net (no network / too slow / the backend is busy: try again later) or
         .auth ('login' | 'locked' | 'stopped': this phone has to log in or is stopped; .keep: the card is still good)
      call(url, body, raw) -> reply     any other request, as the backend's own JSON (raw: no ok/err check); same errors
@@ -58,7 +59,7 @@
   // the sheet's reply, in the words of the contract above
   const reply = res => ({
     changes: res.changes || [], cursor: res.cursor, more: !!res.more, reset: !!res.reset, epoch: res.gen, renew: res.renew,
-    admin: res.devs ? { devs: res.devs, locked: res.locked || [] } : null, raw: res,
+    admin: res.devs ? { devs: res.devs, locked: res.locked || [] } : null, now: Number(res.now) || 0, raw: res,
   });
   async function exchange(url, req) { return reply(await call(url, syncBody(req))); }
 

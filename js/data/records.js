@@ -65,10 +65,12 @@
     const w = v => { if (Array.isArray(v)) return v.map(w); if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = w(v[k]); if (g(o.by)) { o.by = ''; o.byn = ''; } if (g(o.refn)) o.refn = ''; return o; } return v; };
     return w(d);
   }
+  // a record of another phone (or a file) as this phone keeps it: a reading's own corrections (L.readFix), before it is compared or put together with the one here
+  const fix = (k, d) => d && d.v && root.KEYS.split(k)[0] === 'r' ? root.L.readFix(clone(d)) : d;
   function set(k, d) {
     if (!root.KEYS.safe(k)) return;   // a key named like an object's own property ("__proto__"...) is never applied: the records live in plain objects
     const s = S(), [p, a, b, c] = root.KEYS.split(k); d = unname(strip(d), s);
-    if (p === 'r' && d && d.v) root.L.srpFix(d.v);   // an old SRP reading: SPM is the pump speed
+    if (p === 'r' && d && d.v) root.L.readFix(d);   // the hertz of a panel, «--», an old SRP reading
     if (DAY_KEYS[p]) { if (d) { const D = s.days[a] || (s.days[a] = { r: {}, d: {}, p: {}, c: {} }); (D[p] = D[p] || {})[b] = d; } else if (s.days[a] && s.days[a][p]) delete s.days[a][p][b]; return; }
     const upsert = (arr, id) => { const i = findFromEnd(arr, id); if (d) { if (i < 0) arr.push(d); else arr[i] = d; } else if (i >= 0) arr.splice(i, 1); };
     if (p === 'e') return upsert(s.dt, a);
@@ -139,6 +141,6 @@
     for (const x of s.audit) { if (!x.id) x.id = 'a' + x.ts.toString(36) + Math.random().toString(36).slice(2, 6); put(root.KEYS.a(x.id), x.ts); }
   }
   const init = ctx => { C = ctx; };
-  root.RECORDS = { init, get, set, eachKey, regroup, strip, DAY_KEYS, PLAN, UMAP };
+  root.RECORDS = { init, get, set, fix, eachKey, regroup, strip, DAY_KEYS, PLAN, UMAP };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.RECORDS;
 })(typeof window !== 'undefined' ? window : globalThis);

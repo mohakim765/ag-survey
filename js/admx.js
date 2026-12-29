@@ -21,7 +21,7 @@
   const isW = id => !!X().WBY[id];   // a well of the app (a deleted one can stay in the saved network: it is passed over)
   const netNow = () => WF().net(X().SEED.wf, X().S.cfg.wfx, isW);
   function wfxSet(fn, what, b) {
-    const A = X(), S = A.S, x = clone(S.cfg.wfx); fn(x);
+    const A = X(), S = A.S, x = clone(S.cfg.wfx); A.hold('wx'); fn(x);
     for (const k of ['d', 's', 'f', 'ns', 'g']) if (x[k] && !Object.keys(x[k]).length) delete x[k];
     S.cfg.wfx = Object.assign(x, A.stampBy(), { at: Date.now() }); A.mark('wx');
     A.audit('wf', 'شبكة الحقن', what, '', b || '', A.curDay()); A.save(); A.closeModal(); A.render(); A.toast('اتحفظت');
@@ -39,7 +39,7 @@
       if (done.has(sid)) continue;
       const mem = membersOf(n, sid); mem.forEach(y => done.add(y));
       const run = n.runOf(mem[0]), injs = n.inj.filter(i => mem.includes(i[3]));
-      h += `<section class="sec netg"><h3>${mem.length > 1 ? 'مصادر على نفس الآبار' : `<bdi dir="ltr">${esc(nm(sid))}</bdi>`} <small>${injs.length ? injs.length + ' بير حقن' : 'مفيش آبار حقن'}</small></h3>`;
+      h += `<section class="sec netg"><h3>${mem.length > 1 ? 'مصادر على نفس الآبار' : `<bdi dir="ltr">${esc(nm(sid))}</bdi>`} <small>${injs.length ? root.L.cntWord(injs.length, 'بير حقن', 'بيرين حقن', 'آبار حقن', 'بير حقن') : 'مفيش آبار حقن'}</small></h3>`;
       for (const y of mem) {
         const on = run.includes(y), w = A.WBY[y];
         h += `<div class="nsrc${mem.length > 1 && on ? ' on' : ''}"><span class="nm"><b dir="ltr">${esc(nm(y))}</b> ${w ? A.tchip(w.t) : ''}<small>Design ${n.cap(y) ? Number(n.cap(y)).toLocaleString('en') + ' BWPD' : '—'}${mem.length > 1 && !on ? ' · احتياطي' : ''}</small></span>
@@ -54,7 +54,7 @@
   // a source: a water treatment unit or a WSW well not on the network, its design, and the source it is tied to (same injectors)
   function newSrcBox(tie) {
     const A = X(), n = netNow(), free = freeSources(n), others = n.srcIds.filter(y => !tie || !membersOf(n, tie).includes(y));
-    if (!free.length && !tie) return A.toast('مفيش بير WSW أو WTU مش على الشبكة. ضيف الوحدة الأول كبير جديد نوعه WTU من «الآبار والإعدادات»');
+    if (!free.length && !tie) return A.toast('مفيش بير WSW أو WTU مش على الشبكة. ضيف الوحدة الأول على إنها بير جديد نوعه WTU من «الآبار والإعدادات»');
     const opts = (tie ? others.map(y => `<option value="s:${esc(y)}">${esc(nm(y))} (مصدر على الشبكة)</option>`) : []).concat(free.map(w => `<option value="w:${esc(w.id)}">${esc(w.n)} · ${w.t}</option>`)).join('');
     if (!opts) return A.toast('مفيش مصدر تاني تربطه');
     A.modal(`<h3>${tie ? `مصدر تاني على نفس آبار <bdi dir="ltr">${esc(nm(tie))}</bdi>` : 'مصدر جديد'}</h3>
@@ -146,7 +146,7 @@
     }
     const n = netNow(); if (e && !n.srcIds.includes(e.w)) return;
     const r = WF().linked(S.dt, e, n, id, Date.now(), nm);
-    for (const x of r.put) { const j = findEv(S.dt, x.id); if (j < 0) S.dt.push(x); else S.dt[j] = x; A.put('e|' + x.id); }
+    for (const x of r.put) { A.hold('e|' + x.id); const j = findEv(S.dt, x.id); if (j < 0) S.dt.push(x); else S.dt[j] = x; A.put('e|' + x.id); }
     if (r.del.length) { const del = new Set(r.del); S.dt = S.dt.filter(x => !del.has(x.id)); for (const k of del) A.put('e|' + k); }
   }
   // the area: the injectors still stopped by a source that ran again after a day or more, the technician says when injection is back
@@ -160,11 +160,11 @@
   }
 
   // ================= the area tabs, the follow-up sections, the admin's tabs =================
-  const AT = [['wells', 'الآبار'], ['samples', 'العينات'], ['press', 'المانيفولد'], ['diesel', 'الديزل والكيميكال']];
-  const FS = [['staff', 'الأفراد'], ['maint', 'صيانات اليوم'], ['work', 'شغل على الآبار'], ['tasks', 'مهام مطلوبة'], ['need', 'محتاج يتقفل النهارده'], ['stopped', 'الآبار الواقفة'], ['back', 'وقفت ورجعت تشتغل النهارده'],
+  const AT = [['wells', 'الآبار'], ['press', 'المانيفولد'], ['diesel', 'الديزل والكيميكال']];
+  const FS = [['staff', 'الأفراد'], ['smp', 'عينات اليوم'], ['maint', 'صيانات اليوم'], ['work', 'شغل على الآبار'], ['tasks', 'مهام مطلوبة'], ['need', 'محتاج يتقفل النهارده'], ['stopped', 'الآبار الواقفة'], ['back', 'وقفت ورجعت تشتغل النهارده'],
     ['downs', 'الواقفة من يوم وأكتر والمتقطعة'], ['today', 'وقفات النهارده (المهندس)'], ['hours', 'ساعات التشغيل (المهندس)']];
   const TB = () => X().S.cfg.tabs || {};
-  // the app's own area tabs: the four of every area, and those of one area: the methanol points (meoh.js). (pbox.js's pressures are inside their manifold's card, not here)
+  // the app's own area tabs: the three of every area, and those of one area: the methanol points (meoh.js). (pbox.js's pressures are inside their manifold's card, not here)
   // [key, name, area]: the tabs of one area only
   const MH = () => (root.MEOH && root.MEOH.area() ? [['meoh', 'الميثانول', root.MEOH.area()]] : []);
   const areaAT = aid => AT.concat(MH().filter(x => x[2] === aid)).map(x => x[0]);
@@ -195,7 +195,7 @@
   function cvSave(el) {
     const A = X(), d = A.viewDay(); if (!A.editable()) return;
     const t = cdef(el.dataset.cv), it = t && t.it.find(i => i.id === el.dataset.ci), aid = el.dataset.a; if (!it) return;
-    let v = String(el.value || '').trim(); if (/^[\s٠-٩۰-۹0-9.,٫،\-]+$/.test(v)) v = A.L.normNum(v); el.value = v;
+    let v = String(el.value || '').trim(); if (/^[\s٠-٩۰-۹0-9.,٫،\-]+$/.test(v)) v = A.L.normNum(v, /mm/i.test(it.u || '')); el.value = v;
     const S = A.S, D = S.days[d] || (S.days[d] = { r: {}, d: {}, p: {}, c: {} }); D.cv = D.cv || {};
     const k = cvKey(aid, t.id, it.id), old = D.cv[k] ? D.cv[k].v : ''; if (old === v) return;
     if (v === '') delete D.cv[k]; else D.cv[k] = Object.assign({ v }, A.stampBy());
@@ -233,7 +233,7 @@
     h += `<section class="sec"><h3>تابات المنطقة <small>بالترتيب ده عند الكل</small></h3>${list('a', ak, tb.a, 'wells')}</section>`;
     h += `<section class="sec"><h3>أقسام المتابعة <small>في «المتابعة» بتاعة كل منطقة</small></h3>${list('f', fk, tb.f, '')}<p class="mute" style="margin:8px 0 0">آخر قسمين بيظهروا للمهندس والأدمن بس.</p></section>`;
     h += `<section class="sec"><h3>تابات جديدة <small>${cs.length}</small></h3><p class="mute" style="margin:0 0 8px">تابة فيها خانات الفني بيملاها كل يوم (زي الديزل والكيميكال)، بتوصل لكل الموبايلات، وفيها زرار يبعتها واتساب.</p>
-      ${cs.map(t => `<div class="irow"><span class="nm">${esc(t.n)}<small>${t.it.length} خانة · ${(t.ar || []).length ? t.ar.map(x => esc((A.areaOf(x) || {}).n || x)).join('، ') : 'كل المناطق'}</small></span><button class="btn sm" data-act="xctedit" data-t="${esc(t.id)}">تعديل</button></div>`).join('')}
+      ${cs.map(t => `<div class="irow"><span class="nm">${esc(t.n)}<small>${root.L.cellsWord(t.it.length)} · ${(t.ar || []).length ? t.ar.map(x => esc((A.areaOf(x) || {}).n || x)).join('، ') : 'كل المناطق'}</small></span><button class="btn sm" data-act="xctedit" data-t="${esc(t.id)}">تعديل</button></div>`).join('')}
       <button class="btn pen wide" style="margin-top:8px" data-act="xctedit">+ تابة جديدة</button></section>`;
     if ((tb.a && ((tb.a.o || []).length || (tb.a.h || []).length)) || (tb.f && ((tb.f.o || []).length || (tb.f.h || []).length))) h += `<button class="btn wide" style="margin-top:12px" data-act="xtreset">رجّع الترتيب والظهور الافتراضي</button>`;
     return h + '</main>' + A.tabs('settings');
@@ -271,7 +271,7 @@
   function ctDel(id) {
     const A = X(), t = cdef(id); if (!t) return; A.closeModal();
     // (one of the two changes to main's file in the merge into migration/supabase: the backend's name goes through the app's BKW, a Supabase app says «السيرفر»; the other is TB_CAP in tbSet)
-    A.confirmBox(`تمسح تابة «${t.n}»؟ ${A.BKW('اللي اتكتب فيها قبل كدا بيفضل في الشيت.')}`, 'امسح', () => tbSet(x => { x.c = (x.c || []).filter(q => q.id !== id); if (x.a) { x.a.o = (x.a.o || []).filter(k => k !== 'c:' + id); x.a.h = (x.a.h || []).filter(k => k !== 'c:' + id); } }, 'مسح تابة ' + t.n));
+    A.confirmBox(`تمسح تابة «${t.n}»؟ ${A.BKW('اللي اتكتب فيها قبل كده بيفضل في الشيت.')}`, 'امسح', () => tbSet(x => { x.c = (x.c || []).filter(q => q.id !== id); if (x.a) { x.a.o = (x.a.o || []).filter(k => k !== 'c:' + id); x.a.h = (x.a.h || []).filter(k => k !== 'c:' + id); } }, 'مسح تابة ' + t.n));
   }
 
   // ================= the wells' places from KML / KMZ / GPX =================
@@ -280,7 +280,7 @@
     const A = X(); if (!A.isAdmin()) return A.top('مواقع الآبار', '', 'admin') + '<main class="wrap"><p class="empty">للأدمن بس</p></main>' + A.tabs('settings');
     let h = A.top('مواقع الآبار', 'من ملف KML أو GPX', 'admin') + '<main class="wrap">';
     h += `<div class="card"><p style="margin:0 0 10px">اختار ملف Google Earth <bdi dir="ltr">(KML / KMZ)</bdi> أو ملف GPS <bdi dir="ltr">(GPX)</bdi>. البرنامج بيقارن أسامي النقط بالآبار اللي عنده: يوريك الآبار الجديدة واللي مكانها اتغير، ومفيش حاجة بتتغير غير اللي تعلّم عليه.</p>
-      <label class="btn pen wide">${A.ic('dl')} اختار الملف<input type="file" id="kmf" hidden></label>${KM ? `<p class="mute" style="margin:10px 0 0"><bdi dir="ltr">${esc(KM.name)}</bdi>: ${KM.n} نقطة${KM.out ? ` · ${KM.out} برا المنطقة` : ''}${KM.dup ? ` · ${KM.dup} اسم متكرر` : ''} · ${KM.res.same} بير مكانه زي ما هو</p>` : ''}</div>`;
+      <label class="btn pen wide">${A.ic('dl')} اختار الملف<input type="file" id="kmf" hidden></label>${KM ? `<p class="mute" style="margin:10px 0 0"><bdi dir="ltr">${esc(KM.name)}</bdi>: ${KM.n} نقطة${KM.out ? ` · ${KM.out} برا المنطقة` : ''}${KM.dup ? ` · ${KM.dup} اسم متكرر` : ''} · ${root.L.cntWord(KM.res.same, 'بير واحد مكانه', 'بيرين مكانهم', 'آبار مكانهم', 'بير مكانهم')} زي ما هو</p>` : ''}</div>`;
     if (!KM) return h + '</main>' + A.tabs('settings');
     const { moved, fresh } = KM.res, an = id => esc((A.areaOf(id) || {}).n || '');
     h += `<section class="sec"><h3>مكانها اتغير <small>${moved.length}</small></h3>`;
@@ -308,7 +308,7 @@
     const A = X(); if (!KM) return;
     const mv = [...KM.sm].map(i => KM.res.moved[i]).filter(Boolean), fr = [...KM.sf].map(i => Object.assign({}, KM.res.fresh[i], { a: KM.fa[i] ?? KM.res.fresh[i].a, t: KM.ft[i] ?? KM.res.fresh[i].t })).filter(Boolean);
     const bad = fr.find(x => !x.t || !A.areaOf(x.a)); if (bad) return A.toast(`اختار النوع والمنطقة لـ ${bad.n}`);
-    A.confirmBox(`${mv.length ? `هتغيّر مكان ${mv.length} بير` : ''}${mv.length && fr.length ? ' و' : ''}${fr.length ? `هتضيف ${fr.length} بير جديد` : ''}؟`, 'طبّق', () => {
+    A.confirmBox(`${mv.length ? `هتغيّر مكان ${root.L.wellsWord(mv.length)}` : ''}${mv.length && fr.length ? ' و' : ''}${fr.length ? `هتضيف ${root.L.cntWord(fr.length, 'بير جديد', 'بيرين جداد', 'آبار جديدة', 'بير جديد')}` : ''}؟`, 'طبّق', () => {
       const S = A.S, key = KM_().key;
       for (const x of mv) A.setEdit(x.w.id, 'll', x.ll);
       let added = 0;

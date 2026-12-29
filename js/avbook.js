@@ -64,16 +64,16 @@
     const line = (f, text, big) => { rows.push([f ? { v: '', s: { f, bl: H, br: H, bt: H, bb: H } } : '', { v: text, s: AR(big ? { b: 1 } : {}) }, '', '', '', '']); merges.push(`B${rows.length}:F${rows.length}`); heights[rows.length - 1] = text.length > 85 ? 32 : 18; };
     rows.push([]);
     if (!res.over) line('', 'اليوم ده لسه مخلصش: البير الواقف دلوقتي محسوب واقف لحد آخر اليوم، والشغال محسوب شغال. لو حصل تغيير بالليل طلّع الشيت تاني الصبح.', 1);
-    if (out && out.length) line(MARK.r, `في البرنامج ومش في أي تابة هنا (مش في الأفوسيت): ${out.join('، ')}.`, 1);
+    if (out && out.length) line(MARK.r, `في البرنامج ومش في أي تابة هنا (مش في الأفوزيت): ${out.join('، ')}.`, 1);
     line(MARK.y, 'قراية مدخلتش في اليوم ده: مكتوب آخر قراية موجودة للبير، وتاريخها في تابة «مراجعة».');
-    line(MARK.r, 'ناقصة أو مش في قايمة Avocet: كمّلها قبل ما تلزق.');
+    line(MARK.r, 'ناقصة أو مش في قايمة الأفوزيت: كمّلها قبل ما تلزق.');
     line(MARK.o, 'بعيدة عن القراية اللي قبلها، أو ضغط صفر على بير شغال: راجعها.');
     if (prev) line(MARK.c, 'اتغيرت من آخر مرة الشيت طلع لنفس اليوم.');
     line(NAVY, 'بير واقف اليوم كله (الأحمر في القديم): الساعات صفر، والأمبير والهيرتز والجاز والحقن صفر، وضغطه Shut In Pressure.');
     line(PART, 'بير وقف جزء من اليوم: ساعاته من وقفات البرنامج.');
     rows.push([]);
-    line('', 'COPY فوق كل تابة: بينسخ من Flow Time لآخر عمود ومن أول بير لآخر بير. في الأفوسيت دوس على Flow Time في أول بير وبعدها Ctrl+V. المانيفولد بيبدأ من Manifold Status.');
-    line('', 'قبل اللصق: عدد الآبار هنا لازم يبقى نفس الرقم اللي تحت الجدول في الأفوسيت.');
+    line('', 'COPY فوق كل تابة: بينسخ من Flow Time لآخر عمود ومن أول بير لآخر بير. في الأفوزيت دوس على Flow Time في أول بير وبعدها Ctrl+V. المانيفولد بيبدأ من Manifold Status.');
+    line('', 'قبل اللصق: عدد الآبار هنا لازم يبقى نفس الرقم اللي تحت الجدول في الأفوزيت.');
     const go = T.map(t => [BTN[t.id], t.sheet.name]).concat([[LISTS, LISTS], ['مراجعة', REVIEW]]);
     return { name: HOME, rows, rtl: false, head: -1, freeze: { r: 0, c: 0 }, filter: false, grid: false, tab: NAVY, wide: true, widths: [22, 22, 22, 22, 22, 22], heights, merges,
       btns: go.map(([text, s], i) => ({ at: [i % 5, i < 5 ? 2 : 4, 4, 2], w: 112, h: 44, text, f: text === REVIEW || text === LISTS ? NAVY : BLUE, z: 14, go: `${q(s)}!A1` })) };

@@ -16,7 +16,7 @@
    It is a .txt on purpose: Android's Bluetooth refuses a file type it does not know (.json among them), and takes plain text. */
 (function (root) {
   'use strict';
-  const lib = () => root.L || require('../lib.js'), keys = () => root.KEYS || require('../data/keys.js'), perm = () => root.PERM || require('./perm.js');
+  const lib = () => root.L || require('../lib.js'), keys = () => root.KEYS || require('../data/keys.js'), perm = () => root.PERM || require('./perm.js'), joiner = () => root.JOIN || require('./join.js');
   const FORMAT = 1, HEAD = 'HUDHUD';
   const FIELD = { r: 1, d: 1, p: 1, c: 1, cv: 1, e: 1, s: 1 }, PLAN = { pm: 1, pw: 1, pt: 1 };
   const DAYED = { r: 1, d: 1, p: 1, c: 1, cv: 1, pm: 1, pw: 1, pt: 1 };   // the kinds with the production day in the key
@@ -144,26 +144,14 @@
     return { take, skip, miss: [...miss].filter(Boolean), ahead };
   }
 
-  /* two edits of one record that never saw each other (the technician wrote the well's page, the engineer typed one number of the same well from a phone call):
-     the newer one stays, box by box, and the boxes only the older one has are kept beside it, as if both had been written on one phone. A box the newer side
-     emptied on purpose stays empty. -> the record, or null when the newer one lacks nothing.
-     win / lose = { t, d, cl: clearedOf(...) }; the name and the time on the record stay the newer one's. */
-  function join(k, win, lose) {
-    const p = keys().split(k)[0], a = win.d, b = lose.d, cl = win.cl || {}; if (!obj(a) || !obj(b)) return null;
-    const gone = (f, t) => Number(cl[f]) > (Number(t) || Number(lose.t) || 0), none = x => x == null || x === '';
-    let n = 0; const out = Object.assign({}, a);
-    if (p === 'r') {
-      const v = Object.assign({}, a.v), ft = a.ft ? Object.assign({}, a.ft) : Object.fromEntries(Object.keys(v).map(f => [f, a.t || win.t])), cf = Object.assign({}, a.cf);
-      for (const f in b.v || {}) { const t = (b.ft && b.ft[f]) || b.t || lose.t; if (!none(b.v[f]) && none(v[f]) && !gone(f, t)) { v[f] = b.v[f]; ft[f] = t; if (b.cf && b.cf[f] != null) cf[f] = b.cf[f]; n++; } }
-      if (none(a.n) && !none(b.n) && !gone('n', b.t)) { out.n = b.n; n++; }
-      if (!n) return null; out.v = v; out.ft = ft; if (Object.keys(cf).length) out.cf = cf;
-      for (const f of ['wk', 'wt']) if (!(f in out) && f in b) out[f] = b[f];
-      return out;
-    }
-    if (p === 'c' && !gone('*')) { for (const part of ['v', 'f', 'dr', 'rt']) for (const c in b[part] || {}) if (!none(b[part][c]) && none((out[part] || {})[c])) { out[part] = Object.assign({}, out[part], { [c]: b[part][c] }); n++; } return n ? out : null; }
-    if (p === 'p' && !gone('*')) { for (const h in b.h || {}) if (!none(b.h[h]) && none((out.h || {})[h])) { out.h = Object.assign({}, out.h, { [h]: b.h[h] }); n++; } return n ? out : null; }
-    return null;
+  /* two edits of one record that never saw each other (the technician wrote the well's page, the engineer typed one number of the same well from a phone call): put together by domain/join.js, box by box,
+     the newer number of a box stays. A box emptied on purpose stays empty (cl: what each side's change log says). -> { d: the record }, or null when the newer one lacks nothing.
+     win / lose = { t, d, cl: clearedOf(...), own, here }; base: what this phone had before its own edits, null when it is not known. */
+  function meet(k, win, lose, base) {
+    const p = keys().split(k)[0], at = x => { const c = x.cl || {}; return f => Math.max(Number(c[f]) || 0, p === 'c' || p === 'p' ? Number(c['*']) || 0 : 0); }, cw = at(win), cl = at(lose), side = x => ({ t: x.t, d: x.d, u: '', mine: !!x.own, here: !!x.here });
+    const r = joiner().merge(k, side(win), side(lose), { base, gone: (f, t) => cw(f) > t || cl(f) > t || (!!win.gone && win.gone(f, t)) || (!!lose.gone && lose.gone(f, t)) }); return r.t == null ? null : r;
   }
+  const join = (k, win, lose) => { const r = meet(k, win, lose, null); return r && r.d; };
 
   // the wells with two different stops at the same time, one of them just taken from a file (ids): written on two phones. The hours count once; the causes may differ.
   function clashes(dt, ids) {
@@ -180,6 +168,6 @@
      'gone' (removed) | 'wait' (not activated) | 'lock' (locked): from these three nothing is taken */
   const sender = (u, x) => x.gone ? 'gone' : !u ? 'new' : perm().isPending(u, x.admin) ? 'wait' : x.locked ? 'lock' : 'ok';
 
-  root.HANDFILE = { FORMAT, FIELD, PLAN, SKEW, sha256, wanted, kindOk, waiting, cleared, clearedOf, make, fileName, read, why, check, join, clashes, count, lastDay, sender };
+  root.HANDFILE = { FORMAT, FIELD, PLAN, SKEW, sha256, wanted, kindOk, waiting, cleared, clearedOf, make, fileName, read, why, check, meet, join, clashes, count, lastDay, sender };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.HANDFILE;
 })(typeof window !== 'undefined' ? window : globalThis);

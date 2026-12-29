@@ -13,31 +13,31 @@
   // ---- settings (record kind cs: one record for all of them)
   // which fields a type asks for: `nx` is the new list for type `t`; `a`/`b` are the old and new list as words
   function setRequired(t, nx, a, b, day) {
-    const S = R.S();
+    const S = R.S(); R.hold(K.cs());
     S.cfg.req = Object.assign({}, S.cfg.req || {}, { [t]: nx }); R.mark(K.cs());
     R.audit('cfg', CFG, 'خانات إجبارية ' + t, a, b, day);
   }
   // a box of a type of well the engineer shows or takes away (L.fieldsOf); `name` = the box in words
   function setBoxOff(t, k, off, name, day) {
-    const S = R.S(), was = (S.cfg.fo && S.cfg.fo[t]) || []; if (was.includes(k) === !!off) return false;
+    const S = R.S(), was = (S.cfg.fo && S.cfg.fo[t]) || []; if (was.includes(k) === !!off) return false; R.hold(K.cs());
     S.cfg.fo = Object.assign({}, S.cfg.fo || {}, { [t]: off ? was.concat(k) : was.filter(x => x !== k) }); R.mark(K.cs());
     R.audit('cfg', CFG, `خانة ${name} في ${t}`, off ? 'ظاهرة' : 'مخفية', off ? 'مخفية' : 'ظاهرة', day); return true;
   }
-  function resetDev(day) { const S = R.S(); S.cfg.dev = {}; R.mark(K.cs()); R.audit('cfg', CFG, 'القراية البعيدة', 'متعدلة', 'الافتراضي', day); }
-  // the unit of the dose at a methanol point: 'G' gallons a day, 'L' litres a day (both are written down: an engineer who goes back to gallons is heard by every phone)
-  function setMeohUnit(pid, u, name, a, b, day) { const S = R.S(); S.cfg.mu = Object.assign({}, S.cfg.mu || {}, { [pid]: u }); R.mark(K.cs()); R.audit('cfg', CFG, 'وحدة جرعة الميثانول ' + name, a, b, day); }
+  function resetDev(day) { const S = R.S(); R.hold(K.cs()); S.cfg.dev = {}; R.mark(K.cs()); R.audit('cfg', CFG, 'القراية البعيدة', 'متعدلة', 'الافتراضي', day); }
+  // what the engineer picks for a methanol point (meoh.js has the keys: the unit a dose is typed in, the one it is said in, the demulsifier); both units are written down, so one who goes back to gallons is heard by every phone
+  function setMeoh(k, v, what, a, b, day) { const S = R.S(); R.hold(K.cs()); S.cfg.mu = Object.assign({}, S.cfg.mu || {}, { [k]: v }); R.mark(K.cs()); R.audit('cfg', CFG, what, a, b, day); }
   // what the chemical pump of the area pumps (a code of L.CHEMS)
-  function setPumpChem(c, a, b, day) { const S = R.S(); S.cfg.cp = c; R.mark(K.cs()); R.audit('cfg', CFG, 'كيميكال البامب', a, b, day); }
-  function resetRequired(day) { const S = R.S(); S.cfg.req = {}; R.mark(K.cs()); R.audit('cfg', CFG, 'خانات إجبارية', 'متعدلة', 'الافتراضي', day); }
+  function setPumpChem(c, a, b, day) { const S = R.S(); R.hold(K.cs()); S.cfg.cp = c; R.mark(K.cs()); R.audit('cfg', CFG, 'كيميكال البامب', a, b, day); }
+  function resetRequired(day) { const S = R.S(); R.hold(K.cs()); S.cfg.req = {}; R.mark(K.cs()); R.audit('cfg', CFG, 'خانات إجبارية', 'متعدلة', 'الافتراضي', day); }
   // the limit of one reading's distance from the last one: `nx` = {p, a}; `kName`, `a`, `b` are the field's name and the old and new limit as words
   function setDevLimit(k, nx, kName, a, b, day) {
-    const S = R.S();
+    const S = R.S(); R.hold(K.cs());
     S.cfg.dev = Object.assign({}, S.cfg.dev || {}, { [k]: nx }); R.mark(K.cs()); R.audit('cfg', CFG, 'القراية البعيدة ' + kName, a, b, day);
   }
   // the settings box. `pairs`: [['prodDayStart', h], ['dieselMin', dm], ['gasDiffPct', g]]; `cm`: the chemical limits {code: %}.
   // `today` is the function that gives the production day: it is asked at each line of the log, because the first pair can move the day.
   function saveSettings(pairs, cm, today) {
-    const S = R.S(), L = Lib();
+    const S = R.S(), L = Lib(); R.hold(K.cs());
     for (const [k, v] of pairs) if (S.cfg[k] !== v) { R.audit('cfg', CFG, k, S.cfg[k], v, today()); S.cfg[k] = v; }
     for (const [c, v] of Object.entries(cm)) if (L.chemMin(S.cfg, c) !== v) R.audit('cfg', CFG, 'تنبيه ' + (L.CHEM_N[c] || c), L.chemMin(S.cfg, c), v, today());
     S.cfg.chemMin = cm; R.mark(K.cs());
@@ -66,7 +66,7 @@
   }
   // the sources' design (d) and the moves (s) are what the screen sends; the rest of the network (f: injectors moved, ns: sources added, g: groups) stays
   function setWfx(s) {
-    const S = R.S();
+    const S = R.S(); R.hold(K.wx());
     S.cfg.wfx = Object.assign({}, S.cfg.wfx || {}, { d: (S.cfg.wfx || {}).d || {}, s }, R.stamp(), { at: Date.now() }); R.mark(K.wx());
   }
 
@@ -74,7 +74,7 @@
   // One change of one field of a well. o = { base: the well as the seed (or the added well) has it, keys: the fields that can be changed,
   // refn: the well's name, f/a/b: the field, the old and the new value as words (the change log), day }
   function setEdit(id, k, val, o) {
-    const S = R.S(), base = o.base;
+    const S = R.S(), base = o.base; R.hold(K.cw(id));
     const e = S.cfg.edits[id] || (S.cfg.edits[id] = {});
     const OBJ = { ch: [], ci: {}, cr: {}, ll: null }, same = k in OBJ ? JSON.stringify(base[k] || OBJ[k]) === JSON.stringify(val || OBJ[k]) : (base[k] || 0) === (val || 0);
     if (same) delete e[k]; else e[k] = val; if (o.also) Object.assign(e, o.also);   // (also: what goes with it in the same record, with no line of its own)
@@ -88,7 +88,7 @@
   function restampReading(day, w) {
     const S = R.S(), r = ((S.days[day] || {}).r || {})[w.id]; if (!r || !('wk' in r) || (w.t !== 'GL' && w.t !== 'WIW')) return false;
     const k = w.k || 0, wk = (r.wk > 0) === (k > 0) ? k : r.wk, wt = w.tg ?? null, key = K.r(day, w.id); if (wk === r.wk && wt === (r.wt ?? null)) return false;
-    r.wk = wk; r.wt = wt; R.mark(key, Math.max(((S.sync || {}).mt || {})[key] || 0, r.t || 0) + 1);
+    R.hold(key); r.wk = wk; r.wt = wt; R.mark(key, Math.max(((S.sync || {}).mt || {})[key] || 0, r.t || 0) + 1);
     return true;
   }
   // a new well. v = {id, n, a, t, sec, o, r, ll, m, k, tg} (ll, m, k, tg only when there are); returns the record
@@ -107,7 +107,7 @@
     const S = R.S();
     delete S.cfg.newWells[id]; R.mark(K.nw(id)); if (S.cfg.edits[id]) { delete S.cfg.edits[id]; R.mark(K.cw(id)); }
     const x = Wf().without(S.cfg.wfx, id), ir = S.cfg.irot;
-    if (x) { S.cfg.wfx = Object.assign(x, R.stamp(), { at: Date.now() }); R.mark(K.wx()); }
+    if (x) { R.hold(K.wx()); S.cfg.wfx = Object.assign(x, R.stamp(), { at: Date.now() }); R.mark(K.wx()); }
     if (ir && [ir.a, ir.b].some(g => (g || []).includes(id))) { S.cfg.irot = Object.assign({}, ir, { a: (ir.a || []).filter(y => y !== id), b: (ir.b || []).filter(y => y !== id), at: Date.now() }, R.stamp()); R.mark(K.ir()); }
     R.audit(id, name, 'مسح بير جديد', '', 'اتمسح', day);
   }
@@ -138,7 +138,7 @@
   // the hours of a hidden well on a day a report had it running, as the engineer answered (kind hf, like the hours he picks in the comparison)
   function setHours(day, w, v, o) {
     const S = R.S(), sp = R.stamp(); S.hfix = S.hfix || {}; const D = S.hfix[day] || (S.hfix[day] = {});
-    D[w.id] = { h: v, rep: o.rep, app: o.base, c: o.c || '', rd: L_(day), by: sp.by, byn: sp.byn, t: sp.t }; R.mark(K.hf(day, w.id));
+    D[w.id] = { h: v, sh: Lib().stopsH(S, day, w.id), rep: o.rep, app: o.base, c: o.c || '', rd: L_(day), by: sp.by, byn: sp.byn, t: sp.t }; R.mark(K.hf(day, w.id));
     R.audit(w.id, w.n, 'ساعات التشغيل (بير مخفي)', String(o.base), String(v) + ' (التقرير ' + o.rep + ')', day);
   }
   const L_ = day => Lib().addDays(day, 1);   // the report of a day comes out the next morning
@@ -184,8 +184,9 @@
     });
     for (const { w, e, at } of P.running) {
       const x = S.dt.find(y => y.id === e.id); if (!x || x.e != null) continue;
-      x.e = Math.max(at, x.s); x.up = Object.assign({}, by); R.mark(K.e(x.id)); R.audit(w.id, w.n, 'رجع اشتغل', x.r, 'شغال في تقرير ' + o.lab + ' · ' + L.hhmm(x.e), o.today);
+      R.hold(K.e(x.id)); x.e = Math.max(at, x.s); x.up = Object.assign({}, by); R.mark(K.e(x.id)); R.audit(w.id, w.n, 'رجع اشتغل', x.r, 'شغال في تقرير ' + o.lab + ' · ' + L.hhmm(x.e), o.today);
     }
+    if (P.running.length && R.field && R.field.endTwins) R.field.endTwins(P.running.map(x => x.e.id));   // (the same stop, written on another phone too)
   }
   // the second half: the hours the engineer took for the report's day (kind hf) and the report itself (kind rp).
   // o = { lab, un: repBefore's, ordFile: the name of the production report's file }
@@ -193,7 +194,7 @@
     const S = R.S();
     for (const c of P.fix) {
       S.hfix = S.hfix || {}; const day = S.hfix[P.day] || (S.hfix[P.day] = {}), was = day[c.w.id];
-      day[c.w.id] = Object.assign({ h: c.v, rep: c.rep, app: c.app, c: c.r.cause || '', rd: o.lab }, by); R.mark(K.hf(P.day, c.w.id));
+      day[c.w.id] = Object.assign({ h: c.v, sh: Lib().stopsH(S, P.day, c.w.id), rep: c.rep, app: c.app, c: c.r.cause || '', rd: o.lab }, by); R.mark(K.hf(P.day, c.w.id));
       R.audit(c.w.id, c.w.n, 'ساعات التشغيل', was ? String(was.h) : String(c.app), String(c.v) + ' (من مقارنة تقرير ' + o.lab + ')', P.day);
     }
     // hours and causes for Avocet: kept from an earlier approval of the same day unless this one has them from as good a source
@@ -237,7 +238,7 @@
   function delReports(del, day) {
     const S = R.S();
     for (const x of del) { delete S.reps[x]; R.mark(K.rp(x)); }
-    R.audit('', 'التقارير', 'مسح تقرير', '', del.length > 1 ? `${del.length} تقرير (${del[del.length - 1]} لـ ${del[0]})` : del[0], day);
+    R.audit('', 'التقارير', 'مسح تقرير', '', del.length > 1 ? `${Lib().repsWord(del.length)} (${del[del.length - 1]} لـ ${del[0]})` : del[0], day);
   }
 
   /* ---- the manifolds (kinds mv: how a manifold really is, mq: a request to change it). Three sorts of mv record: `mv|<manifold>` = { v: every valve },
@@ -248,12 +249,12 @@
   function approveManifold(m, full, q, prev, ch, day, pl) {
     const S = R.S(), sp = R.stamp(), now = sp.t, why = q ? 'طلب ' + (q.byn || '') : '';
     const valves = !pl || Object.keys(ch).length; S.mfv = S.mfv || {};
-    if (valves) { S.mfv[m.id] = { v: full, t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv(m.id)); }
+    if (valves) { R.hold(K.mv(m.id)); S.mfv[m.id] = { v: full, t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv(m.id)); }
     for (const x of pl || []) { S.mfv['w~' + x.w] = { v: Object.assign({ m: x.m, h: x.h }, x.m && x.o ? { o: x.o } : {}), t: now, by: sp.by, byn: sp.byn, rq: q ? q.id : '' }; R.mark(K.mv('w~' + x.w)); if (S.ui.mfp) delete S.ui.mfp[x.w]; if (S.ui.mfo) delete S.ui.mfo[x.w]; }
     if (q) { S.mfq[q.id] = Object.assign({}, q, { st: 'ok', dt: now, dby: sp.by, dbyn: sp.byn }); R.mark(K.mq(q.id)); }
     if (valves) R.audit('mfd|' + m.id, m.n, 'البلوف', Object.keys(ch).map(id => `${id} ${prev[id]}`).join('، '), Object.keys(ch).map(id => `${id} ${ch[id]}`).join('، '), day, why);
     for (const x of pl || []) { if (x.a !== x.b) R.audit(x.w, x.n, 'المانيفولد', x.a, x.b, day, why); lineAudit(x, 'أوبشن المانيفولد', day, why); }
-    if (S.ui.mft) delete S.ui.mft[m.id];
+    for (const k of ['mft', 'mfb']) if (S.ui[k]) delete S.ui[k][m.id];   // (the trial, and the valves it was made on: mfpage.js)
   }
   // the lines a well gets and loses, in the log: the ones taken away on the left, the new ones on the right
   const lineAudit = (x, f, day, why) => { if ((x.add || []).length || (x.rm || []).length) R.audit(x.w, x.n, f, (x.rm || []).join('، '), (x.add || []).join('، '), day, why); };
@@ -290,7 +291,7 @@
   }
 
   R.config = Object.assign(R.config || {}, {
-    setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeohUnit, setPumpChem, saveSettings, setIrot, setMtk, setMla, setWfx,
+    setRequired, setBoxOff, resetDev, resetRequired, setDevLimit, setMeoh, setPumpChem, saveSettings, setIrot, setMtk, setMla, setWfx,
     setEdit, addWell, delWell, saveAvocet, repBefore, repResults, repSave, repUndo, delReports,
     approveManifold, requestManifold, decideManifold, setManifoldNum, seedPublished, sendUpdate, restampReading, setAvx, setHq, setHours, setBase, setNewRow,
   });

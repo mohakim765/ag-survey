@@ -33,7 +33,7 @@
   };
   function row(D, x) {
     const n = x.n ? ltr(x.n) : ''; let t = '', b = '';
-    if (x.t === 'jobs') { t = 'اتعمل إيه على الآبار النهارده؟'; b = field(D, x.k, x.v, { l: 'شغل اليوم', rows: 3, ph: 'WELL-01: What was done.' }) + '<p class="mute pmlast">كل بير في سطر: اسمه، وبعده نقطتين، وبعدهم الشغل.</p>' + chips(D, x); }
+    if (x.t === 'jobs') { t = 'اتعمل إيه على الآبار النهارده؟'; b = field(D, x.k, x.v, { l: 'شغل اليوم', rows: 3, ph: 'WELL-01: What was done.' }) + chips(D, x); }
     else if (x.t === 'gpm') { t = 'Generator PM على أنهي آبار؟'; b = field(D, x.k, x.v, { l: 'Generator PM' }) + chips(D, x); }
     else if (x.t === 'sample') { const s = x.n === 'O' ? 'الزيت' : 'الديزل'; t = `عينات ${s} اتاخدت من أنهي آبار؟`; b = field(D, x.k, x.v, { l: 'عينات ' + s }) + chips(D, x); }
     else if (x.t === 'words') { t = x.ar ? `${n}: اكتبها بالإنجليزي<br><span class="mute">«${esc(x.ar)}»</span>` : `${n}: اتعمل إيه؟`; b = field(D, x.k, x.v, { l: 'الشغل بالإنجليزي' }); }
@@ -52,12 +52,12 @@
     const A = X(), d = A.pmDay(), m = A.pmBuild(d), K = m.check, D = draft(d), open = K.ask.filter(P().open), done = K.ask.filter(x => !P().open(x));
     let h = A.top('راجع الميل', ltr(m.subject), 'export').replace('data-act="go" data-v="export"', 'data-act="pmcback"') + '<main class="wrap">';
     if (!K.ask.length && !K.late.length && !K.out.length) return h + '<section class="sec"><p class="empty">الميل كامل: مفيش حاجة ناقصة، وكل القرايات بتاعة النهارده.</p></section></main>' + A.tabs('export');
-    if (open.length) h += `<section class="sec"><h3>محتاج ردك <small>${open.length}</small></h3><p class="mute rnote">اللي تسيبه من غير رد مش بينزل في الميل.</p>${open.map(x => row(D, x)).join('')}</section>`;
+    if (open.length) h += `<section class="sec"><h3><span class="snq">محتاج ردك ${root.HELP.btn('pmask')}</span> <small>${open.length}</small></h3>${open.map(x => row(D, x)).join('')}</section>`;
     if (done.length) h += `<section class="sec"><h3>رديت عليهم <small>${done.length}</small></h3>${done.map(x => row(D, x)).join('')}</section>`;
     if (K.late.length) {
       const by = new Map(); for (const x of K.late) { const k = x.n + '|' + x.d; if (!by.has(k)) by.set(k, { n: x.n, d: x.d, v: [] }); by.get(k).v.push(x); }
       const nil = x => x.v.every(y => +y.v === 0) ? 1 : 0, l = [...by.values()].sort((a, b) => nil(a) - nil(b) || (a.d < b.d ? -1 : a.d > b.d ? 1 : A.L.natural(a.n, b.n)));   // (the wells whose old values are all 0, shut in: at the end)
-      h += `<section class="sec"><h3>نازلة بآخر قراية <small>${new Set(K.late.map(x => x.n)).size}</small></h3><p class="mute rnote">متقرتش النهارده، ونازلة في الميل بالأصفر. لو معاك القراية الجديدة اكتبها، والأصفر يروح منها. واللي تسيبه ينزل زي ما هو.</p>${l.map(x => `<div class="rask pmq"><p class="pmold"><b dir="ltr">${esc(x.n)}</b><small>من ${esc(day(x.d))}</small></p><div class="pmnum">${x.v.map(y => `<label><span class="lab">${esc(LAB[y.l] || y.l)} <small>كان ${ltr(typeof y.v === 'number' ? Math.round(y.v * 10) / 10 : y.v)}</small></span>${field(D, lateKey(y), '', { l: `${x.n} ${LAB[y.l] || y.l}`, num: 1 })}</label>`).join('')}</div></div>`).join('')}</section>`;
+      h += `<details class="acc snlate" data-acc="pmlate"${(A.S.ui.acc || {}).pmlate || !K.ask.length ? ' open' : ''}><summary><span class="act"><b>نازلة بآخر قراية (${new Set(K.late.map(x => x.n)).size})</b><small>اختياري: لو معاك قراية النهارده اكتبها</small></span><span class="chev">${A.ic('chev')}</span></summary><div class="accb">${l.map(x => `<div class="rask pmq"><p class="pmold"><b dir="ltr">${esc(x.n)}</b><small>من ${esc(day(x.d))}</small></p><div class="pmnum">${x.v.map(y => `<label><span class="lab">${esc(LAB[y.l] || y.l)} <small>كان ${ltr(typeof y.v === 'number' ? Math.round(y.v * 10) / 10 : y.v)}</small></span>${field(D, lateKey(y), '', { l: `${x.n} ${LAB[y.l] || y.l}`, num: 1 })}</label>`).join('')}</div></div>`).join('')}</div></details>`;
     }
     if (K.ask.length || K.late.length) h += '<button class="btn pen wide" data-act="pmcok">احفظ وارجع للميل</button>';
     if (K.out.length) h += `<section class="sec"><h3>مش في الميل لسه <small>${K.out.length}</small></h3><p class="mute rnote">${ltr(K.out.join(', '))}: محدش قرا${K.out.length > 1 ? 'هم' : 'ه'} قبل كده. ${K.out.length > 1 ? 'هينزلوا' : 'هينزل'} أول ما يتكتب رقم.</p></section>`;
@@ -65,8 +65,8 @@
   }
   // the line on the email's own page, and the button that opens the check
   function bit(m) {
-    const n = m.notes, out = m.check.out, l = [n.open ? `${say(n.open, 'حاجة واحدة محتاجة', 'حاجتين محتاجين', 'حاجات محتاجة', 'حاجة محتاجة')} ردك` : '', n.old ? `قرايات ${n.old === 1 ? 'بير واحد' : n.old === 2 ? 'بيرين' : n.old <= 10 ? n.old + ' آبار' : n.old + ' بير'} نازلة من يوم قبل كده (بالأصفر)` : '', out.length ? `${ltr(out.join(', '))} مش نازل: محدش قراه قبل كده` : ''].filter(Boolean);
-    return `<p class="${l.length ? 'hfx' : 'mute'}" style="margin:0 0 8px">${l.length ? l.join('، و') + '.' : 'الميل كامل: مفيش حاجة ناقصة.'}</p>${m.check.ask.length || l.length ? '<button class="btn wide" style="margin:0 0 12px" data-act="pmcgo">راجع الميل قبل ما تبعته (اختياري)</button>' : ''}`;
+    const n = m.notes, out = m.check.out, l = [n.open ? `${say(n.open, 'حاجة واحدة محتاجة', 'حاجتين محتاجين', 'حاجات محتاجة', 'حاجة محتاجة')} ردك` : '', n.old ? `${X().L.wellsWord(n.old)} بآخر قراية` : '', out.length ? `${ltr(out.join(', '))} مش نازل` : ''].filter(Boolean);
+    return `<div class="snask">${l.length ? root.HELP.warn(l.join('<br>')) : '<span class="mute">✓ الميل كامل</span>'}${m.check.ask.length || l.length ? '<button class="btn" data-act="pmcgo">راجع الميل</button>' : ''}</div>`;
   }
 
   function save() {

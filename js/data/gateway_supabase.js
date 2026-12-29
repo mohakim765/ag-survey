@@ -52,7 +52,7 @@
   // the reply, in the words of the contract
   const reply = res => ({
     changes: res.changes || [], cursor: res.cursor, more: !!res.more, reset: !!res.reset, epoch: res.gen, renew: res.renew,
-    admin: res.devs ? { devs: res.devs, locked: res.locked || [] } : null, raw: res,
+    admin: res.devs ? { devs: res.devs, locked: res.locked || [] } : null, now: Number(res.now) || 0, raw: res,
   });
   async function exchange(url, req) { return reply(await call(url, syncBody(req))); }
 

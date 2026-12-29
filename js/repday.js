@@ -87,16 +87,16 @@
   const lead = s => /^[A-Z][a-z]/.test(s) && !/^(Generator|Power House)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
 
   /* «Today shipped (1314 BO) compared with (1311 BO) yesterday. (+3 BO)» for the next day: today's number becomes yesterday's, today's and the difference are ***.
-     A line with one number only (an updated test) was that day's, and goes. */
-  function roll(text) {
+     A line with one number only (an updated test) was that day's, and goes. later: the words are of a report after this day's: none of its numbers is yesterday's, so all of them are *** */
+  function roll(text, later) {
     const out = []; let left = 0;
     for (const l of String(text || '').split('\n')) {
       if (!l.trim()) { if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
       if (!/^\s*[•*-]/.test(l)) { out.push(l.trim()); continue; }
       const NUM = /\(\s*([-+]?\s*\d[\d,.]*)\s*([A-Za-z]*)\s*\)/g, ns = [...l.matchAll(NUM)]; if (ns.length < 2) { left++; continue; }
-      let i = 0, t = l.replace(NUM, (m, n, u) => { const k = i++, unit = u ? ' ' + u : ''; return k === 1 ? `(${ns[0][1].replace(/\s/g, '')}${ns[0][2] ? ' ' + ns[0][2] : unit})` : `(${STAR}${unit})`; });
+      let i = 0, t = l.replace(NUM, (m, n, u) => { const k = i++, unit = u ? ' ' + u : ''; return k === 1 && !later ? `(${ns[0][1].replace(/\s/g, '')}${ns[0][2] ? ' ' + ns[0][2] : unit})` : `(${STAR}${unit})`; });
       // «Received today no trucks … compared with one oil truck yesterday»: what came today is yesterday's now
-      t = t.replace(/(received (?:today )?)([^()]*?truck[^()]*?|[^()]*?vacc?uu?m[^()]*?)(\s*\([^)]*\)[^()]*?compared with )([^()]*?)(\s*(?:yesterday\s*)?\()/i, (m, a, now, b, was, c) => `${a}${STAR}${b}${now.replace(/\s*today\s*/i, ' ').trim()}${/yesterday/i.test(was + c) ? ' yesterday' : ''}${/yesterday/i.test(c) ? c.replace(/^\s*yesterday/i, '') : c}`);
+      t = t.replace(/(received (?:today )?)([^()]*?truck[^()]*?|[^()]*?vacc?uu?m[^()]*?)(\s*\([^)]*\)[^()]*?compared with )([^()]*?)(\s*(?:yesterday\s*)?\()/i, (m, a, now, b, was, c) => `${a}${STAR}${b}${later ? STAR : now.replace(/\s*today\s*/i, ' ').trim()}${/yesterday/i.test(was + c) ? ' yesterday' : ''}${/yesterday/i.test(c) ? c.replace(/^\s*yesterday/i, '') : c}`);
       out.push(t.replace(/\s+$/, ''));
     }
     while (out.length && out[out.length - 1] === '') out.pop();
@@ -117,15 +117,15 @@
       if (a.h === 24) { if (w.t === 'WTU') down.push(`${nm(w)}: Online 24 hrs.`); else on.push(nm(w)); continue; }
       const still = evs.some(e => e.s < T && (e.e == null || e.e >= T)), r = why(main);
       if (a.h === 0 && main && main.s < s0) { shut.push(old && !/online/i.test(old) ? old : `${nm(w)}: S/I since ${dmy(L.prodDay(main.s, H))} due to ${lead(r)}. [Still Down]`); if (!old && r === STAR) miss.push(w.n); notes[w.id] = old ? null : r; continue; }
-      if (r === STAR) miss.push(w.n); down.push(`${nm(w)}: D/T ${rnd(24 - a.h)} hrs due to ${lead(r)}, ${still ? 'Still down.' : 'Back online.'}`); notes[w.id] = `D/T ${rnd(24 - a.h)} hrs due to ${lead(r)}, ${still ? 'Still down.' : 'Back online.'}`;
+      if (r === STAR) miss.push(w.n); down.push(`${nm(w)}: D/T ${hrsE(rnd(24 - a.h))} due to ${lead(r)}, ${still ? 'Still down.' : 'Back online.'}`); notes[w.id] = `D/T ${hrsE(rnd(24 - a.h))} due to ${lead(r)}, ${still ? 'Still down.' : 'Back online.'}`;
     }
     if (on.length) out.push(`${on.join(', ')}: Online 24 hrs.`);
     return { t: out.concat(down, shut).map(l => '• ' + l).join('\n'), notes, miss };
   }
-  const rnd = v => Math.round(v * 10) / 10, dmy = d => `${+d.slice(8)}-${+d.slice(5, 7)}-${d.slice(0, 4)}`;
+  const rnd = v => Math.round(v * 10) / 10, hrsE = h => h + (h === 1 ? ' hr' : ' hrs'), dmy = d => `${+d.slice(8)}-${+d.slice(5, 7)}-${d.slice(0, 4)}`;
 
   function page(o, R) {
-    const { L, S, day, wells } = o, P = {}, same = o.base.d === L.addDays(day, 1), gas = new Set(o.gasw || []), byId = new Map(wells.map(w => [w.id, w])), old = new Map(unpack(o.base.p).map(x => [x[0], x])), rows = [...old.values()], look = [];
+    const { L, S, day, wells } = o, P = {}, same = o.base.d === L.addDays(day, 1), late = o.base.d > L.addDays(day, 1), gas = new Set(o.gasw || []), byId = new Map(wells.map(w => [w.id, w])), old = new Map(unpack(o.base.p).map(x => [x[0], x])), rows = [...old.values()], look = [];
     const prod = rows.find(x => /^AG PROD\.? WELLS/.test(U(x[1]))), cond = rows.find(x => /^AG CONDENSATE/.test(U(x[1]))), pr = prod ? prod[0] : 74, d0 = pr - 9, c0 = pr + 14, fixed = rows.filter(x => x[0] > pr + 1 && x[0] < c0 - 1), was = rows.filter(x => x[0] >= c0);
     const say = re => was.find(x => re.test(U(x[1]))), cm = [], add = (n, t, old) => cm.push({ n, t, o: old || /\*\*/.test(t) ? 1 : 0 });
     // ---- the deferred production: the turn of the intermittent wells, the truck, the day's stops against yesterday's (the mail's own rows). A gas well's turn is told in the condensate's row
@@ -134,11 +134,11 @@
     if (P.dt.length > 9) look.push({ tab: 'REPORT', ref: '', n: P.dt.slice(9).map(x => x.n).join(', '), what: `صفوف الداون تايم ${P.dt.length}، والجدول بياخد 9`, did: 'الباقي مطلعش في الجدول', todo: 'اجمع كام بير في صف واحد' });
     P.dt = P.dt.slice(0, 9);
     // ---- AG Prod. Wells, the condensate and the rows under them
-    const a = same ? { t: String(prod ? prod[3] : ''), left: 0 } : roll(prod && prod[3]); P.prod = { r: pr, n: prod ? prod[1] : 'AG Prod. Wells', t: a.t, was: prod ? prod[3] : '', o: a.t.includes(STAR) ? 1 : 0 };
+    const a = same ? { t: String(prod ? prod[3] : ''), left: 0 } : roll(prod && prod[3], late); P.prod = { r: pr, n: prod ? prod[1] : 'AG Prod. Wells', t: a.t, was: prod ? prod[3] : '', o: a.t.includes(STAR) ? 1 : 0 };
     const gt = turn ? turn.open.filter(id => gas.has(id)).map(id => [id, 1]).concat(turn.shut.filter(id => gas.has(id)).map(id => [id, 0])) : [], gn = id => { const w = byId.get(id); return ((o.names || {})[id] || [])[0] || (w ? PM.nameOf(w) : id); };
     P.cond = { r: pr + 1, n: cond ? cond[1] : 'AG condensate', t: gt.filter(([id]) => byId.has(id)).map(([id, on]) => `• ${gn(id)}: DT ${on ? 12 : 24} hrs Scheduled Intermittent Production. [${on ? 'Back To Production' : 'Still Down'}]`).join('\n'), was: cond ? cond[3] : '', o: 0 };
     const FIX = o.look.p1.fix || [];   // (their names, when a report was left with one empty)
-    P.rest = fixed.map(x => { const t = same ? { t: String(x[3] || '') } : roll(x[3]); return { r: x[0], n: blank(x[1]) ? FIX[x[0] - pr - 2] || '' : x[1], h: x[2], t: t.t, was: x[3], o: t.t.includes(STAR) ? 1 : 0 }; });
+    P.rest = fixed.map(x => { const t = same ? { t: String(x[3] || '') } : roll(x[3], late); return { r: x[0], n: blank(x[1]) ? FIX[x[0] - pr - 2] || '' : x[1], h: x[2], t: t.t, was: x[3], o: t.t.includes(STAR) ? 1 : 0 }; });
     // ---- the operations' comments: the standing ones first, in the report's order, then the day's stops and jobs. Yesterday's jobs do not come along
     const tmp = say(/AMBIENT TEMP/); if (tmp) add(tmp[1], tmp[2], 1);
     const wf = say(/^WATER FLOOD SYSTEM/), W = waterFlood(o, wf && wf[2], R.srcs); P.wf = W; add(wf ? wf[1] : 'Water Flood System', W.t.replace(/\*\*+/g, STAR));
@@ -151,7 +151,7 @@
     if (turn && (turn.open.length || turn.shut.length)) { const nm = ids => PM.names(ids.map(id => byId.get(id)).filter(Boolean)); add('Intermittent Flow Wells', `• Open the following wells ${nm(turn.open)}.\n• SI the following wells ${nm(turn.shut)}.`); }
     const J = PM.jobs(o); { const [s0, e0] = L.dayWindow(day, o.H), g = new Map(J.gpm.map(w => [w.id, w])); for (const e of S.dt) { const w = byId.get(e.w); if (w && !w.hid && e.s < e0 && (e.e == null || e.e > s0) && why(e).startsWith('Generator PM')) g.set(w.id, w); } if (g.size) add('GENERATOR PM', '• ' + PM.names([...g.values()])); }
     const u = was.find(x => /WTU/.test(U(x[1])) && !/^WATER FLOOD/.test(U(x[1]))); if (u && !/WTU[^\n]*online/i.test(W.t)) add(u[1], u[2], 1);
-    for (const x of P.dt) if (x.h > 0 && !/^Scheduled/.test(x.t)) { const [c, st] = [x.t.replace(/\s*\[[^\]]*\]\s*$/, '').replace(/\.$/, '').replace(/, (More|Less|Same) DT .*$/, ''), /Still Down/.test(x.t) ? 'still down' : 'back to production']; add(x.n, `• D/T ${rnd(x.h)} hrs. due to ${lead(c)}, ${st}.`); }
+    for (const x of P.dt) if (x.h > 0 && !/^Scheduled/.test(x.t)) { const [c, st] = [x.t.replace(/\s*\[[^\]]*\]\s*$/, '').replace(/\.$/, '').replace(/, (More|Less|Same) DT .*$/, ''), /Still Down/.test(x.t) ? 'still down' : 'back to production']; add(x.n, `• D/T ${hrsE(rnd(x.h))}. due to ${lead(c)}, ${st}.`); }
     for (const j of J) add(j.h, j.b.map(b => '• ' + b).join('\n').replace(/\*\*+/g, STAR));
     P.cm = cm.slice(0, 27); if (cm.length > 27) look.push({ tab: 'REPORT', ref: '', n: cm.slice(27).map(x => x.n).join(', '), what: 'الكومنتات أكتر من صفوف الصفحة', did: 'الباقي مطلعش', todo: 'ضيفهم بإيدك' });
     P.at = { d0, prod: pr, cond: pr + 1, c0, c1: c0 + 26 }; P.look = look; P.was = { left: a.left };
@@ -159,9 +159,9 @@
   }
 
   // ================= the day =================
-  /* o: what repfill.js and pmail.js take ({ S, A, L, wells, alias, H, now, rot, gasw, hz2, day, mtk, fix, pmail, net, testOf }), and base, look, causes, names: { a well: [its names in the comments] }, add: the new wells he said yes to */
+  /* o: what repfill.js and pmail.js take ({ S, A, L, wells, alias, H, now, rot, gasw, day, mtk, fix, pmail, net, testOf }), and base, look, causes, names: { a well: [its names in the comments] }, add: the new wells he said yes to */
   function make(o) {
-    const B = sheetsOf(o.base, o.look, o.causes, o.add), date = o.L.addDays(o.day, 1), R = RF.make(Object.assign({ prev: o.base.d < date ? o.L.addDays(o.base.d, -1) : '' }, o, { sheets: B.sheets, name: `AG_OIL_REPORT_${PM.dmy(date)}.xls` })); if (R.err) return R;
+    const B = sheetsOf(o.base, o.look, o.causes, o.add), date = o.L.addDays(o.day, 1), R = RF.make(Object.assign({ prev: o.base.d < date ? o.L.addDays(o.base.d, -1) : '', next: o.base.d > date ? o.L.addDays(o.base.d, -1) : '' }, o, { sheets: B.sheets, name: `AG_OIL_REPORT_${PM.dmy(date)}.xls` })); if (R.err) return R;
     const byName = root.REP.matcher(o.wells, o.alias); R.srcs = {}; for (const t of R.tabs) if (t.C.amp && !t.C.gas) for (const [r, n] of t.rows) { const w = byName(n), h = w && t.cells.get(r + ',' + t.C.hrs), c = w && t.cells.get(r + ',' + t.C.cause); if (h) R.srcs[w.id] = { h: num(h.now), c: c && !blank(c.now) ? String(c.now) : '' }; }
     R.date = date; R.T = B.T; R.page = page(o, R); R.look = R.look.filter(x => x.what !== 'في البرنامج ومش في صفوف التقرير').concat(R.page.look);
     for (const a of (o.add || [])) { const x = B.T[a.k].rows.find(y => y.add && y[1] === a.n); if (x) R.look.unshift({ tab: o.look[a.k].tab, ref: LT(o.look[a.k].c0) + x[0], n: a.n, what: `بير جديد: التقرير لسه مفيهوش صف ليه (مكانه بعد ${a.after})`, did: 'طلع في الملف ده', todo: 'ضيف الصف في التقرير الأول، وبعدها زراير COPY' }); }
@@ -189,7 +189,7 @@
       }
       T.out = out;
     }
-    R.asked = R.none; return R;
+    R.asked = R.none; R.based = o.base.d; return R;
   }
 
   // ================= the workbook =================
@@ -255,9 +255,11 @@
       const wn = n => n === 1 ? 'صف واحد' : n === 2 ? 'صفين' : `${n} ${n < 11 ? 'صفوف' : 'صف'}`;
       one(`تقرير ${dm(R.date)} · يوم الإنتاج ${dm(R.day)}`, { b: 1, z: 15 }, 28);
       one(`مبني على تقرير ${dm(o.base.d)}. اللي اتدخل النهارده بشكل التقرير العادي، واللي لسه متدخلش طالع آخر داتا موجودة بالبرتقالي.`, {}, 34);
+      if (o.base.d > R.date) one(`التقرير اللي اتبنى عليه أحدث من اليوم ده: الساعات والقرايات اتكتبت من البرنامج ليوم ${dm(R.day)}، والتشوك والتستات لسه بتوع تقرير ${dm(o.base.d)}.`, { b: 1, f: ORANGE }, 34);
       one('افتح التقرير، ودوس على الزرار الأخضر WRITE ALL IN THE REPORT من أي تابة: بيكتب كله في التقرير المفتوح، كل بير قدام اسمه. أو انقل جزء جزء بزراير COPY، ودوس على الخانة اللي بيقولك عليها والزق (Ctrl+V).', {}, 50);
       one('التقرير مبيتحفظش لوحده: راجعه الأول، ولو فيه حاجة مش عاجباك اقفله من غير حفظ.', { b: 1 }, 34); one('', {}, 8);
       const head = l => f.push(l.map(v => ({ v, s: { z: 11, b: 1, c: 'FFFFFF', f: '6699CC', h: 'center', w: 1, rl: 1 } }))), row = (l, c) => f.push(l.map((v, i) => ({ v, s: Object.assign({ z: 10, h: i < 2 ? 'left' : 'right', w: 1 }, i < 2 ? {} : { rl: 1 }, line, c) })));
+      if (R.later.length) { one(`ملهمش أرقام في البرنامج ليوم ${dm(R.day)}: اللي قدامهم لسه رقم تقرير ${dm(o.base.d)} (${wn(R.later.length)})`, { b: 1, z: 13 }, 24); head(['التابة', 'البير', 'الخانات', '', '']); for (const x of R.later) { row([x.tab, x.n, x.k.join(' ، '), '', ''], {}); f[f.length - 1][2].s = Object.assign({}, f[f.length - 1][2].s, { h: 'left', rl: 0, f: ORANGE }); merges.push(`C${f.length}:E${f.length}`); } one('', {}, 8); }
       const look0 = R.look.filter(x => x.todo || x.did); one(`محتاج عينك (${look0.length})`, { b: 1, z: 13 }, 24); if (look0.length) { head(['التابة والخانة', 'البير', 'إيه الموضوع', 'اتعمل إيه', 'المطلوب']); for (const x of look0) row([[x.tab, x.ref].filter(Boolean).join(' '), x.n, x.what, x.did, x.todo]); }
       one('', {}, 8); one(`لسه متدخلش النهارده (${wn(R.old.length)})`, { b: 1, z: 13 }, 24); if (R.old.length) { head(['التابة والخانة', 'البير', 'الخانات', '', '']); for (const x of R.old) { const T = R.T[x.k], ti = c => { const y = look[x.k].hd.filter(h => h[1] === c && h[0] >= look[x.k].h && h[2]).pop(); return y ? (typeof y[2] === 'number' ? 'AMPS ' : '') + String(y[2]).replace(/\s+/g, ' ') : LT(c); }; void T; row([`${tn[x.k]} ${LT(x.c[0])}${x.r}`, x.n, x.c.map(ti).join(' ، '), '', ''], {}); f[f.length - 1][2].s = Object.assign({}, f[f.length - 1][2].s, { h: 'left', rl: 0, f: ORANGE }); merges.push(`C${f.length}:E${f.length}`); } }
       sheets.push({ name: 'للمراجعة', rows: f, widths: [30, 26, 52, 34, 34], rtl: true, head: -1, filter: false, heights, merges, freeze: { r: 1, c: 0 }, grid: false, wide: true });

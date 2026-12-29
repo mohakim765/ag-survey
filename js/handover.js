@@ -47,7 +47,7 @@
       may: (u, k) => !!u && !gone(u) && !!S.users[u] && root.PERM.canWrite(root.PERM.rankOf(S.users[u], adminU()), k) };
   }
   const who = u => { const A = X(), S = A.S; return F().sender(S.users[u], { gone: !!(S.gone && S.gone[A.L.uhash(u)]), locked: root.RULES.lockActive(S.locks && S.locks[u], Date.now()), admin: adminU() }); };
-  const join = () => { const mine = F().cleared(X().S.audit), side = (k, x) => ({ t: x.t, d: x.d, cl: x.own ? F().clearedOf(mine, k) : x.cl }); return (k, a, b) => F().join(k, side(k, a), side(k, b)); };
+  const join = () => { const mine = F().cleared(X().S.audit), side = (k, x) => Object.assign({}, x, { cl: x.own ? F().clearedOf(mine, k) : x.cl }, x.own ? { gone: root.REPO.goneIn(k, x.d) } : {}); return (k, a, b, base) => F().meet(k, side(k, a), side(k, b), base); };
   function look(name, text) {
     const r = F().read(text); if (r.err) return { name, err: r.err };
     const w = who(r.file.by.u); if (w === 'gone' || w === 'wait' || w === 'lock') return { name, file: r.file, who: w, err: w };
@@ -94,6 +94,7 @@
       const by = new Map(chk.take.map(c => [c.k, c])); for (const k of r.put) all.set(k, by.get(k)); for (const k of r.older) older.add(k); for (const k of r.joined) joined.add(k);
       if (r.put.length) root.REPO.audit('hand', nameOf(x.file), 'استلام ملف قرايات', '', `دخل ${r.put.length} من ${x.file.recs.length} (ملف ${A.L.stamp(x.file.at)})`, today());
     }
+    root.REPO.field.endTwins([...all.keys()].filter(k => k.startsWith('e|')).map(k => k.slice(2)));   // (one stop written on two phones, ended on one of them)
     const nm = id => (A.WBY[id] || {}).n || id, label = k => { const p = k.split('|'); return p[0] === 'r' || p[0] === 'c' ? nm(p[2]) : ''; }, names = s => [...new Set([...s].map(label).filter(Boolean))];
     const clash = F().clashes(S.dt, [...all.keys()].filter(k => k.startsWith('e|')).map(k => k.slice(2))).map(nm);
     A.save(); return { n: all.size, count: F().count([...all.values()]), from: [...new Set(from)], older: names(older), joined: names(joined), clash };
@@ -104,7 +105,7 @@
     if (r.joined.length) h += `<p class="mute">فيه أرقام اتكتبت على الموبايلين لنفس البير، فاتجمعت مع بعض، والرقم الأحدث هو اللي فضل: <bdi dir="ltr">${esc(few(r.joined))}</bdi></p>`;
     if (r.older.length) h += `<p class="mute">عندك أحدث، ففضل اللي عندك: <bdi dir="ltr">${esc(few(r.older))}</bdi></p>`;
     if (r.clash.length) h += warn(`آبار متسجل ليها وقفتين في نفس الوقت من موبايلين: <bdi dir="ltr">${esc(few(r.clash))}</bdi>. الساعات بتتحسب مرة واحدة، بس راجع السبب وامسح الزيادة.`);
-    A.modal(h + '<p style="margin-top:10px">الميل والأفوسيت دلوقتي بيطلعوا بالقرايات دي. ولما النت يرجع كله بيتبعت لوحده، ومفيش حاجة بتتكرر.</p><div class="btns" style="margin-top:14px"><button class="btn pen" data-act="mclose">تمام</button></div>');
+    A.modal(h + '<p style="margin-top:10px">الميل والأفوزيت دلوقتي بيطلعوا بالقرايات دي. ولما النت يرجع كله بيتبعت لوحده، ومفيش حاجة بتتكرر.</p><div class="btns" style="margin-top:14px"><button class="btn pen" data-act="mclose">تمام</button></div>');
   }
 
   // ---------------- the tab «النت قاطع» of the settings ----------------
@@ -112,7 +113,7 @@
   function card() {
     const A = X(), eng = A.canPlan(), sh = A.ic('share');
     return `<div class="card"><h3 style="margin:0 0 6px">${eng ? 'القرايات من موبايل لموبايل' : 'ابعت قراياتك من غير نت'}</h3>` + (eng
-      ? `<p class="mute" style="margin:0 0 10px">كل فني يبعتلك ملف قراياته وهو جنبك بـ Quick Share أو البلوتوث، من غير نت. افتح الملفات من هنا، والميل والأفوسيت يطلعوا بيها.</p>
+      ? `<p class="mute" style="margin:0 0 10px">كل فني يبعتلك ملف قراياته وهو جنبك بـ Quick Share أو البلوتوث، من غير نت. افتح الملفات من هنا، والميل والأفوزيت يطلعوا بيها.</p>
         <button class="btn pen wide" data-act="hopen">${A.ic('dl')} استلم ملف قرايات</button><input type="file" id="hfile" multiple hidden>
         <button class="btn wide" style="margin-top:8px" data-act="hsend">${sh} ابعت ملف بالقرايات اللي عندي</button>`
       : `<p class="mute" style="margin:0 0 10px">ابعت قراياتك في ملف صغير لموبايل المهندس وهو جنبك، من غير نت. دوس الزرار واختار Quick Share أو البلوتوث.</p>
