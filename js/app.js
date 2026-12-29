@@ -1,7 +1,7 @@
 /* AG Survey (سيرفاي الآبار) — UI. Offline-first; all data stays on the phone until the sync step is added. */
 (function () {
   'use strict';
-  const L = window.L, SEED = window.SEED, VERSION = '0.6.74';
+  const L = window.L, SEED = window.SEED, VERSION = '0.6.76';
   const $ = s => document.querySelector(s);
   const app = $('#app'), formEl = $('#form'), modalEl = $('#modal'), toastEl = $('#toast');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -570,6 +570,11 @@
     return h + `<div id="wlist">${areaWellsList(a, d)}</div>`;
   }
   // the wells under the search box: typing redraws only this part, so the box and the phone's keyboard are left alone
+  // the wells of one type as the technicians go to them, where the owner gave an order (SEED.ord: { area: { type: [a well's id, or its name when it was added in the app] } }); the others after them, by name
+  function byOrder(aid, t, ws) {
+    const key = n => String(n || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), l = ((SEED.ord || {})[aid] || {})[t] || [], at = w => { const i = l.findIndex(x => x === w.id || key(x) === key(w.n)); return i < 0 ? l.length : i; };
+    return ws.sort((x, y) => at(x) - at(y) || L.natural(x.n, y.n));
+  }
   function areaWellsList(a, d) {
     const mode = S.ui.mode || 'type', match = wellMatch(V.q); let h = '';
     const list = WELLS.filter(w => w.a === a.id && !w.hid && match(w));
@@ -581,7 +586,7 @@
       if (have.length > 1) h += `<div class="tfbar">${[[null, 'الكل']].concat(have.map(t => [t, t])).map(([t, l]) => `<button class="tfb${t === tf ? ' on' : ''}${t ? ' t-' + t : ''}" data-act="tf" data-v="${t || ''}">${l}</button>`).join('')}</div>`;
       for (const t of L.TYPE_ORDER) {
         if (tf && t !== tf) continue;
-        const ws = list.filter(w => w.t === t).sort((x, y) => L.natural(x.n, y.n)); if (!ws.length) continue;
+        const ws = byOrder(a.id, t, list.filter(w => w.t === t)); if (!ws.length) continue;
         const dn = ws.filter(w => wellState(w, d).done).length;
         h += `<section class="sec ts-${t}"><h3><span class="th">${tchip(t)}${TYPE_AR[t] !== t ? ' ' + esc(TYPE_AR[t]) : ''}</span> <small>${dn}/${ws.length}</small></h3>${ws.map(w => wellRow(w, d)).join('')}</section>`;
       }
@@ -648,12 +653,14 @@
   function areaMap(a, d) {
     if (!MAPV || MAPV.a !== a.id) { const b = FMAP.areaBox(a.id) || FMAP.allBox(); MAPV = b ? { a: a.id, b, z: 1, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2 } : null; }
     if (!MAPV) return '<p class="empty">مفيش إحداثيات للآبار دي</p>';
-    return `<div class="search"><input id="mq" placeholder="روح لبير في أي منطقة" value="${esc(V.mq || '')}" autocomplete="off" dir="ltr"></div><div id="mres"></div><div class="mapw"><div id="map">${mapSvg(a, d)}</div><div class="mapbtns"><button class="ib2" data-act="mz" data-v="1" aria-label="تكبير">+</button><button class="ib2" data-act="mz" data-v="-1" aria-label="تصغير">−</button><button class="ib2" data-act="mme" aria-label="مكاني">◎</button><button class="ib2 meas ${MAPV.meas ? 'on' : ''}" data-act="mmeas" aria-label="المسافة من مكاني لبير، أو بين بيرين">📏</button><button class="ib2" data-act="mfit" aria-label="الفيلد كله، أو المنطقة">⤢</button><button class="ib2 north" data-act="mnorth" aria-label="الشمال لفوق"><span id="ncomp" style="transform:rotate(${MAPV.rot || 0}deg)">N</span></button></div></div>
+    return `<div class="search"><input id="mq" placeholder="روح لبير في أي منطقة" value="${esc(V.mq || '')}" autocomplete="off" dir="ltr"></div><div id="mres"></div><div class="mapw"><div id="map"><canvas id="msat" aria-hidden="true"></canvas>${mapSvg(a, d)}</div><div class="mapbtns"><button class="ib2" data-act="mz" data-v="1" aria-label="تكبير">+</button><button class="ib2" data-act="mz" data-v="-1" aria-label="تصغير">−</button><button class="ib2" data-act="mme" aria-label="مكاني">◎</button><button class="ib2 meas ${MAPV.meas ? 'on' : ''}" data-act="mmeas" aria-label="المسافة من مكاني لبير، أو بين بيرين">📏</button><button class="ib2" data-act="mfit" aria-label="الفيلد كله، أو المنطقة">⤢</button><button class="ib2 north" data-act="mnorth" aria-label="الشمال لفوق"><span id="ncomp" style="transform:rotate(${MAPV.rot || 0}deg)">N</span></button></div></div>
       <div id="mapinfo">${mapInfo(a, d)}</div>`;
   }
-  // the zoom that shows a box whole; the furthest he may zoom out (a little more than the whole field)
+  // the zoom that shows a box whole
   function zoomOf(b) { const u = mapScale().base / MAPV.z, k = Math.cos((b[1] + b[3]) / 2 * Math.PI / 180); return Math.min(1000 / ((b[2] - b[0]) * k), 1000 / (b[3] - b[1])) / u; }
-  const zClamp = z => { const b = FMAP.allBox(); return Math.max(Math.min(0.5, b ? zoomOf(b) * 0.7 : 0.5), Math.min(40, z)); };
+  // how near and how far: from 100 m across (two wells of one pad stand apart) to three times the whole field
+  const mapKm = () => 110900 / mapScale().base, zKm = km => MAPV.z * mapKm() / km;   // the ground across the picture, km; the zoom that shows that much
+  const zClamp = z => { const b = FMAP.allBox(); return Math.max(Math.min(0.5, b ? zoomOf(b) / 3 : 0.5), Math.min(zKm(0.1), z)); };
   const showBox = b => { MAPV.z = zClamp(zoomOf(b)); MAPV.cx = (b[0] + b[2]) / 2; MAPV.cy = (b[1] + b[3]) / 2; };
   // the whole field; when that is what is on the screen, the area
   function mapFit() { const b = FMAP.allBox(), all = b && zClamp(zoomOf(b)), on = b && Math.abs(MAPV.z / all - 1) < 0.001 && Math.abs(MAPV.cx - (b[0] + b[2]) / 2) < 1e-6; MAPV.rot = 0; showBox(on || !b ? MAPV.b : b); }
@@ -670,21 +677,29 @@
     const { k, base } = mapScale(), th = (MAPV.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
     return ll => { const x = (ll[0] - MAPV.cx) * k * base, y = -(ll[1] - MAPV.cy) * base; return [500 + x * c - y * sn, 500 + x * sn + y * c]; };
   }
+  let LBL = null;   // the names' places: worked out once for a zoom and a turn, so that they stay still while the map is moved
+  function mapNames(l, km, key) {
+    if (km > 40 || MAPV.z < 0.6) return {}; const k = [MAPV.z.toFixed(4), (MAPV.rot || 0).toFixed(1), key].join(); if (LBL && LBL.k === k && LBL.W === WELLS) return LBL.o;
+    const f = FMAP.nameSize(km), pr = mapProj(), o = FMAP.labels(l.map(q => { const p = pr(q.ll); return { id: q.id, x: p[0], y: p[1], r: q.r, n: q.n, p: q.p, f: q.g ? f * 0.86 : f }; })); LBL = { k, W: WELLS, o }; return o;
+  }
   function mapContent(a, d) {
-    const pr = mapProj(); let g = '';
-    for (const r of SEED.roads || []) g += `<polyline points="${r.map(p => pr(p).map(v => v.toFixed(1)).join(',')).join(' ')}" class="road"/>`;
-    const two = MAPV.meas && MAPV.mode === 'two' ? (MAPV.two || []).map(FMAP.point).filter(Boolean) : [], out = ([x, y]) => x < -60 || x > 1060 || y < -60 || y > 1060, far = MAPV.z < 0.6, sel = two.length ? '' : MAPV.sel;
-    for (const r of FMAP.refs()) { const p = pr(r.ll); if (out(p)) continue; const [x, y] = p.map(v => +v.toFixed(1)), on = sel === r.id; g += `<g class="rpt${on ? ' sel' : ''}" data-act="mw" data-w="${esc(r.id)}"><circle cx="${x}" cy="${y}" r="${on ? 15 : far ? 6 : 9}"/>${MAPV.z >= 3 || on ? `<text x="${x + 20}" y="${y + 7}">${esc(r.n)}</text>` : ''}</g>`; }
-    // the other areas' wells under his own, the one he picked over them all (a hidden well is on the map only while it is the one he went to)
-    const lay = w => w.id === sel ? 2 : w.a === a.id ? 1 : 0;
-    for (const w of WELLS.filter(x => FMAP.onMap(x) || (x.ll && (x.id === sel || two.some(t => t.id === x.id)))).sort((x, y) => lay(x) - lay(y))) {
-      const [x, y] = pr(w.ll); if (out([x, y])) continue; const s = wellState(w, d), on = w.id === sel, own = w.a === a.id;
-      g += `<g class="wpt t-${w.t}${s.done ? ' done' : ''}${s.open ? ' down' : ''}${own ? '' : ' far'}" data-act="mw" data-w="${w.id}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${on ? 20 : far ? 9 : own ? 16 : 13}"/>${MAPV.z >= 1.5 || on ? `<text x="${(x + 24).toFixed(1)}" y="${(y + 7).toFixed(1)}">${esc(w.n)}</text>` : ''}</g>`;
+    const pr = mapProj(), km = mapKm(), far = MAPV.z < 0.6, two = MAPV.meas && MAPV.mode === 'two' ? (MAPV.two || []).map(FMAP.point).filter(Boolean) : [], pair = id => two.some(t => t.id === id), out = ([x, y]) => x < -60 || x > 1060 || y < -60 || y > 1060, sel = two.length ? '' : MAPV.sel; let g = '';
+    for (const r of SEED.roads || []) { let run = [], q = null; const end = () => { if (run.length > 1) g += `<polyline points="${run.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" class="road"/>`; run = []; }; for (const l of r) { const p = pr(l); if (q && Math.max(q[0], p[0]) > -20 && Math.min(q[0], p[0]) < 1020 && Math.max(q[1], p[1]) > -20 && Math.min(q[1], p[1]) < 1020) { if (!run.length) run.push(q); run.push(p); } else end(); q = p; } end(); }   // (only the parts that cross the picture)
+    // the grey points, the other areas' wells over them, then his own, the one he picked over them all (a hidden well is one of the wells only while it is the one he went to)
+    const own = w => w.a === a.id, lay = w => w.id === sel ? 2 : own(w) ? 1 : 0, ws = WELLS.filter(x => FMAP.onMap(x) || (x.ll && (x.id === sel || pair(x.id)))).sort((x, y) => lay(x) - lay(y)), rs = FMAP.refs().filter(r => !(r.w && (sel === r.id || pair(r.id))));
+    const fs = FMAP.nameSize(km), big = far ? 1 : Math.max(1, Math.min(1.45, fs / 32)), R = w => far ? (w.id === sel ? 20 : 9) : (w.id === sel ? 20 : own(w) ? 16 : 13) * big, Q = r => far ? (sel === r.id ? 15 : 6) : (sel === r.id ? 15 : 9) * big, at = mapNames(ws.map(w => ({ id: w.id, ll: w.ll, n: w.n, r: pair(w.id) ? 24 : R(w), p: w.id === sel || pair(w.id) ? 0 : own(w) ? 1 : 2 })).concat(rs.map(r => ({ id: r.id, ll: r.ll, n: r.n, r: pair(r.id) ? 24 : Q(r), p: r.id === sel || pair(r.id) ? 0 : 3, g: 1 }))), km, [a.id, sel, two.map(t => t.id).join('+'), rs.length].join());
+    const nm = (id, n, x, y, f, on) => { const o = at[id] || (on ? [26, 0, 'start'] : null); return o && !pair(id) ? `<text x="${(x + o[0]).toFixed(1)}" y="${(y + o[1] + f * 0.34).toFixed(1)}" style="font-size:${f.toFixed(1)}px;text-anchor:${o[2]};stroke-width:${(f / 5).toFixed(1)}px">${esc(n)}</text>` : ''; };
+    let grey = '', pts = '';   // (far off they are one shape: a tap beside a point finds it all the same)
+    for (const r of rs) { const p = pr(r.ll); if (out(p)) continue; if (far && sel !== r.id) { grey += `M${(p[0] - 6).toFixed(1)} ${p[1].toFixed(1)}a6 6 0 1 0 12 0a6 6 0 1 0 -12 0`; continue; } const [x, y] = p, on = sel === r.id; pts += `<g class="rpt${on ? ' sel' : ''}" data-act="mw" data-w="${esc(r.id)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Q(r).toFixed(1)}"/>${nm(r.id, r.n, x, y, fs * 0.86, on)}</g>`; }
+    g += (grey ? `<path class="rps" d="${grey}"/>` : '') + pts;
+    for (const w of ws) {
+      const [x, y] = pr(w.ll); if (out([x, y])) continue; const s = wellState(w, d);
+      g += `<g class="wpt t-${w.t}${s.done ? ' done' : ''}${s.open ? ' down' : ''}${own(w) ? '' : ' far'}" data-act="mw" data-w="${w.id}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${R(w).toFixed(1)}"/>${nm(w.id, w.n, x, y, fs, w.id === sel)}</g>`;
     }
     if (far) g += FMAP.names(a.id, pr);
     if (two.length) {
       const q = two.map(t => pr(t.ll)); if (q[1]) { g += `<line x1="${q[0][0].toFixed(1)}" y1="${q[0][1].toFixed(1)}" x2="${q[1][0].toFixed(1)}" y2="${q[1][1].toFixed(1)}" class="mline"/>`; const mx = (q[0][0] + q[1][0]) / 2, my = (q[0][1] + q[1][1]) / 2; if (Math.abs(mx) < 3000 && Math.abs(my) < 3000) g += `<text x="${mx.toFixed(1)}" y="${(my - 20).toFixed(1)}" class="mlab">${fmtDist(L.dist(two[0].ll, two[1].ll))}</text>`; }
-      two.forEach((t, i) => { const [x, y] = q[i].map(v => +v.toFixed(1)); if (!out([x, y])) g += `<g class="tw2"><circle cx="${x}" cy="${y}" r="24"/><text x="${x}" y="${y + 9}">${i + 1}</text><text x="${x}" y="${y + 56}" class="tw3">${esc(t.n)}</text></g>`; });
+      two.forEach((t, i) => { const [x, y] = q[i].map(v => +v.toFixed(1)); if (!out([x, y])) g += `<g class="tw2"><circle cx="${x}" cy="${y}" r="24"/><text x="${x}" y="${y + 9}">${i + 1}</text><text x="${(x + (at[t.id] || [0, 0])[0]).toFixed(1)}" y="${(y + (at[t.id] ? at[t.id][1] : 24 + fs * 0.4 + 6) + fs * 0.34).toFixed(1)}" class="tw3" style="font-size:${fs.toFixed(1)}px;text-anchor:${at[t.id] ? at[t.id][2] : 'middle'}">${esc(t.n)}</text></g>`; });
     }
     const mw = measWell();
     if (mw) { // arrow from me to the well, with the distance in the middle
@@ -702,9 +717,9 @@
   function fitMeToWell(w) { // show me and the well together
     if (!MAPV || !POS || !POS.ll || !w.ll || farKm()) return;
     const { k, base } = mapScale(), b1 = base / MAPV.z, span = Math.max(Math.abs(w.ll[0] - POS.ll[0]) * k, Math.abs(w.ll[1] - POS.ll[1])) * b1;
-    MAPV.cx = (w.ll[0] + POS.ll[0]) / 2; MAPV.cy = (w.ll[1] + POS.ll[1]) / 2; MAPV.z = zClamp(Math.min(12, 650 / Math.max(span, 1)));
+    MAPV.cx = (w.ll[0] + POS.ll[0]) / 2; MAPV.cy = (w.ll[1] + POS.ll[1]) / 2; MAPV.z = zClamp(Math.min(zKm(0.5), 650 / Math.max(span, 1e-6)));
   }
-  function fitTwo(p, q) { const b1 = mapScale().base / MAPV.z, k = Math.cos((p.ll[1] + q.ll[1]) / 2 * Math.PI / 180), span = Math.max(Math.abs(p.ll[0] - q.ll[0]) * k, Math.abs(p.ll[1] - q.ll[1])) * b1; MAPV.z = zClamp(Math.min(12, 560 / Math.max(span, 1))); keepAnchor([(p.ll[0] + q.ll[0]) / 2, (p.ll[1] + q.ll[1]) / 2], [575, 500]); }   // (a little to the right: the buttons are on the left)
+  function fitTwo(p, q) { const b1 = mapScale().base / MAPV.z, k = Math.cos((p.ll[1] + q.ll[1]) / 2 * Math.PI / 180), span = Math.max(Math.abs(p.ll[0] - q.ll[0]) * k, Math.abs(p.ll[1] - q.ll[1])) * b1; MAPV.z = zClamp(560 / Math.max(span, 1e-6)); keepAnchor([(p.ll[0] + q.ll[0]) / 2, (p.ll[1] + q.ll[1]) / 2], [575, 500]); }   // (a little to the right: the buttons are on the left)
   // a point he tapped on the map, or went to from the search (go: the map moves to it)
   function mapPick(id, go) {
     const p = MAPV && FMAP.point(id); if (!p) return; let mid = !!MAPV.meas;
@@ -729,7 +744,7 @@
     }
     const P = MAPV.sel && FMAP.point(MAPV.sel), dst = P && POS && POS.ll ? fmtDist(L.dist(POS.ll, P.ll)) : null;
     if (P && P.w) h += awayBit(P.w, d) + `<section class="sec"><h3>${esc(P.n)} <small>${esc(TYPE_AR[P.w.t])}</small></h3>${wellRow(P.w, d, { chip: 1, area: P.w.a !== a.id, dist: dst })}</section>`;
-    else if (P) h += `<section class="sec"><h3><bdi dir="ltr">${esc(P.n)}</bdi> <small>من ملف KML</small></h3><div class="pbody">${dst ? `<b>على بعد ${dst} ${arrow(L.bearing(POS.ll, P.ll))}</b><br>` : ''}<span class="mute">للمكان بس: مالوش قراية ولا بيتحسب ناقص<br><bdi dir="ltr">${P.ll[1].toFixed(5)}, ${P.ll[0].toFixed(5)}</bdi></span></div></section>`;
+    else if (P) h += `<section class="sec"><h3><bdi dir="ltr">${esc(P.n)}</bdi> <small>من ملف النقط</small></h3><div class="pbody">${dst ? `<b>على بعد ${dst} ${arrow(L.bearing(POS.ll, P.ll))}</b><br>` : ''}<span class="mute">للمكان بس: مالوش قراية ولا بيتحسب ناقص<br><bdi dir="ltr">${P.ll[1].toFixed(5)}, ${P.ll[0].toFixed(5)}</bdi></span></div></section>`;
     const km = farKm();
     if (POS && POS.ll && km) h += `<div class="banner" style="margin-top:10px">مكانك اتحدد، بس انت على بعد ${km} كم من أقرب بير، فالخريطة فاضلة على الآبار. لما توصل الفيلد هتلاقي نفسك على الخريطة وأقرب آبار ليك.</div>`;
     else if (POS && POS.ll) {
@@ -740,9 +755,15 @@
   }
   const fmtDist = m => m < 1000 ? Math.round(m / 10) * 10 + ' م' : (m / 1000).toFixed(1) + ' كم';
   const arrow = b => ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][Math.round(b / 45) % 8];
+  // the satellite picture under the drawing, in the same place and turn (mapsat.js; without it the map is the plain one)
+  function drawSat() {
+    const cv = $('#msat'); if (!window.MSAT) return; if (!cv || !MAPV) return MSAT.rest(); MSAT.start(drawSat);
+    const { k, base } = mapScale(), on = MSAT.draw(cv, { cx: MAPV.cx, cy: MAPV.cy, sx: k * base, sy: base, rot: MAPV.rot || 0, km: mapKm() }, !!window.THEME && THEME.get() === 'dark'), w = cv.closest('.mapw');
+    if (w && w.classList.contains('sat') !== on) { w.classList.toggle('sat', on); if (on && !w.querySelector('.satn')) w.insertAdjacentHTML('beforeend', `<span class="satn" dir="ltr">${esc(MSAT.note())}</span>`); }
+  }
   function drawMapOnly(noInfo) {
     const svg = $('#map svg.map'), i = $('#mapinfo'), a = areaOf(V.a); if (!svg || !a || !MAPV) return;
-    svg.innerHTML = mapContent(a, viewDay()); const n = $('#ncomp'); if (n) n.style.transform = `rotate(${MAPV.rot || 0}deg)`;
+    drawSat(); svg.innerHTML = mapContent(a, viewDay()); const n = $('#ncomp'); if (n) n.style.transform = `rotate(${MAPV.rot || 0}deg)`;
     if (i && !noInfo) i.innerHTML = mapInfo(a, viewDay());
   }
   const ptAr = hd => { const m = /^Point (\d+)$/.exec(hd || ''); return m ? 'النقطة ' + m[1] : ''; };   // «Point 11» is «النقطة 11» on the phone
@@ -1336,7 +1357,7 @@
     h += statusHtml(w, ro);
     if (canWells()) h += `<button class="linkbtn" data-act="wedit" data-w="${w.id}">✎ بيانات البير: النوع، التارجت، الفاكتور، يظهر ولا لأ، المولد، الكيميكال</button>`;
     if (w.hid && !w.int && !canWells()) h += '<div class="banner">البير ده مش في قايمة المنطقة. اللي هتكتبه بيتحفظ عادي، والمهندس هيتسأل يظهره ولا لأ.</div>';
-    else if (w.hid && !w.int) h += '<div class="banner">البير ده مخفي عن الفنيين: بيلاقوه بالبحث بس. تقدر تظهره من «بيانات البير».</div>';
+    else if (w.hid && !w.int) h += '<div class="banner">البير ده مخفي عن الفنيين: بيلاقوه بالبحث أو على الخريطة بس. تقدر تظهره من «بيانات البير».</div>';
     if (w.t === 'GL') h += `<div class="banner info">العداد: <b><bdi dir="ltr">${esc(L.meterName(w.m) || (w.k > 0 ? 'Orifice' : '—'))}</bdi></b>${w.k > 0 ? ` · Factor ${w.k}` : w.disc ? '' : ' · قراية مباشرة'}${w.tg ? ` · التارجت ${w.tg}` : ''}</div>`;
     if (w.disc) h += `<div class="banner">السكانر مفصول (Disconnected). قراية الجاز مش إجبارية، اكتب اللي حصل في الكومنت.</div>`;
     const rq = w.int || isShut(w, d) ? [] : L.reqFields(w, S.cfg);
@@ -2028,7 +2049,7 @@
       <label class="lab" ${pre ? 'style="margin-top:10px"' : ''}>اسم البير</label><input class="in" id="nwn" dir="ltr" autocapitalize="characters" autocomplete="off" placeholder="AG-160" value="${esc(pre ? pre.n : '')}">
       <label class="lab" style="margin-top:10px">النوع${pre && !pre.t ? ' <em class="mute">(التقرير مقالش، اختاره)</em>' : ''}</label><select class="in" id="nwt">${pre && !pre.t ? '<option value="">اختار النوع…</option>' : ''}${L.TYPE_ORDER.map(t => `<option value="${t}" ${pre && pre.t === t ? 'selected' : ''}>${t === 'GL' ? 'Gas Lift' : t}</option>`).join('')}</select><div id="nwx"></div>
       <label class="lab" style="margin-top:10px">ييجي بعد أنهي بير في ترتيب الطريق</label><div id="nwr">${aid ? nwRoute(aid) : '<p class="mute" style="margin:4px 0">اختار المنطقة الأول.</p>'}</div>
-      <label class="lab" style="margin-top:10px">الإحداثيات <em class="mute">(اختياري، عشان يظهر على الخريطة)</em></label><input class="in" id="nwll" dir="ltr" autocomplete="off" placeholder="29.79138, 28.55316">
+      <label class="lab" style="margin-top:10px">الإحداثيات <em class="mute">(اختياري، عشان يظهر على الخريطة)</em></label><input class="in" id="nwll" dir="ltr" autocomplete="off" placeholder="30.12345, 28.12345">
       <p class="mute" style="margin:4px 0 0">خط العرض وبعده خط الطول، زي ما بتطلع من خرايط جوجل.</p>
       <div class="btns" style="margin-top:14px"><button class="btn" data-act="mclose">إلغاء</button><button class="btn pen" data-act="nwellok">إضافة</button></div>`);
     nwType(); $('#nwt').onchange = nwType;
@@ -2054,7 +2075,7 @@
     if (!t) return toast('اختار نوع البير');
     const key = x => String(x || '').toUpperCase().replace(/[\s_-]/g, ''), dup = WELLS.find(w => key(w.n) === key(n) || (w.p && key(w.p) === key(n)));
     if (dup) return toast(`البير ده موجود في ${areaOf(dup.a).n}${dup.hid ? ' (مخفي، تقدر تظهره)' : ''}`);
-    const ll = parseLL($('#nwll').value); if (ll === false) return toast('الإحداثيات: خط العرض وبعده خط الطول، زي 29.79138, 28.55316');
+    const ll = parseLL($('#nwll').value); if (ll === false) return toast('الإحداثيات: خط العرض وبعده خط الطول، زي 30.12345, 28.12345');
     const num = id => { const el = $('#' + id); return el ? L.toNum(L.normNum(el.value, t === 'GL')) : null; };
     const id = 'n-' + uid(), r = rAfter(aid, WP.sel[0] || '__first', null), o = Math.max(9000, ...WELLS.filter(w => w.a === aid).map(w => w.o || 0)) + 10;
     const w = { id, n, a: aid, t, sec: L.TYPES[t].n, o, r };
@@ -2102,7 +2123,7 @@
     if (isPending(me())) { stopGeo(); WAITING = true; app.innerHTML = vWait(); return; }
     if (!(V.v === 'area' && (V.tab || 'wells') === 'wells' && S.ui.mode === 'map')) stopGeo();
     const v = V.v;
-    app.innerHTML = viewHtml(v);
+    app.innerHTML = viewHtml(v); drawSat();
     if (v === 'pmail') pmFit(); else if (v === 'users' && isAdmin()) USERS.drawn();
   }
   let WAITING = false; // the waiting screen of a new account was shown
@@ -2195,7 +2216,7 @@
       case 'mmode': if (MAPV && MAPV.meas && (MAPV.mode || 'me') !== b.dataset.v) { MAPV.mode = b.dataset.v; if (MAPV.mode === 'two') MAPV.two = MAPV.sel ? [MAPV.sel] : []; else if (!POS || !POS.ll || POS.err) locate(false); drawMapOnly(); } return;
       case 'mw': return mapPick(b.dataset.w);
       case 'mgo': { const p = FMAP.point(b.dataset.w), q = $('#mq'), r = $('#mres'); if (!p) return; V.mq = p.n; if (q) { q.value = p.n; q.blur(); } if (r) r.innerHTML = ''; return mapPick(p.id, true); }
-      case 'mz': if (MAPV) { MAPV.z = zClamp(MAPV.z * (b.dataset.v === '1' ? 1.6 : 1 / 1.6)); drawMapOnly(); } return;
+      case 'mz': if (MAPV) { MAPV.z = zClamp(MAPV.z * (b.dataset.v === '1' ? 2 : 0.5)); drawMapOnly(); } return;
       case 'mnorth': if (MAPV) { MAPV.rot = 0; drawMapOnly(); } return;
       case 'mme': if (MAPV && POS && POS.ll && Date.now() - POS.t < 60000 && !POS.err) { centerOnMe(); drawMapOnly(); } else { toast('بيدوّر على مكانك…'); locate(false); } return;
       case 'mfit': if (MAPV) { mapFit(); drawMapOnly(); } return;
@@ -2458,7 +2479,7 @@
   // a finger beside a point (they are small on the whole field): the nearest one, within the width of a finger
   document.addEventListener('click', e => {
     if (!MAPV || !e.target.closest || !e.target.closest('svg.map') || e.target.closest('[data-act]')) return; const p = svgPt(e); if (!p) return; const pr = mapProj(); let id = '', best = 55;
-    for (const x of WELLS.filter(FMAP.onMap).concat(FMAP.refs())) { const [a, b] = pr(x.ll), m = Math.hypot(a - p[0], b - p[1]) + (x.t ? 0 : 6); if (m < best) { best = m; id = x.id; } } if (id) mapPick(id);
+    for (const x of WELLS.filter(FMAP.onMap).concat(FMAP.refs())) { const [a, b] = pr(x.ll), m = Math.hypot(a - p[0], b - p[1]) + (x.t ? 0 : 20); if (m < best) { best = m; id = x.id; } } if (id) mapPick(id);
   });
   document.addEventListener('wheel', e => { if (!MAPV || !e.target.closest('svg.map')) return; e.preventDefault(); const p = svgPt(e), an = mapInv(p[0], p[1]); MAPV.z = zClamp(MAPV.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2)); keepAnchor(an, p); redraw(); }, { passive: false });
   // the manifold drawing: one finger moves it (past its edge the page moves), two fingers zoom it in and out around them
@@ -2777,7 +2798,7 @@
     // forget "seen" marks of plan items older than a few days
     { const keep = new Set(); for (let i = 0; i < 4; i++) for (const a of SEED.areas) for (const x of planItems(L.addDays(curDay(), -i), a.id)) keep.add(x.it.id);
       for (const m of ['seen', 'alerted']) if (S.ui[m]) for (const id in S.ui[m]) if (!keep.has(id)) delete S.ui[m][id]; }
-    rebuildWells(); render(); if (window.LIVE) LIVE.ready(VERSION); setTimeout(checkAlerts, 1500); setTimeout(pushInit, 2500);
+    rebuildWells(); render(); if (window.LIVE) LIVE.ready(VERSION); setTimeout(checkAlerts, 1500); if (window.MSAT) setTimeout(() => MSAT.keep().catch(() => { }), 2000); setTimeout(pushInit, 2500);
     setTimeout(() => { const B = BG(); if (B && !updOn()) try { const p = typeof B.updClean === 'function' && B.updClean(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }, 4000);   // the update is installed: its file goes
     if (me() && (isAdmin() || me().role === 'eng')) publishSeed();
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installEvt = e; if (V.v === 'home' && !FM) render(); });

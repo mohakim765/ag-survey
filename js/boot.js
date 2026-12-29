@@ -37,7 +37,7 @@
   screen(link);
 
   function start() {
-    for (const f of ['lib', 'domain/perm', 'domain/rules', 'domain/handfile', 'domain/join', 'domain/people', 'data/keys', 'data/clock', 'data/store', 'data/gateway_sheet', 'data/gateway_supabase', 'data/repo', 'data/repo_field', 'data/repo_plan', 'data/repo_config', 'data/repo_accounts', 'data/repo_join', 'data/records', 'xlsx', 'xl', 'rep', 'pdf', 'avl', 'av', 'copymacro', 'avbook', 'repfill', 'pmail', 'repday', 'mfd', 'sync', 'wf', 'kmlx', 'meoh', 'pbox', 'avpage', 'pmcheck', 'mfpage', 'mffull', 'mflist', 'samples', 'fieldmap', 'handover', 'dayfiles', 'help', 'users', 'reports', 'admx', 'live', 'app']) { const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false; document.body.appendChild(s); }
+    for (const f of ['lib', 'domain/perm', 'domain/rules', 'domain/handfile', 'domain/join', 'domain/people', 'data/keys', 'data/clock', 'data/store', 'data/mapstore', 'data/gateway_sheet', 'data/gateway_supabase', 'data/repo', 'data/repo_field', 'data/repo_plan', 'data/repo_config', 'data/repo_accounts', 'data/repo_join', 'data/records', 'xlsx', 'xl', 'rep', 'pdf', 'avl', 'av', 'copymacro', 'avbook', 'repfill', 'pmail', 'repday', 'mfd', 'sync', 'wf', 'kmlx', 'meoh', 'pbox', 'avpage', 'pmcheck', 'mfpage', 'mffull', 'mflist', 'samples', 'fieldmap', 'mapsat', 'handover', 'dayfiles', 'help', 'users', 'reports', 'admx', 'live', 'app']) { const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false; document.body.appendChild(s); }
   }
   function shell(body) {
     app.innerHTML = `<main class="wrap"><img class="logoimg" src="img/icon-192.png" alt=""><h1 class="center" style="margin:0" dir="ltr">AG Survey</h1>${body}

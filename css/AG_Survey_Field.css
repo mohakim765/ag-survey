@@ -207,7 +207,7 @@ body {font-family:Roboto,'Noto Sans Arabic','DejaVu Sans',Arial,sans-serif;}
 svg.map {direction:ltr;}
 svg.map .mlab,svg.map .aln {direction:rtl;}
 svg.map .wpt.far {opacity:.82;}
-svg.map .rpt circle {fill:#8b9390;stroke:#fff;stroke-width:3;}
+svg.map .rpt circle,svg.map .rps {fill:#8b9390;stroke:#fff;stroke-width:3;}
 svg.map .rpt.sel circle {fill:#4b5563;}
 svg.map .rpt text {font:600 22px system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--paper);stroke-width:5px;}
 svg.map .aln {font:800 34px system-ui,'Noto Sans Arabic',sans-serif;fill:var(--mute);text-anchor:middle;paint-order:stroke;stroke:#ece6d5;stroke-width:9px;pointer-events:none;}
@@ -395,3 +395,14 @@ svg.map .tw2 .tw3 {fill:#1d3a8a;font-size:28px;paint-order:stroke;stroke:#fff;st
 .search.avs1 {align-items:center;gap:6px;}
 .search.avs1 input {min-width:0;}
 .search.avs1 .btn {flex:none;padding:0 14px;}
+
+/* the satellite picture under the wells (mapsat.js): .sat while there is one on the screen */
+#map {position:relative;}
+#msat {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
+#map svg.map {position:relative;}
+.sat {background:#a08e6c;}
+.sat svg.map .road {stroke:#fff;stroke-width:3;opacity:.42;}
+.sat svg.map .wpt.far {opacity:1;}
+.sat svg.map .aln {stroke:#fbf6e9;}
+.satn {position:absolute;right:6px;bottom:4px;font:500 9.5px system-ui,sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;pointer-events:none;}
+@media (prefers-color-scheme:dark) {.sat svg.map .aln{stroke:#19292d;} .sat svg.map .road{stroke:#d8d2bd;}}
