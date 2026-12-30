@@ -20,7 +20,7 @@ const shift = t => t.hrs >= 18 ? '24 ساعة' : t.night ? 'ليل' : 'نهار'
 
 /* ---------- libraries, loaded when needed ---------- */
 const libs = {};
-const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=6c7f14c1', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
+const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=74ddbf79', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
 async function openBook(buf) {
   await lib('xlsx.full.min.js'); const o = { type: 'array', cellNF: true, cellDates: false };
   try { return XLSX.read(buf, o); } catch (e) {               // ملفات متحفوظة بطريقة ZIP مختلفة (شيتات سيجما)
@@ -82,7 +82,7 @@ async function rebuild(t) {
   let raw = S.raw.get(t.id); if (!raw && who(t.id).rev) { const r = await net.call('raw', { id: t.id }); if (r.ok) { raw = r.raw; S.raw.set(t.id, raw); } }
   if (!raw) throw new Error('قراءات الشيت مش موجودة. ارفع الشيت تاني');
   const e = t.edit, use = { ...raw, readings: raw.readings.map(r => e.skip && String(r.r) in e.skip ? { ...r, skip: e.skip[r.r] ? r.skip || 'اتشالت' : '' } : r) };
-  const b = E.build(use, { well: t.well, rows: await wellRows(t.well, t.id), date: t.date, unit: e.unit, type: e.type, zone: e.zone, system: e.system, ck: e.ck, csg: e.csg, chem: e.chem, set: e.set, lab: e.lab, off: e.off, final: e.final, run: e.run, comment: e.comment, remarks: e.remarks });
+  const b = E.build(use, { well: t.well, rows: await wellRows(t.well, t.id), date: t.date, unit: e.unit, type: e.type, zone: e.zone, system: e.system, ck: e.ck, csg: e.csg, chem: e.chem, set: e.set, lab: e.lab, off: e.off, final: e.final, run: e.run, event: e.event, comment: e.comment, remarks: e.remarks });
   t.unit = b.unit || ''; t.type = b.type; t.hrs = b.rows.reduce((n, r) => n + r.R, 0); t.lab = (e.lab || {}).state || 'ok';
   t.out = { rows: b.rows.map(r => { const o = { ...r }; delete o.set; return o; }), last: b.last ? b.last.row.d : '', src: b.src, chem: b.chem }; if (b.run && b.run.some(q => q.asked)) t.out.ask = 1;
   return { b, raw: use };
@@ -251,8 +251,16 @@ async function draw() {
         chem('h2s', 'H2S ppm', c.h2s, b.src.h2s), chem('co2', 'CO2 %', c.co2, b.src.co2), chem('mf', 'M.F', c.mf, b.src.mf), chem('api', 'API', c.api, b.src.api), chem('cl', 'CL ppm', isNum(c.cl) ? Math.round(c.cl) : c.cl, b.src.cl),
         b.type === 'SRP' && [chem('sam', 'SAM BF', b.sam.sam, b.src.sam), chem('rt', 'R.T %', b.sam.rt, b.src.rt || 'last'), chem('pf', 'P.F %', b.sam.pf, b.src.pf || b.src.sam)].flat())));
 
-  const text = (key, title, auto, note) => h('section', { class: 'sec' }, h('div', { class: 'head2' }, h('h2', {}, title), h('span', {}, ed[key] !== undefined && h('button', { class: 'lnk', onclick: () => change(e => { delete e[key]; }) }, 'رجّع نص البرنامج'), h('button', { class: 'lnk', onclick: () => copy($('t-' + key).value, 'النص اتنسخ') }, 'انسخ'))), note && h('p', { class: 'hint' }, note), h('textarea', { id: 't-' + key, rows: key === 'remarks' ? 14 : 5, value: ed[key] !== undefined ? ed[key] : auto, 'aria-label': title, onchange: e => change(q => { if (e.target.value === auto) delete q[key]; else q[key] = e.target.value; }) }));
-  const right = h('div', {}, text('remarks', 'Remarks وN.B', b.autoRemarks, last ? 'الـ Plan والأحداث والـ N.B من آخر تست. راجع معدل الحقن' : ''), text('comment', 'Comment', b.autoComment));
+  /* حدث قبل التست: مش مكتوب في الشيت. الأساسي Regular test */
+  const ev = ed.event || {}, evs = E.eventsFor(b.type), evNow = evs.find(q => q.k === ev.k) || (ev.k ? { k: ev.k, name: ev.t } : null), setEv = o => change(e => { e.event = { ...e.event, ...o }; });
+  const event = h('div', { class: 'grid evt' },
+    fld('ev-k', 'نوع التست', '', { cls: 'wide', v: ev.k || '', opts: [['', 'Regular test'], ...evs.map(q => [q.k, q.name]), ...(evNow && !evs.includes(evNow) ? [[evNow.k, evNow.name]] : [])], set: async v => { const rows = v ? await wellRows(t.well, t.id) : []; change(e => { if (v) e.event = E.eventStart(v, rows, t.date); else delete e.event; }); } }),
+    evNow && fld('ev-n', 'رقم التست بعده', '', { v: String(ev.n || 0), opts: [['0', 'من غير رقم'], ...[1, 2, 3, 4, 5, 6].concat(ev.n > 6 ? [ev.n] : []).map(n => [String(n), E.nth(n) + ' test'])], set: v => setEv({ n: +v }) }),
+    evNow && fld('ev-t', 'الحدث بالظبط', ev.t || '', { text: 1, cls: 'full' + (ev.t ? '' : ' need'), sub: evNow.eg ? `مثال: ${ltr(evNow.eg)}` : '', set: v => setEv({ t: String(v).trim() }) }),
+    evNow && ed.remarks !== undefined && h('p', { class: 'hint full' }, 'النص تحت متعدل بالإيد، فالاختيار ده مش هيظهر فيه. دوس «رجّع نص البرنامج» عشان يتكتب'),
+    evNow && ev.k === 'wo' && h('p', { class: 'hint full' }, 'الـ Plan والـ N.B منقولين من قبل الـ W.O. راجعهم'));
+  const text = (key, title, auto, note, top) => h('section', { class: 'sec' }, h('div', { class: 'head2' }, h('h2', {}, title), h('span', {}, ed[key] !== undefined && h('button', { class: 'lnk', onclick: () => change(e => { delete e[key]; }) }, 'رجّع نص البرنامج'), h('button', { class: 'lnk', onclick: () => copy($('t-' + key).value, 'النص اتنسخ') }, 'انسخ'))), note && h('p', { class: 'hint' }, note), top, h('textarea', { id: 't-' + key, rows: key === 'remarks' ? 14 : 5, value: ed[key] !== undefined ? ed[key] : auto, 'aria-label': title, onchange: e => change(q => { if (e.target.value === auto) delete q[key]; else q[key] = e.target.value; }) }));
+  const right = h('div', {}, text('remarks', 'Remarks وN.B', b.autoRemarks, last ? 'الـ Plan والأحداث والـ N.B من آخر تست. راجع معدل الحقن' : '', event), text('comment', 'Comment', b.autoComment));
 
   const cols = [['whp', 'WHP'], ['sep', 'SEP'], ['liq', 'BFPD'], ['bsw', 'BS&W'], ['gas', 'Gas'], ['ig', 'IG'], ['us', 'US'], ['ds', 'DS'], ['hz', 'HZ'], ['amp', 'AMP'], ['pi', 'PI'], ['wht', 'WHT'], ['st', 'S.T'], ['oilt', 'Oil T']].filter(q => raw.map[q[0]] && raw.readings.some(r => r.v[q[0]] !== undefined));
   const inN = raw.readings.filter(r => !r.skip).length, keep = $('d-read') && $('d-read').open, keepL = $('d-log') && $('d-log').open;

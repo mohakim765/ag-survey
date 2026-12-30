@@ -443,7 +443,7 @@ function build(t, ctx) {
   for (const k of ['sam', 'rt', 'pf']) if (ctx.chem && k in ctx.chem) { sam[k] = ctx.chem[k]; src[k] = 'hand'; }
   const before = all.filter(r => r.d < date), comment = ctx.comment !== undefined ? ctx.comment : commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1, older: before, many: rows.length > 1 });
   ordered[0].W = comment; for (const r of ordered.slice(1)) r.W = type === 'ESP' ? `On ${r.M} HZ` : `On IG = ${igText(r.O)} MMSCFD`;
-  const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, unit, src, older: before });
+  const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, unit, src, older: before, event: ctx.event });
   ordered.forEach((r, i) => { r.X = i ? '' : (ctx.remarks !== undefined ? ctx.remarks : rem.text); });
   return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1, older: before, many: rows.length > 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, run, logged: all.filter(r => r.d === date) };
 }
@@ -530,24 +530,51 @@ function carried(last, older) {
   if (!P.nb) for (const r of older) if (r.X) { const q = splitRemarks(r.X); if (q.nb) { P.nb = q.nb; break; } }
   P.plan = tidy(P.plan); P.nb = tidy(P.nb); return P;
 }
+/* ---------- حدث قبل التست ----------
+   مش مكتوب في الشيت، فالأساسي Regular test والمهندس بيختار. الكلام من اللي بيتكتب فعلًا في Well Test، وبيتعدل بالإيد */
+const EVENTS = [
+  { k: 'wo', name: 'After W.O', t: 'W.O', re: /w\.?\/?o\b/i, eg: 'W.O "ESP upgrade"', fresh: 1 },
+  { k: 'n2', name: 'After kick off with N2', t: 'kick off with N2', re: /kick|\bn2\b/i, only: ['G.L', 'N.F'], fresh: 1 },
+  { k: 'batch', name: 'After batch treatment', t: 'performing CSG and TBG batch treatment', re: /batch/i, only: ['G.L'] },
+  { k: 'glv', name: 'After changing GLV', t: 'changing GLV', re: /glv/i, eg: 'changing GLV No. 2', only: ['G.L'] },
+  { k: 'wl', name: 'After W/L gauging', t: 'W/L gauging', re: /gaug/i, only: ['G.L', 'N.F'] },
+  { k: 'speed', name: 'After changing pump speed', t: 'changing pump speed', re: /speed|spm/i, eg: 'increasing pump speed F/ 3 T/ 4 SPM', only: ['SRP'] },
+  { k: 'divert', name: 'After diverting', t: 'diverting the well', re: /divert|switch/i, eg: 'diverting to Line F' },
+  { k: 'inj', name: 'After resuming water injection', t: 'resuming water injection', re: /injection/i, eg: 'resuming water injection on the offset WIW' },
+  { k: 'start', name: 'After re-starting the well', t: 're-starting the well', re: /start|re-?run/i },
+  { k: 'other', name: 'Other', t: '', eg: 'retrieving the C.V' }
+];
+const eventsFor = type => EVENTS.filter(e => !e.only || e.only.includes(type));
+const nth = n => n > 0 ? n + (['', 'st', 'nd', 'rd'][n] || 'th') : '';
+/* أول ما يختار الحدث: لو آخر تست كان 2nd test after نفس الحدث يبقى ده 3rd، غير كده 1st */
+function eventStart(k, rows, date) {
+  const e = EVENTS.find(q => q.k === k); if (!e) return null;
+  const last = (rows || []).filter(r => r.d < date && r.X)[0], b = last ? splitRemarks(last.X).body.replace(/\s+/g, ' ').replace(/\bfirst test\b/i, '1st test').replace(/\bsecond test\b/i, '2nd test').replace(/\bthird test\b/i, '3rd test') : '';
+  const m = e.re && /\b(\d) ?(?:st|nd|rd|r?th) test (?:of (?:the )?well )?\(?after (?:the )?(.{2,90}?)(?=,|\)|\s+(?:on|with) (?:the )?(?:freq|\d+ ?hz|ig\b|i\.g|gi\b|g\.i)|\s*(?:the well )?\bshow|\s+compared|$)/i.exec(b);
+  if (m && e.re.test(m[2])) return { k, n: +m[1] + 1, t: tidy(m[2].trim()) };
+  const u = e.re && /\(?\bafter (?:the )?(.{2,90}?)(?=,|\)|\s+(?:on|with) (?:the )?(?:freq|\d+ ?hz|ig\b|i\.g|gi\b|g\.i)|$)/i.exec(b.split(/\bshow/i)[0].trim());      // "Tested the well after diverting ..." من غير رقم: ده التاني
+  return u && e.re.test(u[1]) ? { k, n: 2, t: tidy(u[1].trim()) } : { k, n: 1, t: e.t };
+}
 /* src: كل قراية جت من الشيت ده ولا من تست قديم. القديم ما بيتقالش عليه إنه نتيجة التست */
-function remarksText({ type, chron, finalRow, last, lab, sam, older, src }) {
+function remarksText({ type, chron, finalRow, last, lab, sam, older, src, event }) {
   older = older || []; src = src || {};
+  const said = event && String(event.t || '').trim(), did = said ? ` ${event.n > 0 ? nth(event.n) + ' test ' : ''}after ${said}` : '', fresh = said && event.n === 1 && (EVENTS.find(q => q.k === event.k) || {}).fresh;      // أول تست بعد W.O أو N2: من غير مقارنة
   chron = chron.map(r => ({ ...r, I: r0(r.I) })); const fin = finalRow.seg;
-  const c = chron[0], p = last && last.row, P = carried(last, older), min = sysKey(c.E) === 'MIN', S = voice(older, min), now = k => src[k] !== 'last';
+  const c = chron[0], p = fresh ? null : last && last.row, P = carried(last, older), min = sysKey(c.E) === 'MIN', S = voice(older, min), now = k => src[k] !== 'last';
   const pend = lab.state === 'mtu' ? ' (will be confirmed by lab)' : lab.state === 'lab' || S.usual('lab') ? ' (confirmed by lab)' : '';
   const wc = isNum(c.J) ? c.J : null, wp = p && isNum(p.J) ? r1(p.J) : null, wcMoved = wc !== null && wp !== null && Math.abs(wc - wp) >= 1;
   const gap = older.length ? (Date.parse(c.A || c.d) - Date.parse(older[0].d)) / 864e5 : 0; let s = '';
   if (min) {
     const kind = sigmaKind(c.Y), gone = older.length && sysKey(older[0].E) === 'MIN' && gap <= 2;
     const flare = gone && !isNum(c.ship) && S.B.length && /liq\w* to tank ?(?:&|and|,) ?gas to flare/i.test(S.B[0]) ? ' (liquid to tank & gas to flare)' : '';
-    s = chron.length === 1 && gone && S.B.length ? refill(S.B[0], c, pend) : '';
-    if (!s) s = `${gone ? 'Cont. testing' : 'Tested'} the well` + (kind && isNum(c.ship) ? ` thru SIGMA ${kind} ZFU to min. press. (Liquid to tank & gas partially to PL using SIGMA compressor)` : /flare/i.test(c.E) ? ' to flare' : ` on Min. Sep. pressure${flare}`) + (type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '')
+    s = !did && chron.length === 1 && gone && S.B.length ? refill(S.B[0], c, pend) : '';
+    if (!s) s = `${gone && !did ? 'Cont. testing' : 'Tested'} the well${did}` + (kind && isNum(c.ship) ? ` thru SIGMA ${kind} ZFU to min. press. (Liquid to tank & gas partially to PL using SIGMA compressor)` : /flare/i.test(c.E) ? ' to flare' : ` on Min. Sep. pressure${flare}`) + (type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '')
       + (!isNum(c.I) ? ', showed' : c.I === 0 ? ', showed no liquid return' : `, showed avg liquid rate +/- ${c.I} BFPD` + (wc !== null ? ` with avg W.C ${wc} %${pend}` : '')) + (isNum(c.L) && c.L > 0 ? ` and avg total gas rate ${c.L} MMSCFD` : '') + (isNum(c.ship) && c.ship > 0 ? ` while Gas to production line +/- ${c.ship} MMSCFD` : '') + '.';
   } else {
     /* البداية: التردد أو الـ IG */
     const hz = type === 'ESP' && isNum(c.M) && c.M > 0, was = p && isNum(p.M) && p.M > 0 ? p.M : null;
-    if (hz && was && Math.abs(was - c.M) >= .5 && typeKey(p.D) === 'ESP') s = `Tested the well 1st test after ${c.M > was ? 'increasing' : 'decreasing'} Freq F/ ${was} HZ T/ ${c.M} HZ`;
+    if (did) s = `Tested the well${did}` + (hz ? ` on Freq ${c.M} HZ${was && Math.abs(was - c.M) >= .5 ? ` (last test on ${was} HZ)` : ''}` : type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '');
+    else if (hz && was && Math.abs(was - c.M) >= .5 && typeKey(p.D) === 'ESP') s = `Tested the well 1st test after ${c.M > was ? 'increasing' : 'decreasing'} Freq F/ ${was} HZ T/ ${c.M} HZ`;
     else if (hz) s = 'Tested the well' + (S.B.length > 1 && !S.says('hz') ? '' : ` on Freq ${c.M} HZ${S.B.slice(0, 2).some(b => /switch ?board/i.test(b)) ? ' "Switch board"' : ''}`);
     else s = 'Tested the well' + (type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '');
     /* الـ rate مش ثابت جوه التست نفسه: الفرق بين أقل وأعلى قراية نص المتوسط أو أكتر */
@@ -609,6 +636,6 @@ function remarksText({ type, chron, finalRow, last, lab, sam, older, src }) {
   return { text: `● Remarks:- ${s}\n${plan}${P.nb ? '\n' + P.nb : ''}`, plan, nb: P.nb };
 }
 /* نص الميل: من غير الـ N.B */
-const api = { read, average, build, commentText, remarksText, matchWell, pickWell, wellName, nameKey: s => tokens(s).join(' '), lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
+const api = { eventsFor, eventStart, nth, read, average, build, commentText, remarksText, matchWell, pickWell, wellName, nameKey: s => tokens(s).join(' '), lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);
