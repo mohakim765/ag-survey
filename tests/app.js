@@ -3,7 +3,7 @@
 {
 const E = window.Engine, $ = id => document.getElementById(id), isNum = E.isNum;
 const LIB = 'lib/';      // نسخة جوه البرنامج: SheetJS 0.18.5 وJSZip 3.10.1
-const S = { ready: false, old: false, index: { wells: [], asOf: '' }, hist: {}, tests: new Map(), raw: new Map(), meta: new Map(), open: null, cur: 0, from: '' };
+const S = { ready: false, old: false, index: { wells: [], asOf: '' }, hist: {}, tests: new Map(), raw: new Map(), meta: new Map(), alias: {}, asOf: '', open: null, cur: 0, from: '' };
 
 const h = (tag, props, ...kids) => {
   const e = document.createElement(tag);
@@ -20,7 +20,7 @@ const shift = t => t.hrs >= 18 ? '24 ساعة' : t.night ? 'ليل' : 'نهار'
 
 /* ---------- libraries, loaded when needed ---------- */
 const libs = {};
-const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=597dd96c', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
+const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=d590c235', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
 async function openBook(buf) {
   await lib('xlsx.full.min.js'); const o = { type: 'array', cellNF: true, cellDates: false };
   try { return XLSX.read(buf, o); } catch (e) {               // ملفات متحفوظة بطريقة ZIP مختلفة (شيتات سيجما)
@@ -56,7 +56,7 @@ async function send(id) {
       const t = S.tests.get(id); if (!t) break;
       if (t.local) {                                           // اترفع والنت مقطوع: الاسم والمقارنة يتراجعوا على التستات القديمة
         if (!S.old) await start(); if (!S.old) throw Object.assign(new Error(''), { net: true });
-        const w = E.matchWell({ file: t.well, head: {}, start: t.start }, S.index.wells) || t.well, nid = id.replace(slug(t.well), slug(w)), raw = S.raw.get(id);
+        const raw = S.raw.get(id), p = pickName(raw || { file: t.well, head: {}, start: t.start }, S.index.wells), w = p.name || t.well, nid = id.replace(slug(t.well), slug(w)); if (mark(p)) t.nm = mark(p); else delete t.nm;
         if (w !== t.well && !S.tests.has(nid) && raw) { const n = { ...t, id: nid, well: w }, here = S.open === id; S.raw.set(nid, raw); S.tests.set(nid, n); await rebuild(n); if (missed) { forget2(nid); throw Object.assign(new Error(''), { net: true }); } delete n.local; q.busy = false; forget(id); save(n, raw); if (here) go(nid); return; }
         await rebuild(t); if (missed) throw Object.assign(new Error(''), { net: true }); delete t.local; if (S.open === id) draw();
       }
@@ -94,15 +94,17 @@ async function upload(files) {
   const done = []; $('wait').hidden = false;
   if (!S.old) { $('wait').textContent = 'بيفتح التستات القديمة الأول…'; await start(); }
   for (const file of files) {
+    $('wait').hidden = false;
     $('wait').textContent = `بيقرا ${file.name}`;
     try {
-      const raw = await readFile(file); let well = E.matchWell(raw, known()) || E.wellName(raw);
-      if (!well) well = await askWell(raw.file); if (!well) continue; delete raw.texts;
+      if (/\.json$/i.test(file.name) || file.size > 2e6 && /well\s*test/i.test(file.name)) { $('wait').hidden = true; await loadLog(file); continue; }
+      const raw = await readFile(file), p = pickName(raw); let well = p.name, nm = mark(p);
+      if (!well) { well = await askWell(raw.file); nm = null; } if (!well) continue; delete raw.texts;
       if (!raw.start) raw.start = await askDate(raw.file); if (!raw.start) continue;
       const date = E.addDays(raw.start, 1), first = raw.readings.find(r => !r.skip) || raw.readings[0];
       const id = `${date}-${slug(well)}-${slug(raw.company || 'mtu')}-${clock(first.t).replace(':', '')}`, was = S.tests.get(id);
       if (was && !(await ask('التست ده محفوظ قبل كده', `${ltr(well)}، تقرير ${day(date)}${who(id).by ? `، رفعه ${who(id).by}` : ''}. لو اتقرا من جديد، التعديلات اللي عليه هتتمسح`, 'اقرا الشيت من جديد', 'افتح المحفوظ'))) { done.push(was); continue; }
-      const t = { id, v: 1, file: file.name, well, date, start: raw.start, night: raw.night, edit: {}, at: new Date().toISOString() };
+      const t = { id, v: 1, file: file.name, well, date, start: raw.start, night: raw.night, edit: {}, at: new Date().toISOString(), ...(nm ? { nm } : {}) };
       S.raw.set(id, raw); S.tests.set(id, t); await rebuild(t); if (missed) t.local = 1; save(t, raw); done.push(t);
     } catch (e) { console.error(e); await ask('الشيت ده ماتقراش', `${file.name}: ${e.message || e}`, 'تمام'); }
   }
@@ -115,12 +117,33 @@ function dialog(build) { return new Promise(ok => { const d = $('dlg'); let out 
 const ask = (title, text, yes, no) => dialog(end => [h('h2', {}, title), h('p', {}, text), h('div', { class: 'btns' }, h('button', { class: 'btn pen', onclick: () => end(true) }, yes), no && h('button', { class: 'btn', onclick: () => end(false) }, no))]);
 const wellList = () => h('datalist', { id: 'wells' }, known().map(w => h('option', { value: w.name })));
 const askWell = (file, now = '') => dialog(end => { const i = h('input', { id: 'askwell', list: 'wells', autocomplete: 'off', value: now, 'aria-label': 'اسم البير' }); return [h('h2', {}, 'التست ده لأنهي بير؟'), h('p', {}, file), i, wellList(), h('div', { class: 'btns' }, h('button', { class: 'btn pen', onclick: () => { const v = i.value.trim().toUpperCase(), w = known().find(x => x.name.toUpperCase() === v); if (v) end(w ? w.name : E.matchWell({ file: v, head: {} }, known()) || v); else i.focus(); } }, 'كمل'), h('button', { class: 'btn', onclick: () => end(null) }, 'إلغاء'))]; });
+/* الاسم مش أكيد: اللي مكتوب في الشيت، وأقرب الآبار ليه */
+const pickName = (raw, list = known()) => S.old && isOld() ? E.pickWell(raw, list, S.alias) : { name: E.matchWell(raw, known()) || E.wellName(raw), sure: true };      // من غير ملف Well Test مفيش قايمة يتقارن بيها
+const mark = p => p.sure || !p.name ? null : { w: p.wrote, o: p.opts, ...(p.learn ? { l: 1 } : {}) };
+const unsure = t => !!(t.nm && !t.edit.nameok);
+async function settleName(t, well) {
+  const learn = t.nm && t.nm.l && E.nameKey(t.nm.w) !== E.nameKey(well) ? E.nameKey(t.nm.w) : '';
+  if (learn && /\d/.test(learn)) { S.alias[learn] = well; net.call('alias', { k: learn, well }).catch(() => {}); }      // مايسألش على نفس الاسم تاني
+  if (well === t.well) { t.edit.nameok = 1; await draw(); save(t); return; }
+  const id = t.id.replace(slug(t.well), slug(well)); if (S.tests.has(id)) { toast('التست ده محفوظ قبل كده للبير ده'); return; }
+  try { await rename(t, well, id); } catch (e) { toast(e.message); return; } go(id);
+}
+async function getRaw(t) { if (!S.raw.get(t.id) && who(t.id).rev) { const r = await net.call('raw', { id: t.id }); if (r.ok) S.raw.set(t.id, r.raw); } return S.raw.get(t.id); }
+/* بعد ملف Well Test جديد: التستات اللي اسمها ما كانش في القايمة، أو من غير مقارنة، تتراجع من جديد */
+async function recheck() {
+  for (const t of [...S.tests.values()]) {
+    const inList = S.index.wells.some(w => w.name === t.well && w.type); if (inList && (t.out || {}).last) continue;
+    const raw = await getRaw(t); if (!raw) continue; const p = inList || t.edit.nameok ? { name: t.well, sure: true } : E.pickWell(raw, S.index.wells.filter(w => w.type || w.name !== t.well), S.alias), was = JSON.stringify([t.out, t.nm]);
+    if (mark(p)) t.nm = mark(p); else delete t.nm; const w = p.name || t.well, id = t.id.replace(slug(t.well), slug(w));
+    if (w !== t.well && !S.tests.has(id)) await rename(t, w, id); else { await rebuild(t); if (JSON.stringify([t.out, t.nm]) !== was) save(t); }
+  }
+}
 /* نقل التست لبير تاني */
 async function moveWell(t) {
   const well = await askWell(t.file, t.well); if (!well || well === t.well) return; if (!S.raw.get(t.id)) return;
   const id = t.id.replace(slug(t.well), slug(well)); if (S.tests.has(id)) { toast('التست ده محفوظ قبل كده للبير ده'); return; } try { await rename(t, well, id); } catch (e) { toast(e.message); } go(id);
 }
-async function rename(t, well, id) { const raw = S.raw.get(t.id), n = { ...t, id, well }; S.raw.set(id, raw); S.tests.set(id, n); await rebuild(n); save(n, raw); await drop(t.id); }
+async function rename(t, well, id) { const raw = await getRaw(t), n = { ...t, id, well }; if (t.well !== well && S.open === t.id) delete n.nm; S.raw.set(id, raw); S.tests.set(id, n); await rebuild(n); save(n, raw); await drop(t.id); }
 async function drop(id) { const on = who(id).rev; if (on) await net.call('del', { id }); forget(id); }
 const askDate = file => dialog(end => { const i = h('input', { id: 'askdate', type: 'date', 'aria-label': 'يوم بداية التست' }); return [h('h2', {}, 'التست بدأ يوم كام؟'), h('p', {}, file), i, h('div', { class: 'btns' }, h('button', { class: 'btn pen', onclick: () => i.value && end(i.value) }, 'كمل'), h('button', { class: 'btn', onclick: () => end(null) }, 'إلغاء'))]; });
 async function copy(text, msg) {
@@ -133,24 +156,36 @@ function drawList() {
   if (!net.me()) return;
   if (S.open) return; const box = $('list'), days = new Map();
   for (const t of [...S.tests.values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.well < b.well ? -1 : 1)) { if (!days.has(t.date)) days.set(t.date, []); days.get(t.date).push(t); }
-  const seed = S.old && (net.me() || {}).adm && !S.index.wells.some(w => w.type) && loader(), more = h('button', { class: 'btn', onclick: e => { e.target.disabled = true; older(); } }, 'اعرض تستات أقدم'), left = (S.err || waiting()) && h('div', { class: 'note' }, h('p', {}, [S.err, waiting() ? 'فيه تستات محفوظة على الجهاز ده ومستنية النت عشان تتبعت' : ''].filter(Boolean).join('. ')), S.err && h('button', { class: 'btn', style: 'margin-top:10px', onclick: e => { e.target.disabled = true; start(); } }, 'جرب تاني'));
+  const seed = S.old && logBox(), more = h('button', { class: 'btn', onclick: e => { e.target.disabled = true; older(); } }, 'اعرض تستات أقدم'), left = (S.err || waiting()) && h('div', { class: 'note' }, h('p', {}, [S.err, waiting() ? 'فيه تستات محفوظة على الجهاز ده ومستنية النت عشان تتبعت' : ''].filter(Boolean).join('. ')), S.err && h('button', { class: 'btn', style: 'margin-top:10px', onclick: e => { e.target.disabled = true; start(); } }, 'جرب تاني'));
   if (!days.size) { box.replaceChildren(...[left, seed, h('p', { class: 'mute' }, S.err ? '' : S.ready ? 'لسه مفيش تستات محفوظة في آخر 3 أسابيع' : 'بيفتح التستات المحفوظة…'), S.ready && h('div', { class: 'btns' }, more)].filter(Boolean)); return; }
   box.replaceChildren(...[left, seed].filter(Boolean), ...[...days].map(([d, l]) => h('div', { class: 'day' }, h('h2', {}, `تقرير ${day(d)}`), h('div', { class: 'cards' }, l.map(t => { const r = (t.out && t.out.rows[0]) || {}, L = LAB[t.lab || 'ok'];
-    return h('button', { class: 'card', onclick: () => go(t.id) }, h('span', { class: 'row' }, h('b', {}, t.well), h('span', { class: 'mute' }, shift(t))), h('span', { class: 'nums' }, ...[['BFPD', f0(r.I)], ['W.C %', f3(r.J)], ['BOPD', f0(r.K)]].map(([a, b]) => h('span', {}, a, h('i', {}, b)))), h('span', { class: 'row' }, h('span', { class: 'mute' }, t.unit ? ltr(shortUnit(t.unit)) : 'الوحدة ناقصة'), (t.out || {}).ask ? h('span', { class: 'chip w' }, 'راجع الأمبير') : '', h('span', { class: 'chip ' + L[1] }, L[0])), h('span', { class: 'mute by' }, who(t.id).by ? `رفعه ${who(t.id).by}` : 'لسه ما اتبعتش')); })))), S.ready && h('div', { class: 'btns' }, more) || '');
+    return h('button', { class: 'card', onclick: () => go(t.id) }, h('span', { class: 'row' }, h('b', {}, t.well), h('span', { class: 'mute' }, shift(t))), h('span', { class: 'nums' }, ...[['BFPD', f0(r.I)], ['W.C %', f3(r.J)], ['BOPD', f0(r.K)]].map(([a, b]) => h('span', {}, a, h('i', {}, b)))), h('span', { class: 'row' }, h('span', { class: 'mute' }, t.unit ? ltr(shortUnit(t.unit)) : 'الوحدة ناقصة'), unsure(t) ? h('span', { class: 'chip w' }, 'راجع اسم البير') : '', (t.out || {}).ask ? h('span', { class: 'chip w' }, 'راجع الأمبير') : '', h('span', { class: 'chip ' + L[1] }, L[0])), h('span', { class: 'mute by' }, who(t.id).by ? `رفعه ${who(t.id).by}` : 'لسه ما اتبعتش')); })))), S.ready && h('div', { class: 'btns' }, more) || '');
 }
 
-/* الأدمن بس، ولما التستات القديمة لسه ما اترفعتش: ملف واحد مرة واحدة */
-function loader() {
-  const pick = h('input', { type: 'file', id: 'oldf', accept: '.json,application/json', onchange: async e => {
-    const f = e.target.files[0]; if (!f) return; const st = $('oldst');
-    try {
-      const all = JSON.parse(await f.text()); if (!Array.isArray(all) || !all.length || !Array.isArray(all[0])) throw new Error('ده مش ملف التستات القديمة');
-      let part = [], size = 0, n = 0; const push = async () => { if (!part.length) return; const r = await net.call('load', { wells: part }); if (!r.ok) throw new Error('السيرفر رفض الملف'); n += r.n; st.textContent = `اترفع ${n} بير من ${all.length}`; part = []; size = 0; };
-      for (const w of all) { const k = JSON.stringify(w).length; if (size + k > 350000) await push(); part.push(w); size += k; } await push();
-      S.hist = {}; S.old = false; await start(); toast('التستات القديمة اترفعت');
-    } catch (x) { st.textContent = x instanceof SyntaxError ? 'ده مش ملف التستات القديمة' : `ما اكتملش: ${x.message}. اختار الملف تاني`; }
-  } });
-  return h('div', { class: 'note load' }, h('b', {}, 'خطوة واحدة للأدمن: ارفع ملف التستات القديمة'), h('p', {}, 'من غيره مفيش مقارنة بآخر تست'), h('label', { class: 'btn', for: 'oldf' }, 'اختار الملف'), pick, h('p', { id: 'oldst', role: 'status' }));
+/* ---------- ملف Well Test: التستات القديمة وأسماء الآبار ---------- */
+const isOld = () => S.index.wells.some(w => w.type);
+let loading = '';                                                  // اللي مكتوب وقت الرفع
+function logBox() {
+  const has = isOld(), pick = h('input', { type: 'file', id: 'oldf', accept: '.xlsx,.xlsm,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disabled: !!loading, onchange: e => e.target.files[0] && loadLog(e.target.files[0]) });
+  return h('div', { class: has ? 'load' : 'load note' }, h('div', {}, h('b', {}, has ? 'ملف Well Test' : 'ارفع ملف Well Test الأول'), h('p', { id: 'oldst', role: 'status' }, loading || (has ? `محدّث لحد ${day(S.asOf)}` : 'منه البرنامج بيعرف أسماء الآبار وبيقارن بآخر تست'))),
+    h('label', { class: has ? 'btn' : 'btn pen', for: 'oldf' }, has ? 'حدّث الملف' : 'اختار الملف'), pick);
+}
+const tell = m => { loading = m; const e = $('oldst'); if (e) e.textContent = m; };
+const print = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 16);
+async function loadLog(file) {
+  if (loading) return; if (S.open) go(null); tell('بيفتح الملف…'); drawList();
+  try {
+    if (!S.old) await start(); if (!S.old) throw new Error('مفيش نت، أو السيرفر مش بيرد');
+    let got; if (/\.json$/i.test(file.name)) { const l = JSON.parse(await file.text()); if (!Array.isArray(l) || !l.length || !Array.isArray(l[0])) throw new Error('ده مش ملف Well Test'); got = { wells: l, asOf: l.reduce((m, w) => w[1] > m ? w[1] : m, '') }; }
+    else { await lib('jszip.min.js'); got = await WellLog.read(JSZip, await file.arrayBuffer(), tell); }
+    if (S.asOf && got.asOf < S.asOf && !(await ask('الملف ده أقدم من المحفوظ', `الملف آخره ${day(got.asOf)}، والمحفوظ لحد ${day(S.asOf)}`, 'ارفعه برضه', 'سيبه'))) { loading = ''; drawList(); return; }
+    tell('بيقارن بالمحفوظ…'); const now = new Map((await net.call('wells', { h: 1 })).wells.map(w => [w.name, w.h])), todo = [];
+    for (const w of got.wells) if (now.get(w[0]) !== await print(JSON.stringify(w[3]))) todo.push(w);
+    let part = [], size = 0, n = 0; const push = async () => { if (!part.length) return; const r = await net.call('load', { wells: part }); if (!r.ok) throw new Error('السيرفر رفض الملف'); n += r.n; tell(`اترفع ${n} بير من ${todo.length}`); part = []; size = 0; };
+    for (const w of todo) { const k = JSON.stringify(w).length; if (size + k > 350000 || part.length >= 300) await push(); part.push(w); size += k; } await push();
+    S.hist = {}; S.old = false; await start(); tell('بيراجع التستات المحفوظة…'); await recheck(); loading = ''; drawList(); toast(todo.length ? `اتحدّث لحد ${day(S.asOf)}` : 'المحفوظ هو نفس الملف ده، مفيش جديد');
+  } catch (x) { loading = ''; drawList(); await ask('الملف ماترفعش', x instanceof SyntaxError ? 'ده مش ملف Well Test' : x.message || String(x), 'تمام'); }
+  $('oldf') && ($('oldf').value = '');
 }
 
 /* ---------- test screen ---------- */
@@ -179,6 +214,12 @@ async function draw() {
   const ranges = raw.segs.map(g => ({ g, a: E.average(raw, g.i) })).filter(q => q.a.n);
   const igs = ranges.length > 1 && b.type === 'G.L' && h('div', {}, h('p', { class: 'sub2' }, 'البير فضل على أنهي IG؟'), h('div', { class: 'igs' }, ranges.map(q => { const r = b.rows.find(z => z.seg === q.g.i); return h('label', {}, h('input', { type: 'radio', name: 'final', id: `ig-${q.g.i}`, checked: q.g.i === b.finalSeg, onchange: () => change(e => { e.final = q.g.i; }) }), h('span', { dir: 'ltr' }, `IG ${f3(r ? r.O : q.a.ig)} · ${f0(q.a.liq)} BFPD · ${q.a.hrs} hrs`)); })));
 
+  /* اسم البير مش أكيد: الأقرب متاخد، والمهندس بيأكد أو يختار غيره */
+  const opts = unsure(t) ? [...new Set([t.well, ...t.nm.o, ...(E.nameKey(t.nm.w) && /[A-Z]{2}/i.test(t.nm.w) && !t.nm.o.some(o => E.nameKey(o) === E.nameKey(t.nm.w)) ? [t.nm.w] : [])])] : [];
+  const name = opts.length > 0 && h('div', { class: 'ask on', role: 'group', 'aria-labelledby': 'nmt' }, h('p', { class: 'sub2', id: 'nmt' }, `اسم البير في الشيت ${t.nm.w ? ltr(t.nm.w) : 'مش واضح'}. أنهي بير؟`),
+    h('div', { class: 'igs' }, opts.map((o, i) => { const w = S.index.wells.find(q => q.name === o); return h('label', {}, h('input', { type: 'radio', name: 'nm', id: 'nm-' + i, checked: o === t.well, onchange: () => settleName(S.tests.get(t.id), o) }), h('span', { dir: 'ltr' }, o), h('span', { class: 'mute' }, w ? (w.last ? `آخر تست ${day(w.last)}` : 'مالوش تستات') : 'بير جديد')); })),
+    h('button', { class: 'btn pen', id: 'nm-ok', onclick: () => settleName(S.tests.get(t.id), t.well) }, `تمام، ${ltr(t.well)}`), h('button', { class: 'btn', id: 'nm-else', onclick: () => moveWell(S.tests.get(t.id)) }, 'بير تاني'));
+
   /* الشيت فيه أكتر من أمبير أو هرتز: آخر قراية بتتاخد، والمهندس بيأكد أو يختار غيرها */
   const R = b.run, amps = R && R.list.length > 1 && h('div', { class: R.asked ? 'ask on' : 'ask', role: 'radiogroup', 'aria-labelledby': 'askt' }, h('p', { class: 'sub2', id: 'askt' }, 'الشيت فيه أكتر من أمبير أو هرتز. أنهي واحد؟'),
     h('div', { class: 'igs' }, R.list.map((q, i) => [q, i]).reverse().map(([q, i]) => h('label', {}, h('input', { type: 'radio', name: 'run', id: 'run-' + i, checked: q.key === R.key, onchange: () => change(e => { e.run = q.key; const own = (e.set || {})[b.rows[0].seg]; if (own) { delete own.M; delete own.N; } }) }), h('span', { dir: 'ltr' }, [isNum(q.hz) ? `${q.hz} HZ` : '', q.amp ? `${q.amp} A` : ''].filter(Boolean).join(' · ')), h('span', { class: 'mute' }, q.key === 'all' ? 'المدى كله' : i === R.list.length - 1 ? 'آخر قراية' : q.t !== undefined ? ltr(clock(q.t)) : '')))),
@@ -190,7 +231,7 @@ async function draw() {
   const left = h('div', {},
     h('section', { class: 'sec' }, h('div', { class: 'head2' }, h('h2', {}, 'صف التست'), h('button', { class: 'lnk', onclick: () => copy(rowText(b), 'الصف اتنسخ بترتيب التقرير') }, 'انسخ الصف')),
       h('p', { class: 'hint' }, t.local ? 'التستات القديمة لسه ما وصلتش. المقارنة هتظهر لما النت يرجع' : last ? `المقارنة بآخر تست ${day(last.d)}${last.Y ? '، ' + ltr(last.Y) : ''}` : `مفيش تست قديم باسم ${ltr(t.well)}. لو الاسم غلط، غيّره من آخر الصفحة`),
-      igs, amps, b.rows.map((r, i) => [multi && h('p', { class: 'sub2', dir: 'ltr' }, `IG = ${f3(r.O)} MMSCFD`), h('div', { class: 'grid' }, [...keys].map(k => numField(r, k, i)))]),
+      name, igs, amps, b.rows.map((r, i) => [multi && h('p', { class: 'sub2', dir: 'ltr' }, `IG = ${f3(r.O)} MMSCFD`), h('div', { class: 'grid' }, [...keys].map(k => numField(r, k, i)))]),
       h('p', { class: 'sub2' }, 'الـ W.C'), h('div', { class: 'seg3', role: 'group', 'aria-label': 'حالة الـ W.C' }, labBtn('mtu', 'لسه مستني المعمل'), labBtn('ok', 'المعمل أكد نفس الرقم'), labBtn('lab', 'المعمل طلع رقم تاني')),
       lab.state === 'lab' && h('div', { class: 'labn' }, h('label', { for: 'labwc' }, 'رقم المعمل %'), h('input', { id: 'labwc', inputMode: 'decimal', value: String(lab.wc), onchange: e => { const v = val(e.target.value); if (isNum(v)) change(q => { q.lab = { state: 'lab', wc: v }; }); } }), h('span', { class: 'mute' }, `MTU: ${f3(b.rows[0].mtu)}%`))),
     h('section', { class: 'sec' }, h('h2', {}, 'بيانات البير والعينة'), h('p', { class: 'hint' }, h('span', { class: 'key' }), 'مش مكتوب في الشيت، وجاي من آخر تست'),
@@ -270,7 +311,7 @@ const start = () => starting = starting || (async () => {
   try {
     if (!S.ready) for (const o of await net.out.all()) { S.tests.set(o.id, o.d); if (o.raw) S.raw.set(o.id, o.raw); if (o.base) S.meta.set(o.id, { rev: o.base, edit: o.edit || {} }); queue.set(o.id, { busy: false, again: false, timer: 0, raw: o.raw, wait: true }); }
     S.from = S.from || todayPlus(-21); const [w, p] = await Promise.all([net.call('wells'), net.call('pull', { since: 0, from: S.from })]);
-    S.index.wells = w.wells; S.old = true; take(p.rows); S.cur = p.cur; S.ready = true; S.err = '';
+    S.index.wells = w.wells; S.alias = w.alias || {}; S.asOf = w.wells.reduce((m, q) => q.type && q.last > m ? q.last : m, ''); S.old = true; take(p.rows); S.cur = p.cur; S.ready = true; S.err = '';
     const m = /^#t-(.+)$/.exec(location.hash); if (m && !S.tests.has(m[1])) { const r = await net.call('get', { id: m[1] }); if (r.ok) take([r.row]); }
     route(); for (const id of queue.keys()) send(id);
   } catch (e) { starting = null; if (!e.auth) { S.err = e.message; route(); } throw e; }

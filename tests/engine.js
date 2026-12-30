@@ -241,7 +241,7 @@ function nameSpots(t) {
   const glue = x => x.replace(/([A-Z]{3,}) (?=[A-Z]{3,})/gi, '$1');                                  // اسم مكتوب بمسافة أو من غيرها
   return { cell: [well, field + '-' + well, 'AG-' + well], file: [base.split('|').find(x => tokens(x.replace(LABEL, ' ')).length > 1) || base, base].map(x => x.replace(LABEL, ' ')).flatMap(x => glue(x) === x ? [x] : [x, glue(x)]), sheet: (t.texts || []).map(x => noDate(x).replace(LABEL, ' ')) };
 }
-function matchWell(t, wells) {
+function matchWell(t, wells, only) {
   const N = nameSpots(t), ref = Date.parse(t.start || '') || 0; let best = null;
   const list = wells.map(w => ({ w, b: tokens(w.name) })).filter(q => q.b.length > 1), eq = (a, b) => a === b;
   const take = (q, sc) => { const l = Date.parse(q.w.last || ''); if (l) sc += Math.max(0, 8 - Math.abs((ref || l) - l) / 864e5 / 60); if (!best || sc > best.sc) best = { sc, name: q.w.name }; };
@@ -249,8 +249,37 @@ function matchWell(t, wells) {
   const all = (a, b, e) => a.length === b.length && b.every((x, i) => e(x, a[i]));
   const exact = (a, b) => all(a, b, eq) ? 40 : all(a, b, near1) ? 36 : all(bare(a), bare(b), eq) ? 30 : all(bare(a), bare(b), near1) ? 26 : 0;
   const inside = e => (a, b) => has(a, b, e) ? 40 + b.length * 10 : bare(b).length > 1 && has(a, bare(b), e) ? 30 + bare(b).length * 10 : 0;
+  if (only === 'cell') N.file = N.sheet = []; if (only === 'file') { N.cell = ['', '', '']; N.sheet = []; }
   const found = pass([N.cell[0], N.cell[1], ...N.file, N.cell[2]], 2, exact) || pass([N.cell[0], ...N.file, N.cell[1]], 1, inside(eq)) || pass([N.cell[0], ...N.file, N.cell[1]], 1, inside(near1)) || pass(N.sheet, .1, inside(eq));
   return found ? found.name : null;
+}
+/* أقرب بير للاسم المكتوب، وهل الاختيار أكيد. لو مش أكيد: opts = الأقرب للمكتوب عشان المهندس يختار */
+const dist = (a, b) => { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; };
+const nums = a => a.filter(x => /^\d/.test(x)).join('.'), trunk = a => { const i = a.findIndex((x, k) => k > 1 && x === 'ST'); return bare(i > 0 ? a.slice(0, i) : a).join(' '); };
+function pickWell(t, wells, alias) {
+  const wrote = wellName(t), key = tokens(wrote).join(' '), ref = Date.parse(t.start || '') || Date.now();
+  if (!wells.length) return { name: wrote, wrote, sure: true, opts: [] };
+  const told = alias && key && alias[key]; if (told) return { name: told, wrote, sure: true, opts: [] };      // مهندس أكد نفس الاسم قبل كده
+  const age = w => { const l = Date.parse(w.last || ''); return l ? Math.abs(ref - l) / 864e5 : 9999; }, by = n => wells.find(w => w.name === n);
+  const cell = matchWell(t, wells, 'cell'), file = matchWell(t, wells, 'file'), best = matchWell(t, wells), opts = new Set(), add = n => n && opts.add(n);
+  const near = w => tokens(wrote).length > 1 ? 1 - dist(key.replace(/ /g, ''), tokens(w.name).join('')) / Math.max(key.replace(/ /g, '').length, tokens(w.name).join('').length, 1) : 0;
+  const close = () => wells.map(w => ({ w, k: near(w) + (nums(tokens(w.name)) === nums(tokens(wrote)) ? .25 : 0) + (age(w) < 400 ? .06 : 0) })).filter(q => q.k >= .55).sort((a, b) => b.k - a.k);
+  if (best) {
+    const a = tokens(best), typed = [t.head && t.head.well, wrote].map(x => tokens(noDate(x === undefined || x === null ? '' : x)).join(' ')), same = typed.includes(a.join(' '));
+    /* إخوات البير: نفس الاسم بـ ST أو X. الاسم الناقص ممكن يكون أي واحد فيهم لو التاني أحدث */
+    const kin = wells.filter(w => w.name !== best && trunk(tokens(w.name)) === trunk(a) && age(w) < 400 && (!same || (!a.includes('ST') && tokens(w.name).includes('ST') && age(w) < age(by(best)))));
+    /* الاسم من اسم الملف بس، وبعده رقم ممكن يبقى جزء منه */
+    const f = tokens(nameSpots(t).file[0] || ''), i = f.findIndex((x, k) => a.every((y, j) => f[k + j] === y)), tail = !cell && i >= 0 && /^\d/.test(f[i + a.length] || '') && f.length === i + a.length + 1;
+    if (!(cell && file && cell !== file) && !kin.length && !tail) return { name: best, wrote, sure: true, opts: [] };
+    add(best); add(cell); add(file); kin.forEach(w => add(w.name));
+    return { name: best, wrote, sure: false, opts: [...opts].slice(0, 5), learn: !!kin.length && !(cell && file && cell !== file) && !tail };
+  }
+  if (!key) {                                                       // جزء من الاسم بس، زي V-05
+    const part = [N => N.cell[0], N => N.file[0]].map(f => tokens(f(nameSpots(t)))).find(x => x.length > 1) || [], l = part.length ? wells.filter(w => has(tokens(w.name), part, (x, y) => x === y) || has(bare(tokens(w.name)), part, (x, y) => x === y)).sort((x, y) => age(x) - age(y)).slice(0, 4) : [];
+    return { name: l.length ? l[0].name : '', wrote: part.join('-'), sure: false, opts: l.map(w => w.name) };
+  }
+  const l = close(), top = l[0], twin = top && nums(tokens(top.w.name)) === nums(tokens(wrote)); l.slice(0, 4).forEach(q => add(q.w.name));
+  return { name: twin ? top.w.name : wrote, wrote, sure: !opts.size, opts: [...opts], learn: true };                         // رقم مختلف = بير تاني: الاسم يفضل زي ما هو مكتوب لحد ما يتأكد
 }
 /* الاسم زي ما هو مكتوب، لو البير مش في القايمة */
 function wellName(t) {
@@ -446,6 +475,6 @@ function remarksText({ type, chron, finalRow, last, lab, sam, older }) {
   return { text: `● Remarks:- ${s}\n${plan}${P.nb ? '\n' + P.nb : ''}`, plan, nb: P.nb };
 }
 /* نص الميل: من غير الـ N.B */
-const api = { read, average, build, matchWell, wellName, lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
+const api = { read, average, build, matchWell, pickWell, wellName, nameKey: s => tokens(s).join(' '), lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);
