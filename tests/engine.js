@@ -8,7 +8,7 @@ const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /* ---------- dates: always 'YYYY-MM-DD' strings, no time zone in the way ---------- */
-const pad = n => String(n).padStart(2, '0');
+const pad = n => String(n).padStart(2, '0'); const clock = t => { const m = Math.round(t * 1440) % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
 const iso = (y, m, d) => (y > 2000 && y < 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) ? `${y}-${pad(m)}-${pad(d)}` : null;
 const fromSerial = n => { const t = new Date(Math.round((Math.floor(n) - 25569) * 864e5)); return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()); };
 const addDays = (s, n) => { const t = new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5); return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()); };
@@ -103,8 +103,10 @@ function labels(s) {
   const right = (r, c) => { for (let k = c + 1; k <= c + 6; k++) { const v = s.get(r, k); if (v !== undefined) return v; } };
   const L = [['h2s', /^h2s$/], ['co2', /^co2$/], ['api', /^api$/], ['mf', /^c?m\.? ?f\.?$/], ['cl', /^cl$/], ['csg', /^c[sg]{2}\.? ?p?\.?$/], ['casing', /^casing pressure/], ['sam', /^sam( rate)?$/], ['pf', /^p\.f$/], ['ps', /^p\.s$/], ['spm', /^spm$/], ['hzNote', /^(?:run(?:ning)? |motor |esp )?(?:hz|freq(?:uency)?\.?(?: ?\(?hz\)?)?)$/], ['ampNote', /^(?:run(?:ning)? |motor |esp )?(?:amps?|amperes?|current)\.?(?: ?\(?a\)?)?$/], ['unit', /^unit no\.?$/]];
   let first = 1e9; for (const [k, c] of s.d) if (isTime(c)) first = Math.min(first, Math.floor(k / 1000));
+  const mark = r => { for (const k of ['hz', 'amp']) { const n = (out[k + 'Note'] || []).length, a = out[k + 'Row'] || []; if (n) { while (a.length < n) a.push(r); out[k + 'Row'] = a; } } };      // صف كل ملحوظة هرتز أو أمبير
+  let row0 = 0;
   for (const [key, c] of s.d) {
-    if (typeof c.v !== 'string') continue;
+    if (typeof c.v !== 'string') continue; mark(row0); row0 = Math.floor(key / 1000);
     const r = Math.floor(key / 1000), col = key % 1000, raw = c.v.trim(), t = raw.toLowerCase().replace(/[\s:=]+$/, '').trim();
     for (const [k, re] of L) if (re.test(t)) {
       if (k === 'mf') { const b = s.get(r + 1, col); if (isNum(b) && b > .3 && b <= 1.3) { put('mf', b); break; } }
@@ -128,7 +130,7 @@ function labels(s) {
     const g = /\bC[SG]{2}\.?\s*P?\s*=\s*(.+)$/i.exec(raw); if (g) put('csgText', g[1].trim());
     const u = /almansoori unit\s*:?\s*(\d+)/i.exec(raw); if (u) put('unit', +u[1]);
   }
-  return out;
+  mark(row0); return out;
 }
 
 function head(s) {
@@ -142,6 +144,29 @@ function head(s) {
   }
   if (typeof out.date === 'string' && !/^\d{4}-/.test(out.date)) out.date = dateIn(out.date);
   return out;
+}
+
+/* كل هرتز تست لوحده: الفترة بتتقسم عند كل تغيير هرتز. التغيير بيتعرف من عمود الهرتز، أو من سطر مكتوب جوه القرايات زي "Increased Freq T/ 53 HZ" */
+const sameHz = (a, b) => Math.abs(a - b) < (Number.isInteger(a * 2) && Number.isInteger(b * 2) ? .5 : 1);
+const okHz = v => isNum(v) && v >= 20 && v <= 200;
+function splitHz(s, readings, segs, lab) {
+  const at = new Map(), top = readings[0].r, end = readings[readings.length - 1].r; let cur = null, n = 0;
+  const go = hz => { if (n === 0 || cur === null || hz === null || !sameHz(cur, hz)) n++; cur = hz; };
+  if (readings.some(r => !r.skip && okHz(r.v.hz))) {
+    for (const r of readings) { if (okHz(r.v.hz) && (cur === null || !sameHz(cur, r.v.hz))) { if (cur === null) { cur = r.v.hz; n = n || 1; } else go(r.v.hz); } at.set(r, [n || 1, cur]); }
+  } else {
+    const ev = []; for (const [k, c] of s.d) { const r = Math.floor(k / 1000), x = typeof c.v === 'string' ? latinDigits(c.v) : ''; if (r <= top || r > end || !/\bhz\b|\d\s*hz|\bfre?q/i.test(x)) continue;
+      const all = [...x.matchAll(/(\d{2,3}(?:\.\d+)?)\s*hz/gi)].map(m => +m[1]).filter(okHz), f = /fre?q[^\d]{0,24}(\d{2,3}(?:\.\d+)?)/i.exec(x), to = all.length ? all[all.length - 1] : f && okHz(+f[1]) ? +f[1] : null, from = /(?:\bF\s*\/|\bfrom)\s*(\d{2,3}(?:\.\d+)?)/i.exec(x);
+      if (to !== null) ev.push({ r, to, from: from && okHz(+from[1]) && !sameHz(+from[1], to) ? +from[1] : null, moved: /incr|decr|reduc|rais|chang|adjust|optimi|lower/i.test(x) }); }
+    if (!ev.length) return; ev.sort((a, b) => a.r - b.r);
+    const above = (lab.hzNote || []).filter((v, i) => (lab.hzRow || [])[i] < top), hd = above[above.length - 1];
+    go(ev[0].from !== null ? ev[0].from : okHz(hd) && !(ev[0].moved && sameHz(hd, ev[0].to)) ? hd : ev[0].moved ? null : ev[0].to); let i = 0;
+    for (const r of readings) { while (i < ev.length && ev[i].r <= r.r) { if (cur === null || !sameHz(cur, ev[i].to)) go(ev[i].to); i++; } at.set(r, [n, cur]); }
+  }
+  if (new Set(readings.filter(r => !r.skip).map(r => at.get(r)[0])).size < 2) return;
+  const old = segs.slice(), key = new Map(), parts = {}; segs.length = 0;
+  for (const r of readings) { const [g, hz] = at.get(r), k = r.seg + '|' + g; if (!key.has(k)) { key.set(k, segs.length); segs.push({ i: segs.length, hz, run: g, was: r.seg }); parts[r.seg] = (parts[r.seg] || 0) + 1; } r.seg = key.get(k); }
+  for (const g of segs) { if (parts[g.was] === 1 && old[g.was] && old[g.was].sheet) g.sheet = old[g.was].sheet; delete g.was; }      // متوسط الشيت مكتوب للفترة كلها
 }
 
 /* ---------- read one test workbook ---------- */
@@ -175,6 +200,7 @@ function read(XLSX, wb, file) {
     const row = { r, seg: cur, t: s.get(r, tc) % 1, v: {}, skip: out };
     const dc = tc > 1 ? s.cell(r, 1) : null; if (dc && isNum(dc.v) && dc.v > 40000) row.date = fromSerial(dc.v);
     for (const k in map) if (k !== 'clK' && map[k]) { const v = s.get(r, map[k]); if (v !== undefined) row.v[k] = v; }
+    if (typeof row.v.hz === 'string') { const m = /\d+(?:\.\d+)?/.exec(latinDigits(row.v.hz)); if (m) row.v.hz = +m[0]; }
     if (!out && !(row.v.liq > 0) && !(row.v.oil > 0) && !(row.v.gas > 0)) row.skip = 'واقف';
     readings.push(row);
   }
@@ -186,6 +212,7 @@ function read(XLSX, wb, file) {
   if (start && dates.length && dates.some(d => d !== start && d !== addDays(start, 1)))
     warn.push(`التاريخ جوه الشيت ${dates.filter(d => d !== start && d !== addDays(start, 1)).map(d => ltr(longDate(d))).join(' و')} غير اسم الملف ${ltr(longDate(start))}. اتاخد تاريخ اسم الملف`);
   const texts = []; for (const [k, c] of s.d) if (k < 14000 && typeof c.v === 'string' && c.v.length < 60 && /[A-Z]{2,}[^A-Z]*\d/i.test(c.v)) texts.push(c.v.trim());
+  splitHz(s, readings, segs, lab);
   return { file, sheet: s.name, company, head: H, texts, start, map, readings, segs, notes: lab, warn, night: readings[0].t >= .7 || readings[0].t < .2 };
 }
 
@@ -202,26 +229,27 @@ function average(t, seg) {
   return out;
 }
 
-/* قرايات الهرتز والأمبير المختلفة في الشيت، بترتيب الوقت. آخر واحدة هي اللي بتتاخد لحد ما المهندس يختار غيرها */
-function runs(t) {
-  const pair = v => { const n = (latinDigits(v === undefined || v === null ? '' : v).match(/\d+(?:\.\d+)?/g) || []).map(Number); return n.length ? n[0] === n[n.length - 1] ? String(n[0]) : `${n[0]}-${n[n.length - 1]}` : null; };
-  const use = t.readings.filter(r => !r.skip), N = t.notes, hzs = N.hzNote || [], ams = N.ampNote || []; let list = [];
-  const colH = use.some(r => isNum(r.v.hz) && r.v.hz > 0), colA = use.some(r => pair(r.v.amp) && pair(r.v.amp) !== '0');
+/* قرايات الأمبير والهرتز المختلفة في صف واحد (segs = فتراته، hz = الهرتز بتاعه لو التست فيه أكتر من هرتز).
+   المكتوب: أصغر أمبير-أكبر أمبير على نفس الهرتز، والمهندس بيأكد أو يختار قراية معينة */
+function runs(t, segs, hz) {
+  const pair = v => { const n = (latinDigits(v === undefined || v === null ? '' : v).match(/\d+(?:\.\d+)?/g) || []).map(Number); if (!n.length) return null; const a = Math.min(...n), b = Math.max(...n); return a === b ? String(a) : `${a}-${b}`; };
+  const split = hz !== undefined, use = t.readings.filter(r => !r.skip && (!segs || segs.includes(r.seg))), N = t.notes, rowsOf = r => [use[0] && use[0].r, use[use.length - 1] && use[use.length - 1].r];
+  /* الملحوظات: لو التست متقسم، ملحوظات الفترة دي بس، ولو مفيش يبقى اللي في أول الشيت ولازم تتأكد */
+  const [lo, hi] = rowsOf(), note = (k, r) => { const v = N[k] || []; if (!split) return [v, false]; const own = v.filter((x, i) => N[r] && N[r][i] >= lo && N[r][i] <= hi); return own.length ? [own, false] : [v, v.length > 0]; };
+  const hzs = split ? (hz === null ? [] : [hz]) : N.hzNote || [], [ams, loose] = note('ampNote', 'ampRow'); let list = [];
+  const colH = !split && use.some(r => isNum(r.v.hz) && r.v.hz > 0), colA = use.some(r => pair(r.v.amp) && pair(r.v.amp) !== '0');
   if (colH || colA) {
-    let hz = colH ? null : hzs[hzs.length - 1], amp = colA ? null : pair(ams[ams.length - 1]);
-    for (const r of use) {
-      const h = isNum(r.v.hz) && r.v.hz > 0, a = pair(r.v.amp); if (!h && !(a && a !== '0')) continue;
-      if (h) hz = r.v.hz; if (a && a !== '0') amp = a; list.push({ t: r.t, hz: r1(hz), amp });
-    }
-    if (colH) list = list.filter(q => isNum(q.hz)); if (colA) list = list.filter(q => q.amp);
+    const lastH = colH ? use.filter(r => isNum(r.v.hz) && r.v.hz > 0).pop().v.hz : hzs[hzs.length - 1], amp1 = pair(ams[ams.length - 1]);
+    for (const r of use) { const a = pair(r.v.amp); if (colA ? !(a && a !== '0') : !(isNum(r.v.hz) && r.v.hz > 0)) continue; list.push({ t: r.t, hz: r1(lastH), amp: colA ? a : amp1 }); }
   } else for (let i = 0; i < Math.max(hzs.length, ams.length); i++) list.push({ hz: hzs.length ? r1(hzs[Math.min(i, hzs.length - 1)]) : null, amp: ams.length ? pair(ams[Math.min(i, ams.length - 1)]) : null });
   const seen = new Set(), out = [];
   for (const q of list.reverse()) { q.key = `${isNum(q.hz) ? q.hz : ''}|${q.amp || ''}`; if (q.key !== '|' && !seen.has(q.key)) { seen.add(q.key); out.unshift(q); } }
-  if (new Set(out.map(q => q.amp)).size > 1) {                    // المدى من أول التست لآخره
-    const n = out.flatMap(q => (q.amp || '').split('-')).filter(Boolean).map(Number), amp = `${Math.min(...n)}-${Math.max(...n)}`, end = out[out.length - 1];
-    if (!out.some(q => q.amp === amp)) out.unshift({ key: 'all', hz: end.hz, amp });
+  const end = out[out.length - 1]; let def = end && end.key;
+  if (end) {
+    const same = out.filter(q => q.amp && (q.hz === end.hz || !isNum(q.hz) || !isNum(end.hz) || sameHz(q.hz, end.hz)));
+    if (new Set(same.map(q => q.amp)).size > 1) { const n = same.flatMap(q => q.amp.split('-')).map(Number), amp = `${Math.min(...n)}-${Math.max(...n)}`, whole = same.find(q => q.amp === amp); if (whole) def = whole.key; else { def = 'all'; out.unshift({ key: 'all', hz: end.hz, amp }); } }
   }
-  return out;                                                       // الأخيرة = آخر قراية
+  return { list: out, def, mixed: new Set(out.map(q => q.hz)).size > 1 && out.some((q, i) => i && isNum(q.hz) && isNum(out[i - 1].hz) && !sameHz(q.hz, out[i - 1].hz)), loose };
 }
 
 /* ---------- well names ---------- */
@@ -319,10 +347,10 @@ function splitRemarks(x) {
 const sysKey = s => { s = String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim(); return /^MIN/.test(s) || /FLARE/.test(s) ? 'MIN' : s; };
 const typeKey = s => { s = String(s || '').toUpperCase(); return /ESP/.test(s) ? 'ESP' : /SRP/.test(s) ? 'SRP' : /P\.?L\b|PLUNGER/.test(s) ? 'P.L' : /G\.?L/.test(s) ? 'G.L' : /G\.?W/.test(s) ? 'G.W' : /N\.?F/.test(s) ? 'N.F' : s; };
 /* rows: صفوف البير الأقدم من التست، الأحدث في الأول وترتيبها زي التقرير جوه اليوم الواحد */
-function lastTest(rows, date, system, ig) {
+function lastTest(rows, date, system, v, k = 'O') {
   const old = rows.filter(r => r.d < date); if (!old.length) return null;
   const same = old.filter(r => sysKey(r.E) === sysKey(system)), pool = same.length ? same : old, d = pool[0].d, day = pool.filter(r => r.d === d);
-  const row = isNum(ig) && day.length > 1 ? day.slice().sort((a, b) => Math.abs((a.O || 0) - ig) - Math.abs((b.O || 0) - ig))[0] : day[0];
+  const row = isNum(v) && day.length > 1 ? day.slice().sort((a, b) => Math.abs((a[k] || 0) - v) - Math.abs((b[k] || 0) - v))[0] : day[0];
   return { row, day, head: day.find(r => r.X) || day[0] };
 }
 
@@ -342,7 +370,7 @@ function casing(txt) {
 /* ctx: {well, rows (صفوف البير، الأحدث الأول), unit, set:{field:value}, lab:{state:'mtu'|'ok'|'lab', wc}, final} */
 function build(t, ctx) {
   const date = ctx.date || (t.start ? addDays(t.start, 1) : null), all = ctx.rows || [], prev0 = all.find(r => r.d < date) || null;
-  let run = null; const src = {}, notes = [], N = t.notes, lastN = k => N[k] && N[k].length ? N[k][N[k].length - 1] : null;
+  const run = []; const src = {}, notes = [], N = t.notes, lastN = k => N[k] && N[k].length ? N[k][N[k].length - 1] : null;
   const was = prev0 ? typeKey(prev0.D) : '', pump = !['ESP', 'SRP', 'G.L'].includes(was) && t.readings.some(r => !r.skip && isNum(r.v.hz) && r.v.hz > 0) ? 'ESP' : '';      // فيه هرتز في الشيت، وآخر تست كان Lifting مثلًا
   const type = ctx.type || pump || (prev0 ? typeKey(prev0.D) : t.map.ig ? 'G.L' : '');
   const status = ctx.type || pump || (prev0 ? String(prev0.D).replace(/\s*\n.*$/s, '').trim() : type), system = ctx.system || (prev0 ? prev0.E : '');
@@ -359,11 +387,18 @@ function build(t, ctx) {
   const csg = casing(lastN('csgText')); let V = csg; src.V = csg ? 'sheet' : 'last'; if (!csg) { const q = all.find(r => r.d < date && r.V); V = q ? q.V : null; if (type === 'G.L') { V = null; src.V = ''; } }
   if (ctx.csg !== undefined) { V = ctx.csg; src.V = 'hand'; }
 
-  /* أكتر من IG: صف لكل واحد. باقي الأنواع: صف واحد بآخر فترة، والساعات كلها */
+  /* أكتر من IG أو أكتر من هرتز: صف لكل واحد. غير كده: صف واحد بآخر فترة، والساعات كلها */
+  const whole = list => {
+    if (list.length < 2) return { ...list[0], ids: list.map(q => q.g.i) };
+    const x = list[list.length - 1], ids = list.map(q => q.g.i), stop = t.readings.some(r => r.skip === 'واقف' && ids.includes(r.seg)), hrs = stop ? x.a.hrs : list.reduce((n, q) => n + q.a.hrs, 0);
+    notes.push(`${isNum(x.g.hz) ? `${ltr(x.g.hz + ' HZ')}: ` : 'التست '}فيه ${list.length} فترات. اتاخد متوسط آخر فترة، والساعات ${hrs}`); return { g: x.g, a: { ...x.a, hrs }, ids };
+  };
   let use = segs;
-  if (segs.length > 1 && type !== 'G.L') { const x = segs[segs.length - 1], stop = t.readings.some(r => r.skip === 'واقف'), hrs = stop ? x.a.hrs : segs.reduce((n, q) => n + q.a.hrs, 0); use = [{ g: x.g, a: { ...x.a, hrs } }]; notes.push(`التست فيه ${segs.length} فترات. اتاخد متوسط آخر فترة، والساعات ${hrs}`); }
+  if (type === 'ESP') { const by = []; for (const q of segs) { const l = by[by.length - 1]; if (l && l[0].g.run === q.g.run) l.push(q); else by.push([q]); } use = by.map(whole); }
+  else if (segs.length > 1 && type !== 'G.L') use = [whole(segs)];
+  const many = type === 'ESP' && use.length > 1;
 
-  const rows = use.map(({ g, a }) => {
+  const rows = use.map(({ g, a, ids }) => {
     const R = { seg: g.i, A: date, B: ctx.well, C: ctx.zone || (prev0 ? prev0.C : ''), D: status, E: system, F: ctx.ck || (prev0 ? prev0.F : ''), n: a.n, t0: a.t0 };
     R.G = isNum(a.whp) ? r0(a.whp) : a.whpText || 'N/A'; R.H = r0(a.sep); R.I = r0(a.liq);
     const mtu = isNum(a.bsw) ? wcRound(a.bsw) : null; R.mtu = mtu; R.J = lab.state === 'lab' && isNum(lab.wc) ? lab.wc : mtu;
@@ -376,9 +411,12 @@ function build(t, ctx) {
     } else {
       R.L = r3(isNum(gas) ? gas : 0); R.P = R.L;
       if (type === 'ESP') {
-        const list = runs(t), pick = list.find(q => q.key === ctx.run) || list[list.length - 1] || {}, hz = pick.hz, am = pick.amp;
-        R.M = isNum(hz) ? hz : prev0 ? prev0.M : null; src.M = isNum(hz) ? 'sheet' : 'last'; R.N = am || (prev0 ? prev0.N : null); src.N = am ? 'sheet' : 'last';
-        const own = (ctx.set || {})[g.i] || {}, none = [src.M === 'last' && !('M' in own) && 'الهرتز', src.N === 'last' && !('N' in own) && 'الأمبير'].filter(Boolean); run = { list, key: pick.key, asked: list.length > 1 && !list.some(q => q.key === ctx.run) && !('N' in own) }; if (none.length) { notes.push(`مش لاقي ${none.join(' ولا ')} في الشيت. المكتوب من آخر تست، راجعه`); }
+        const { list, def, mixed, loose } = runs(t, ids, 'hz' in g ? g.hz : undefined), told = ctx.run && typeof ctx.run === 'object' ? ctx.run[g.i] : ctx.run, pick = list.find(q => q.key === told) || list.find(q => q.key === def) || {}, hz = pick.hz, am = pick.amp;
+        R.M = isNum(hz) ? hz : prev0 ? prev0.M : null; R.N = am || (prev0 ? prev0.N : null); const sm = isNum(hz) ? 'sheet' : 'last', sn = am ? 'sheet' : 'last'; if (src.M !== 'last') src.M = sm; if (src.N !== 'last') src.N = sn;
+        const own = (ctx.set || {})[g.i] || {}, none = [sm === 'last' && !('M' in own) && 'الهرتز', sn === 'last' && !('N' in own) && 'الأمبير'].filter(Boolean);
+        run.push({ seg: g.i, list, key: pick.key, def, mixed, asked: (list.length > 1 || (many && loose)) && !list.some(q => q.key === told) && !('N' in own) });
+        if (none.length) notes.push(`مش لاقي ${none.join(' ولا ')} في الشيت${many ? ` لفترة الـ ${ltr(clock(a.t0))}` : ''}. المكتوب من آخر تست، راجعه`);
+        if (mixed) notes.push('الشيت مكتوب فيه أكتر من هرتز من غير وقت التغيير، فاتعمل صف واحد. راجعه');
         R.T = isNum(a.pip) ? r0(a.pip) : 'N/A';
       }
       if (type === 'SRP') { R.M = prev0 ? prev0.M : null; src.M = 'last'; const sp = lastN('ps'); R.N = isNum(sp) ? sp : prev0 ? prev0.N : null; src.N = isNum(sp) ? 'sheet' : 'last'; }
@@ -397,12 +435,12 @@ function build(t, ctx) {
   /* الصف اللي البير فضل عليه بينزل الأول */
   const finalSeg = rows.some(r => r.seg === ctx.final) ? ctx.final : rows[rows.length - 1].seg, chron = rows.slice();
   const ordered = [rows.find(r => r.seg === finalSeg), ...rows.filter(r => r.seg !== finalSeg).reverse()];
-  const last = lastTest(all, date, system, type === 'G.L' ? chron[0].O : null);
+  const last = type === 'ESP' ? lastTest(all, date, system, rows.length > 1 ? chron[0].M : null, 'M') : lastTest(all, date, system, type === 'G.L' ? chron[0].O : null);
   const sam = { sam: isNum(lastN('sam')) ? lastN('sam') : old.sam, pf: isNum(lastN('pf')) ? lastN('pf') : old.pf, rt: old.rt }; src.sam = isNum(lastN('sam')) ? 'sheet' : 'last';
 
   for (const k of ['sam', 'rt', 'pf']) if (ctx.chem && k in ctx.chem) { sam[k] = ctx.chem[k]; src[k] = 'hand'; }
   const comment = ctx.comment !== undefined ? ctx.comment : commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 });
-  ordered[0].W = comment; for (const r of ordered.slice(1)) r.W = `On IG = ${igText(r.O)} MMSCFD`;
+  ordered[0].W = comment; for (const r of ordered.slice(1)) r.W = type === 'ESP' ? `On ${r.M} HZ` : `On IG = ${igText(r.O)} MMSCFD`;
   const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, unit, older: all.filter(r => r.d < date) });
   ordered.forEach((r, i) => { r.X = i ? '' : (ctx.remarks !== undefined ? ctx.remarks : rem.text); });
   return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, run, logged: all.filter(r => r.d === date) };
@@ -497,6 +535,14 @@ function remarksText({ type, chron, finalRow, last, lab, sam, older, unit }) {
     s += ` After that ${up ? 'increased' : 'decreased'} IG to ${ig(r.O)} MMSCFD, showed ` + (Math.abs(d) <= NORMAL_BF ? `almost the same liquid rate ${r.I} BFPD` : `${d > 0 ? 'increase' : 'drop'} in avg liquid rate F/ ${q.I} BFPD T/ ${r.I} BFPD`) + (isNum(r.N) && isNum(q.N) && Math.abs(r.N - q.N) > 5 ? ` and DSP ${r.N > q.N ? 'increased' : 'decreased'} F/ ${q.N} psi T/ ${r.N} psi` : '') + '.';
   });
   if (chron.length > 1 && isNum(finalRow.O)) s += finalRow === chron[chron.length - 1] ? ` So kept the well on IG ${ig(finalRow.O)} MMSCFD.` : ` So returned IG to ${ig(finalRow.O)} MMSCFD.`;
+  /* كل هرتز بعد الأول: زي ما بيتكتب في Well Test */
+  if (type === 'ESP' && chron.length > 1) {
+    chron.slice(1).forEach((r, i) => {
+      const q = chron[i], d = Math.round(r.I - q.I), wc = isNum(r.J) ? isNum(q.J) && Math.abs(r.J - q.J) < 1 ? ' with the same WC' : ` with ${r.J}% WC` : '', pip = change('PIP', q.T, r.T, 10, ' psi');
+      s += ` ${isNum(r.M) && isNum(q.M) ? (r.M > q.M ? 'Increased' : 'Decreased') + ` Freq T/ ${r.M} HZ` : `On Freq ${r.M} HZ`}, showed ` + (r.I === 0 ? 'no liquid return' : isNormal(d, q.I) ? `almost the same liquid rate with avg ${r.I} BFPD${wc}` : `${d > 0 ? 'increase' : 'drop'} in liquid rate by +/- ${Math.abs(d)} BFPD with avg ${r.I} BFPD${wc}`) + (pip ? `, while ${pip}` : '') + '.';
+    });
+    if (finalRow !== chron[chron.length - 1]) s += ` So returned Freq to ${finalRow.M} HZ.`;
+  }
   const base = min ? 'Plan to Cont. testing the well on Min. Sep. pressure.' : PLAN[type] || PLAN['N.F'];
   /* آخر تست كان Min. Sep. والبير رجع إنتاج (أو العكس): سطر الـ Plan القديم مبقاش ينفع، والأحداث اللي تحته بتفضل */
   { const [h, ...ev] = P.plan.split('\n'), was = /min\.? ?sep/i.test(h); if (/^plan/i.test(h) && (was && !min || min && !was && /test same later|test the well later/i.test(h))) P.plan = [base, ...ev].join('\n'); }

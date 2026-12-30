@@ -20,7 +20,7 @@ const shift = t => t.hrs >= 18 ? '24 ساعة' : t.night ? 'ليل' : 'نهار'
 
 /* ---------- libraries, loaded when needed ---------- */
 const libs = {};
-const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=9cdbfb0b', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
+const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=6b38b064', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
 async function openBook(buf) {
   await lib('xlsx.full.min.js'); const o = { type: 'array', cellNF: true, cellDates: false };
   try { return XLSX.read(buf, o); } catch (e) {               // ملفات متحفوظة بطريقة ZIP مختلفة (شيتات سيجما)
@@ -84,7 +84,7 @@ async function rebuild(t) {
   const e = t.edit, use = { ...raw, readings: raw.readings.map(r => e.skip && String(r.r) in e.skip ? { ...r, skip: e.skip[r.r] ? r.skip || 'اتشالت' : '' } : r) };
   const b = E.build(use, { well: t.well, rows: await wellRows(t.well, t.id), date: t.date, unit: e.unit, type: e.type, zone: e.zone, system: e.system, ck: e.ck, csg: e.csg, chem: e.chem, set: e.set, lab: e.lab, off: e.off, final: e.final, run: e.run, comment: e.comment, remarks: e.remarks });
   t.unit = b.unit || ''; t.type = b.type; t.hrs = b.rows.reduce((n, r) => n + r.R, 0); t.lab = (e.lab || {}).state || 'ok';
-  t.out = { rows: b.rows.map(r => { const o = { ...r }; delete o.set; return o; }), last: b.last ? b.last.row.d : '', src: b.src, chem: b.chem }; if (b.run && b.run.asked) t.out.ask = 1;
+  t.out = { rows: b.rows.map(r => { const o = { ...r }; delete o.set; return o; }), last: b.last ? b.last.row.d : '', src: b.src, chem: b.chem }; if (b.run && b.run.some(q => q.asked)) t.out.ask = 1;
   return { b, raw: use };
 }
 
@@ -212,7 +212,8 @@ async function draw() {
 
   /* فترات الـ IG */
   const ranges = raw.segs.map(g => ({ g, a: E.average(raw, g.i) })).filter(q => q.a.n);
-  const igs = ranges.length > 1 && b.type === 'G.L' && h('div', {}, h('p', { class: 'sub2' }, 'البير فضل على أنهي IG؟'), h('div', { class: 'igs' }, ranges.map(q => { const r = b.rows.find(z => z.seg === q.g.i); return h('label', {}, h('input', { type: 'radio', name: 'final', id: `ig-${q.g.i}`, checked: q.g.i === b.finalSeg, onchange: () => change(e => { e.final = q.g.i; }) }), h('span', { dir: 'ltr' }, `IG ${f3(r ? r.O : q.a.ig)} · ${f0(q.a.liq)} BFPD · ${q.a.hrs} hrs`)); })));
+  const igs = ranges.length > 1 && b.type === 'G.L' && h('div', {}, h('p', { class: 'sub2' }, 'البير فضل على أنهي IG؟'), h('div', { class: 'igs' }, ranges.map(q => { const r = b.rows.find(z => z.seg === q.g.i); return h('label', {}, h('input', { type: 'radio', name: 'final', id: `ig-${q.g.i}`, checked: q.g.i === b.finalSeg, onchange: () => change(e => { e.final = q.g.i; }) }), h('span', { dir: 'ltr' }, `IG ${f3(r ? r.O : q.a.ig)} · ${f0(q.a.liq)} BFPD · ${q.a.hrs} hrs`)); })))
+    || multi && b.type === 'ESP' && h('div', {}, h('p', { class: 'sub2' }, 'البير فضل على أنهي هرتز؟'), h('div', { class: 'igs' }, b.rows.slice().sort((p, q) => p.seg - q.seg).map(r => h('label', {}, h('input', { type: 'radio', name: 'final', id: `hz-${r.seg}`, checked: r.seg === b.finalSeg, onchange: () => change(e => { e.final = r.seg; }) }), h('span', { dir: 'ltr' }, `${f3(r.M)} HZ · ${f0(r.I)} BFPD · ${r.R} hrs`)))));
 
   /* اسم البير مش أكيد: الأقرب متاخد، والمهندس بيأكد أو يختار غيره */
   const opts = unsure(t) ? [...new Set([t.well, ...t.nm.o, ...(E.nameKey(t.nm.w) && /[A-Z]{2}/i.test(t.nm.w) && !t.nm.o.some(o => E.nameKey(o) === E.nameKey(t.nm.w)) ? [t.nm.w] : [])])] : [];
@@ -220,10 +221,15 @@ async function draw() {
     h('div', { class: 'igs' }, opts.map((o, i) => { const w = S.index.wells.find(q => q.name === o); return h('label', {}, h('input', { type: 'radio', name: 'nm', id: 'nm-' + i, checked: o === t.well, onchange: () => settleName(S.tests.get(t.id), o) }), h('span', { dir: 'ltr' }, o), h('span', { class: 'mute' }, w ? (w.last ? `آخر تست ${day(w.last)}` : 'مالوش تستات') : 'بير جديد')); })),
     h('button', { class: 'btn pen', id: 'nm-ok', onclick: () => settleName(S.tests.get(t.id), t.well) }, `تمام، ${ltr(t.well)}`), h('button', { class: 'btn', id: 'nm-else', onclick: () => moveWell(S.tests.get(t.id)) }, 'بير تاني'));
 
-  /* الشيت فيه أكتر من أمبير أو هرتز: آخر قراية بتتاخد، والمهندس بيأكد أو يختار غيرها */
-  const R = b.run, amps = R && R.list.length > 1 && h('div', { class: R.asked ? 'ask on' : 'ask', role: 'radiogroup', 'aria-labelledby': 'askt' }, h('p', { class: 'sub2', id: 'askt' }, 'الشيت فيه أكتر من أمبير أو هرتز. أنهي واحد؟'),
-    h('div', { class: 'igs' }, R.list.map((q, i) => [q, i]).reverse().map(([q, i]) => h('label', {}, h('input', { type: 'radio', name: 'run', id: 'run-' + i, checked: q.key === R.key, onchange: () => change(e => { e.run = q.key; const own = (e.set || {})[b.rows[0].seg]; if (own) { delete own.M; delete own.N; } }) }), h('span', { dir: 'ltr' }, [isNum(q.hz) ? `${q.hz} HZ` : '', q.amp ? `${q.amp} A` : ''].filter(Boolean).join(' · ')), h('span', { class: 'mute' }, q.key === 'all' ? 'المدى كله' : i === R.list.length - 1 ? 'آخر قراية' : q.t !== undefined ? ltr(clock(q.t)) : '')))),
-    R.asked && h('button', { class: 'btn pen', id: 'run-ok', onclick: () => change(e => { e.run = R.key; }) }, 'تمام، آخر قراية'));
+  /* أكتر من أمبير على نفس الهرتز: المكتوب أصغر-أكبر، والمهندس بيأكد أو يختار قراية معينة */
+  const amps = r => {
+    const R = (b.run || []).find(q => q.seg === r.seg); if (!R || !(R.list.length > 1 || R.asked)) return null;
+    const pre = multi ? `run${r.seg}` : 'run', pick = k => change(e => { if (multi) e.run = { ...(e.run && typeof e.run === 'object' ? e.run : {}), [r.seg]: k }; else e.run = k; const own = (e.set || {})[r.seg]; if (own) { delete own.M; delete own.N; } });
+    const list = R.list.map((q, i) => [q, i]).reverse().sort((p, q) => (q[0].key === R.def) - (p[0].key === R.def)), now = R.list.find(q => q.key === R.key) || {}, say = q => [isNum(q.hz) ? `${q.hz} HZ` : '', q.amp ? `${q.amp} A` : ''].filter(Boolean).join(' · ');
+    return h('div', { class: R.asked ? 'ask on' : 'ask', role: 'radiogroup', 'aria-labelledby': pre + '-t' }, h('p', { class: 'sub2', id: pre + '-t' }, R.mixed ? 'الشيت فيه أكتر من هرتز من غير وقت التغيير. أنهي واحد؟' : R.list.length > 1 ? 'الأمبير اتغير في الشيت. نكتب أنهي؟' : 'الأمبير ده بتاع الهرتز ده؟'),
+      h('div', { class: 'igs' }, list.map(([q, i]) => h('label', {}, h('input', { type: 'radio', name: pre, id: `${pre}-${i}`, checked: q.key === R.key, onchange: () => pick(q.key) }), h('span', { dir: 'ltr' }, say(q)), h('span', { class: 'mute' }, q.key === R.def && q.amp && q.amp.includes('-') && R.list.length > 1 ? 'أصغر-أكبر' : i === R.list.length - 1 ? 'آخر قراية' : q.t !== undefined ? ltr(clock(q.t)) : '')))),
+      R.asked && h('button', { class: 'btn pen', id: pre + '-ok', onclick: () => pick(R.key) }, `تمام، ${ltr(now.amp ? now.amp + ' A' : say(now))}`));
+  };
 
   const lab = ed.lab || { state: 'ok' }, labBtn = (s, txt) => h('button', { id: 'lab-' + s, 'aria-pressed': String(lab.state === s), onclick: () => change(e => { e.lab = s === 'lab' ? { state: 'lab', wc: isNum(lab.wc) ? lab.wc : b.rows[0].mtu } : { state: s }; }) }, txt);
   const c = b.chem, chem = (k, label, v, src) => fld('c-' + k, label, v === null || v === undefined ? '-' : String(v), { cls: src === 'hand' ? 'hand' : src === 'last' ? 'old' : '', sub: src === 'last' ? 'من آخر تست' : '', set: q => change(e => { e.chem = e.chem || {}; if (q === '') delete e.chem[k]; else e.chem[k] = q; }) });
@@ -231,7 +237,7 @@ async function draw() {
   const left = h('div', {},
     h('section', { class: 'sec' }, h('div', { class: 'head2' }, h('h2', {}, 'صف التست'), h('button', { class: 'lnk', onclick: () => copy(rowText(b), 'الصف اتنسخ بترتيب التقرير') }, 'انسخ الصف')),
       h('p', { class: 'hint' }, t.local ? 'التستات القديمة لسه ما وصلتش. المقارنة هتظهر لما النت يرجع' : last ? `المقارنة بآخر تست ${day(last.d)}${last.Y ? '، ' + ltr(last.Y) : ''}` : `مفيش تست قديم باسم ${ltr(t.well)}. لو الاسم غلط، غيّره من آخر الصفحة`),
-      name, igs, amps, b.rows.map((r, i) => [multi && h('p', { class: 'sub2', dir: 'ltr' }, `IG = ${f3(r.O)} MMSCFD`), h('div', { class: 'grid' }, [...keys].map(k => numField(r, k, i)))]),
+      name, igs, b.rows.map((r, i) => [multi && h('p', { class: 'sub2', dir: 'ltr' }, b.type === 'ESP' ? `Freq = ${f3(r.M)} HZ` : `IG = ${f3(r.O)} MMSCFD`), amps(r), h('div', { class: 'grid' }, [...keys].map(k => numField(r, k, i)))]),
       h('p', { class: 'sub2' }, 'الـ W.C'), h('div', { class: 'seg3', role: 'group', 'aria-label': 'حالة الـ W.C' }, labBtn('mtu', 'لسه مستني المعمل'), labBtn('ok', 'المعمل أكد نفس الرقم'), labBtn('lab', 'المعمل طلع رقم تاني')),
       lab.state === 'lab' && h('div', { class: 'labn' }, h('label', { for: 'labwc' }, 'رقم المعمل %'), h('input', { id: 'labwc', inputMode: 'decimal', value: String(lab.wc), onchange: e => { const v = val(e.target.value); if (isNum(v)) change(q => { q.lab = { state: 'lab', wc: v }; }); } }), h('span', { class: 'mute' }, `MTU: ${f3(b.rows[0].mtu)}%`))),
     h('section', { class: 'sec' }, h('h2', {}, 'بيانات البير والعينة'), h('p', { class: 'hint' }, h('span', { class: 'key' }), 'مش مكتوب في الشيت، وجاي من آخر تست'),
