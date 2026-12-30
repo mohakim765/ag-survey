@@ -20,7 +20,7 @@ const shift = t => t.hrs >= 18 ? '24 ساعة' : t.night ? 'ليل' : 'نهار'
 
 /* ---------- libraries, loaded when needed ---------- */
 const libs = {};
-const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=74ddbf79', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
+const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=56e14618', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
 async function openBook(buf) {
   await lib('xlsx.full.min.js'); const o = { type: 'array', cellNF: true, cellDates: false };
   try { return XLSX.read(buf, o); } catch (e) {               // ملفات متحفوظة بطريقة ZIP مختلفة (شيتات سيجما)
@@ -35,11 +35,11 @@ let missed = false;                                             // التستا�
 async function wellRows(well, exceptId) {
   let h = S.hist[well]; missed = !S.old;
   if (!h && S.index.wells.some(w => w.name === well)) try { h = S.hist[well] = await net.call('rows', { well }); } catch (e) { if (!e.net) throw e; missed = true; }
-  h = h || { old: [], tests: [] }; const mine = [], done = new Set();
+  h = h || { old: [], tests: [] }; const mine = [], done = new Set(), old = (h.lab || []).length ? h.old.map(r => { const l = h.lab.find(q => q.day === r.d && isNum(r.J) && Math.abs(q.was - r.J) < 1e-6); if (!l) return r; const K = isNum(r.I) ? r.I * (1 - l.wc / 100) : r.K; return { ...r, J: l.wc, K, ...(l.wc !== l.was && isNum(r.P) && K > 0 ? { Q: r.P * 1e6 / K } : {}), ...(r.W ? { W: Report.settle(r.W) } : {}) }; }) : h.old;      // نتيجة المعمل على تست من ملف Well Test
   const add = (id, day, unit, out) => { if (id === exceptId || done.has(id) || !out) return; done.add(id); if (h.old.some(r => r.d === day && r.Y === unit)) return; out.rows.forEach(r => { const o = { d: day }; for (const k of 'CDEFGHIJKLMNOPQRTUVWXY') if (r[k] !== undefined && r[k] !== null && r[k] !== '') o[k] = r[k]; mine.push(o); }); };
   for (const t of S.tests.values()) if (t.well === well) add(t.id, t.date, t.unit, t.out);
   for (const t of h.tests) if (!S.tests.has(t.id) && !S.meta.has(t.id)) add(t.id, t.day, t.unit, t.out);
-  return [...mine, ...h.old].sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
+  return [...mine, ...old].sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
 }
 /* الحفظ: كتابة واحدة في المرة لكل تست، واللي ما اتبعتش يفضل على الجهاز */
 const queue = new Map(), who = id => S.meta.get(id) || {}, waiting = () => [...queue.values()].some(q => q.wait);
@@ -154,7 +154,7 @@ async function copy(text, msg) {
 const LAB = { mtu: ['W.C مستني المعمل', 'w'], ok: ['المعمل أكد', 'g'], lab: ['W.C من المعمل', 'g'] };
 function drawList() {
   if (!net.me()) return;
-  if (S.open) return; const box = $('list'), days = new Map();
+  if (S.open || location.hash === '#report') return; const box = $('list'), days = new Map();
   for (const t of [...S.tests.values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.well < b.well ? -1 : 1)) { if (!days.has(t.date)) days.set(t.date, []); days.get(t.date).push(t); }
   const seed = S.old && logBox(), more = h('button', { class: 'btn', onclick: e => { e.target.disabled = true; older(); } }, 'اعرض تستات أقدم'), left = (S.err || waiting()) && h('div', { class: 'note' }, h('p', {}, [S.err, waiting() ? 'فيه تستات محفوظة على الجهاز ده ومستنية النت عشان تتبعت' : ''].filter(Boolean).join('. ')), S.err && h('button', { class: 'btn', style: 'margin-top:10px', onclick: e => { e.target.disabled = true; start(); } }, 'جرب تاني'));
   if (!days.size) { box.replaceChildren(...[left, seed, h('p', { class: 'mute' }, S.err ? '' : S.ready ? 'لسه مفيش تستات محفوظة في آخر 3 أسابيع' : 'بيفتح التستات المحفوظة…'), S.ready && h('div', { class: 'btns' }, more)].filter(Boolean)); return; }
@@ -285,13 +285,15 @@ function rowText(b) { const q = s => { s = s === null || s === undefined ? '' : 
 function go(id) { const want = id ? '#t-' + id : '#list'; if (location.hash !== want) location.hash = want; else route(); }
 function route() {
   if (!net.me()) return;
-  const m = /^#t-(.+)$/.exec(location.hash), id = m && S.tests.has(m[1]) ? m[1] : null, moved = id !== S.open; S.open = id;
-  $('back').hidden = !id; $('drop').hidden = !!id; $('list').hidden = !!id; $('test').hidden = !id;
+  const m = /^#t-(.+)$/.exec(location.hash), id = m && S.tests.has(m[1]) ? m[1] : null, moved = id !== S.open, rep = location.hash === '#report'; S.open = id;
+  $('back').hidden = !id && !rep; $('drop').hidden = $('torep').hidden = $('list').hidden = !!id || rep; $('test').hidden = !id; if (!rep) page.hide(); else { $('saved').textContent = ''; page.show(); return; }
   if (id) { if (moved) { $('test').replaceChildren(h('p', { class: 'mute' }, 'بيحسب التست…')); window.scrollTo(0, 0); $('saved').textContent = ''; draw(); } }
   else { $('title').textContent = 'تستات الهندسية'; $('sub').textContent = 'أبو الغراديق'; $('saved').textContent = ''; drawList(); }
 }
 addEventListener('hashchange', route);
-$('back').onclick = () => go(null);
+const page = ReportPage({ S, h, $, E, net, lib, ask, toast, ltr, day, f0, f3, val, wellRows, rebuild, save, known, go: id => { fromRep = !!id; go(id); } }); let fromRep = false;      // من التقرير لتست وبالعكس
+$('torep').onclick = () => { location.hash = '#report'; };
+$('back').onclick = () => { if (S.open && fromRep) { fromRep = false; location.hash = '#report'; } else go(null); };
 $('file').onchange = e => e.target.files.length && upload([...e.target.files]);
 for (const n of ['dragover', 'drop', 'dragleave']) document.addEventListener(n, e => { e.preventDefault(); $('drop').classList.toggle('over', n === 'dragover'); if (n === 'drop' && e.dataTransfer.files.length) { if (S.open) go(null); upload([...e.dataTransfer.files]); } });
 
@@ -312,7 +314,7 @@ const typing = () => { const a = document.activeElement; return !!(a && a.closes
 $('test').addEventListener('input', e => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.target.dataset.on = 1; }); $('test').addEventListener('change', e => { delete e.target.dataset.on; });
 async function pull() {
   if (pulling || !S.ready || !net.me() || document.hidden) return; pulling = true;
-  try { for (;;) { const r = await net.call('pull', { since: S.cur || 1 }), open = take(r.rows); S.cur = r.cur; if (open) redraw = true; if (r.rows.length && !S.open) drawList(); if (!r.more) break; } } catch (e) { /* المرة الجاية */ }
+  try { for (;;) { const r = await net.call('pull', { since: S.cur || 1 }), open = take(r.rows); S.cur = r.cur; if (open) redraw = true; if (r.rows.length && !S.open) drawList(); if (r.rows.length) page.fresh(); if (!r.more) break; } } catch (e) { /* المرة الجاية */ }
   pulling = false; settle();
 }
 function settle() { if (redraw && !typing()) { redraw = false; if (S.open) draw(); } }      // تعديل مهندس تاني ينزل من غير ما يقطع كتابتك
@@ -334,7 +336,7 @@ const start = () => starting = starting || (async () => {
 
 function gate(msg) {
   const inn = !!net.me(); $('login').hidden = inn; $('home').hidden = !inn; $('user').hidden = !inn; $('lerr').hidden = !msg; $('lerr').textContent = msg || '';
-  if (inn) { $('uname').textContent = net.me().n; route(); start(); } else { S.open = null; $('back').hidden = true; $('title').textContent = 'تستات الهندسية'; $('sub').textContent = 'أبو الغراديق'; $('saved').textContent = ''; }
+  if (inn) { $('uname').textContent = net.me().n; route(); start(); } else { S.open = null; page.hide(); $('back').hidden = true; $('title').textContent = 'تستات الهندسية'; $('sub').textContent = 'أبو الغراديق'; $('saved').textContent = ''; }
 }
 net.onOut = gate;
 $('login').onsubmit = async e => {

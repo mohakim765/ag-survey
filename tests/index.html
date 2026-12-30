@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <title>تستات الهندسية</title>
-<link rel="stylesheet" href="app.css?v=74ddbf79">
+<link rel="stylesheet" href="app.css?v=56e14618">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -41,15 +41,19 @@
     <input type="file" id="file" multiple accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
     <p class="wait" id="wait" hidden></p>
   </section>
+  <button class="torep" id="torep"><b>تقرير الهندسية</b><span>مراجعة المعمل، وتقرير النهاردة من تقرير امبارح</span></button>
   <section id="list" aria-live="polite"><p class="mute" id="loading">بيفتح التستات المحفوظة…</p></section>
   <section id="test" hidden></section>
+  <section id="report" hidden></section>
   <p class="mute user" id="user" hidden><span id="uname"></span> <button class="lnk" id="exit">خروج</button></p>
 </main>
 <dialog id="dlg"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="engine.js?v=74ddbf79"></script>
-<script src="net.js?v=74ddbf79"></script>
-<script src="log.js?v=74ddbf79"></script>
-<script src="app.js?v=74ddbf79"></script>
+<script src="engine.js?v=56e14618"></script>
+<script src="net.js?v=56e14618"></script>
+<script src="log.js?v=56e14618"></script>
+<script src="report.js?v=56e14618"></script>
+<script src="reppage.js?v=56e14618"></script>
+<script src="app.js?v=56e14618"></script>
 </body>
 </html>
