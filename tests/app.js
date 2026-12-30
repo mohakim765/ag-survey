@@ -20,7 +20,7 @@ const shift = t => t.hrs >= 18 ? '24 ساعة' : t.night ? 'ليل' : 'نهار'
 
 /* ---------- libraries, loaded when needed ---------- */
 const libs = {};
-const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=9bdaf571', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
+const lib = src => libs[src] = libs[src] || new Promise((ok, no) => { const s = h('script', { src: LIB + src + '?v=597dd96c', onload: ok, onerror: () => { delete libs[src]; no(new Error('النت مش واصل. جرب تاني')); } }); document.head.append(s); });
 async function openBook(buf) {
   await lib('xlsx.full.min.js'); const o = { type: 'array', cellNF: true, cellDates: false };
   try { return XLSX.read(buf, o); } catch (e) {               // ملفات متحفوظة بطريقة ZIP مختلفة (شيتات سيجما)
@@ -123,7 +123,9 @@ async function moveWell(t) {
 async function rename(t, well, id) { const raw = S.raw.get(t.id), n = { ...t, id, well }; S.raw.set(id, raw); S.tests.set(id, n); await rebuild(n); save(n, raw); await drop(t.id); }
 async function drop(id) { const on = who(id).rev; if (on) await net.call('del', { id }); forget(id); }
 const askDate = file => dialog(end => { const i = h('input', { id: 'askdate', type: 'date', 'aria-label': 'يوم بداية التست' }); return [h('h2', {}, 'التست بدأ يوم كام؟'), h('p', {}, file), i, h('div', { class: 'btns' }, h('button', { class: 'btn pen', onclick: () => i.value && end(i.value) }, 'كمل'), h('button', { class: 'btn', onclick: () => end(null) }, 'إلغاء'))]; });
-async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch (e) { await dialog(end => { const a = h('textarea', { value: text, readOnly: true }); setTimeout(() => a.select(), 60); return [h('h2', {}, 'انسخ النص ده'), a, h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => end(1) }, 'تمام'))]; }); } }
+async function copy(text, msg) {
+  if (window.WT && window.WT.copy(text)) { toast(msg); return; }      // جوه تطبيق أندرويد
+  try { await navigator.clipboard.writeText(text); toast(msg); } catch (e) { await dialog(end => { const a = h('textarea', { value: text, readOnly: true }); setTimeout(() => a.select(), 60); return [h('h2', {}, 'انسخ النص ده'), a, h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => end(1) }, 'تمام'))]; }); } }
 
 /* ---------- list ---------- */
 const LAB = { mtu: ['W.C مستني المعمل', 'w'], ok: ['المعمل أكد', 'g'], lab: ['W.C من المعمل', 'g'] };

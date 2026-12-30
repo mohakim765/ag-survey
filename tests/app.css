@@ -72,3 +72,5 @@ dialog{border:0;border-radius:18px;padding:22px;background:var(--paper);color:va
 
 .ask{margin-bottom:14px}.ask.on{padding:2px 14px 14px;border-radius:12px;background:var(--warn2)}.ask .igs{margin-bottom:0}.ask .btn{margin-top:12px;width:100%}.ask .igs label{color:var(--ink,inherit)}
 .ask .igs span[dir]{white-space:nowrap}.ask .igs .mute{font-size:14px}
+/* متصفح أقدم من light-dark */
+@supports not (color:light-dark(#fff,#000)){:root{--bg:#f3f5f0;--paper:#fff;--ink:#172f33;--mute:#506568;--rule:#d6dfd7;--grid:#9fb3ad;--pen:#075e59;--onpen:#fff;--pen2:#dcefe8;--warn:#80530b;--warn2:#fff0c7;--bad:#a3302e;--bad2:#fae6e1;--clip:#102f33;--cell:#f8faf6}@media(prefers-color-scheme:dark){:root{--bg:#101c20;--paper:#19292d;--ink:#eef5ee;--mute:#b1c4bd;--rule:#364a4b;--grid:#5b7472;--pen:#96e0cc;--onpen:#123b35;--pen2:#254941;--warn:#f2ce7c;--warn2:#493a1d;--bad:#ffb6a8;--bad2:#492e2b;--clip:#10262b;--cell:#1d2e32}}}
