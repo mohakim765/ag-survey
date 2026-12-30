@@ -223,6 +223,7 @@ function average(t, seg) {
     const a = rows.map(r => r.v[k]).filter(isNum); if (a.length) out[k] = mean(a);
   }
   const text = rows.map(r => r.v.whp).filter(v => typeof v === 'string' && /\d\s*[-–/]\s*\d/.test(v)); if (out.whp === undefined && text.length) out.whpText = text[text.length - 1].trim();
+  const liq = rows.map(r => r.v.liq).filter(isNum); if (liq.length > 3) { out.lo = Math.min(...liq); out.hi = Math.max(...liq); }
   const pi = rows.map(r => r.v.pi).filter(v => isNum(v) && v > 0); if (pi.length) out.pip = pi[pi.length - 1];
   if (out.liq === undefined && isNum(out.oil)) out.liq = isNum(out.bsw) && out.bsw < 100 ? out.oil / (1 - out.bsw / 100) : out.oil;
   out.t0 = rows.length ? rows[0].t : null;
@@ -249,7 +250,7 @@ function runs(t, segs, hz) {
     const same = out.filter(q => q.amp && (q.hz === end.hz || !isNum(q.hz) || !isNum(end.hz) || sameHz(q.hz, end.hz)));
     if (new Set(same.map(q => q.amp)).size > 1) { const n = same.flatMap(q => q.amp.split('-')).map(Number), amp = `${Math.min(...n)}-${Math.max(...n)}`, whole = same.find(q => q.amp === amp); if (whole) def = whole.key; else { def = 'all'; out.unshift({ key: 'all', hz: end.hz, amp }); } }
   }
-  return { list: out, def, mixed: new Set(out.map(q => q.hz)).size > 1 && out.some((q, i) => i && isNum(q.hz) && isNum(out[i - 1].hz) && !sameHz(q.hz, out[i - 1].hz)), loose };
+  return { list: out, def, mixed: new Set(out.map(q => q.hz)).size > 1 && out.some((q, i) => i && isNum(q.hz) && isNum(out[i - 1].hz) && !sameHz(q.hz, out[i - 1].hz)), loose: loose && !colA };
 }
 
 /* ---------- well names ---------- */
@@ -335,23 +336,24 @@ function readComment(w) {
   return { h2s: n(/H2S\s*[=:]*\s*([\d.]+)/i), co2: n(/CO2\s*[=:]*\s*([\d.]+)/i), api: n(/API\s*[=:]*\s*([\d.]+)/i), mf: n(/M\.? ?F\.?\s*[=:]*\s*(\d*\.?\d+)/i), cl: c, tank: /M\.? ?F[^\n]{0,14}tank/i.test(w), sam: n(/SAM[^\d\n]{0,14}([\d.]+)/i), rt: n(/R\.? ?T\.?\s*[=:]*\s*([\d.]+)/i), pf: n(/P\.? ?F\.?\s*[=:]*\s*([\d.]+)/i) };
 }
 /* Remarks القديمة: الكلام · الـ Plan وما بعده · الـ N.B */
+const PLANS = /\bplan\s*:?\s+(?:to|for|follow\w*|perform\w*|conduct\w*|periodic\w*|keep|check|wait)\b/gi;
 function splitRemarks(x) {
   x = String(x || '').replace(/\r/g, ''); const i = x.search(/●?\s*N\.?\s?B\b\s*[.:]/), a = i >= 0 ? x.slice(0, i) : x, nb = i >= 0 ? x.slice(i).replace(/^[●\s]*/, '● ').trim() : '';
   /* "& plan to adjust dose by lab team" جوه سطر حدث مش هي الـ Plan بتاعة التست */
-  let p = -1; for (const m of a.matchAll(/\bplan\s*:?\s+(to|for|follow\w*)\b/gi)) if (!/(&|\band|\bwith|\bas|\bper)\s*$/i.test(a.slice(0, m.index))) { p = m.index; break; }
-  if (p < 0) { const m = /\bplan\s*:?\s+(to|for|follow\w*)\b/i.exec(a); if (m && !/^[\s●*]*On\b/i.test(a.slice(a.lastIndexOf('\n', m.index) + 1))) p = m.index; }
+  let p = -1; for (const m of a.matchAll(PLANS)) if (!/(&|\band|\bwith|\bas|\bper)\s*$/i.test(a.slice(0, m.index))) { p = m.index; break; }
+  if (p < 0) { const m = new RegExp(PLANS.source, 'i').exec(a); if (m && !/^[\s●*]*On\b/i.test(a.slice(a.lastIndexOf('\n', m.index) + 1))) p = m.index; }
   return { body: (p >= 0 ? a.slice(0, p) : a).trim(), plan: p >= 0 ? a.slice(p).trim() : '', nb };
 }
 
 /* ---------- choosing the last test ---------- */
 const sysKey = s => { s = String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim(); return /^MIN/.test(s) || /FLARE/.test(s) ? 'MIN' : s; };
 const typeKey = s => { s = String(s || '').toUpperCase(); return /ESP/.test(s) ? 'ESP' : /SRP/.test(s) ? 'SRP' : /P\.?L\b|PLUNGER/.test(s) ? 'P.L' : /G\.?L/.test(s) ? 'G.L' : /G\.?W/.test(s) ? 'G.W' : /N\.?F/.test(s) ? 'N.F' : s; };
-/* rows: صفوف البير الأقدم من التست، الأحدث في الأول وترتيبها زي التقرير جوه اليوم الواحد */
-function lastTest(rows, date, system, v, k = 'O') {
+/* rows: صفوف البير الأقدم من التست، الأحدث في الأول وترتيبها زي التقرير جوه اليوم الواحد.
+   آخر تست = اللي قبله على طول، حتى لو على ضغط تاني. ولو كان فيه أكتر من IG: الصف اللي البير فضل عليه، مش أقرب IG. كده المهندسين بيقارنوا */
+function lastTest(rows, date) {
   const old = rows.filter(r => r.d < date); if (!old.length) return null;
-  const same = old.filter(r => sysKey(r.E) === sysKey(system)), pool = same.length ? same : old, d = pool[0].d, day = pool.filter(r => r.d === d);
-  const row = isNum(v) && day.length > 1 ? day.slice().sort((a, b) => Math.abs((a[k] || 0) - v) - Math.abs((b[k] || 0) - v))[0] : day[0];
-  return { row, day, head: day.find(r => r.X) || day[0] };
+  const day = old.filter(r => r.d === old[0].d), head = day.find(r => r.X) || day[0];
+  return { row: head, day, head };
 }
 
 /* ---------- building the row ---------- */
@@ -404,7 +406,7 @@ function build(t, ctx) {
     const mtu = isNum(a.bsw) ? wcRound(a.bsw) : null; R.mtu = mtu; R.J = lab.state === 'lab' && isNum(lab.wc) ? lab.wc : mtu;
     let gas = a.gas;
     if (type === 'G.L') {
-      R.M = r0(a.us); R.N = r0(a.ds); let ig = a.ig; if (!isNum(ig)) { const p = lastTest(all, date, system); if (p && isNum(p.row.O)) { ig = p.row.O; src.O = 'last'; notes.push('الـ IG مش مكتوب في الشيت. اتاخد من آخر تست'); } }
+      R.M = r0(a.us); R.N = r0(a.ds); let ig = a.ig; if (!isNum(ig)) { const p = lastTest(all, date); if (p && isNum(p.row.O)) { ig = p.row.O; src.O = 'last'; notes.push('الـ IG مش مكتوب في الشيت. اتاخد من آخر تست'); } }
       R.O = r3(ig);
       if (isNum(gas) && isNum(R.O) && gas < R.O - .0005) { notes.push(`الغاز الكلي في الشيت ${r3(gas)} أقل من الـ IG ${R.O}. اتكتب FM gas صفر`); gas = R.O; }
       R.L = r3(gas); R.P = isNum(R.L) && isNum(R.O) ? r3(Math.max(0, R.L - R.O)) : null;
@@ -421,7 +423,7 @@ function build(t, ctx) {
       }
       if (type === 'SRP') { R.M = prev0 ? prev0.M : null; src.M = 'last'; const sp = lastN('ps'); R.N = isNum(sp) ? sp : prev0 ? prev0.N : null; src.N = isNum(sp) ? 'sheet' : 'last'; }
     }
-    R.R = a.hrs; R.U = r0(isNum(a.wht) ? a.wht : isNum(a.st) ? a.st : a.oilt); R.V = V; R.Y = unit; R.ship = isNum(a.ship) ? r3(a.ship) : null;
+    R.R = a.hrs; R.U = r0(isNum(a.wht) ? a.wht : isNum(a.st) ? a.st : a.oilt); R.V = V; R.Y = unit; R.ship = isNum(a.ship) ? r3(a.ship) : null; R.lo = r0(a.lo); R.hi = r0(a.hi);
     const S = (ctx.set && ctx.set[g.i]) || {}; for (const k in S) R[k] = S[k];
     if (isNum(R.L) && isNum(R.O) && type === 'G.L' && S.P === undefined) R.P = r3(Math.max(0, R.L - R.O));
     R.K = isNum(R.I) && isNum(R.J) ? R.I * (1 - R.J / 100) : null; R.Q = isNum(R.P) && R.K > 0 ? R.P * 1e6 / R.K : 0; R.set = Object.keys(S);
@@ -435,26 +437,60 @@ function build(t, ctx) {
   /* الصف اللي البير فضل عليه بينزل الأول */
   const finalSeg = rows.some(r => r.seg === ctx.final) ? ctx.final : rows[rows.length - 1].seg, chron = rows.slice();
   const ordered = [rows.find(r => r.seg === finalSeg), ...rows.filter(r => r.seg !== finalSeg).reverse()];
-  const last = type === 'ESP' ? lastTest(all, date, system, rows.length > 1 ? chron[0].M : null, 'M') : lastTest(all, date, system, type === 'G.L' ? chron[0].O : null);
-  const sam = { sam: isNum(lastN('sam')) ? lastN('sam') : old.sam, pf: isNum(lastN('pf')) ? lastN('pf') : old.pf, rt: old.rt }; src.sam = isNum(lastN('sam')) ? 'sheet' : 'last';
+  const last = lastTest(all, date);
+  const sam = { sam: isNum(lastN('sam')) ? lastN('sam') : old.sam, pf: isNum(lastN('pf')) ? lastN('pf') : old.pf, rt: old.rt }; for (const k of ['sam', 'pf']) src[k] = isNum(lastN(k)) ? 'sheet' : 'last'; src.rt = 'last';
 
   for (const k of ['sam', 'rt', 'pf']) if (ctx.chem && k in ctx.chem) { sam[k] = ctx.chem[k]; src[k] = 'hand'; }
-  const comment = ctx.comment !== undefined ? ctx.comment : commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 });
+  const before = all.filter(r => r.d < date), comment = ctx.comment !== undefined ? ctx.comment : commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1, older: before, many: rows.length > 1 });
   ordered[0].W = comment; for (const r of ordered.slice(1)) r.W = type === 'ESP' ? `On ${r.M} HZ` : `On IG = ${igText(r.O)} MMSCFD`;
-  const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, unit, older: all.filter(r => r.d < date) });
+  const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, unit, src, older: before });
   ordered.forEach((r, i) => { r.X = i ? '' : (ctx.remarks !== undefined ? ctx.remarks : rem.text); });
-  return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, run, logged: all.filter(r => r.d === date) };
+  return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1, older: before, many: rows.length > 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, run, logged: all.filter(r => r.d === date) };
 }
 
-const igText = v => v >= 1 ? Math.round(v * 100) / 100 : v;
+/* ---------- كلام مهندسين البير نفسه ----------
+   كل بير ليه طريقة كتابة بتتنقل من تست للي بعده: فيه بير بيتكتبله الـ PIP كل مرة، وبير الأمبير، وبير من غيرهم.
+   فالبرنامج بيبص على آخر 3 Remarks للبير وهو بيكتب، ومفيش أي اسم بير هنا */
+const SAYS = {
+  hz: /\bhz\b/i, avg: /\bavg|average/i, wc: /\bw\.? ?c\b|water cut/i, pip: /\bp\.?i\.?p?\.?\b|intake/i, amp: /\bamps?\b|ampere|motor current/i, dsp: /\bd\.?s\.?p?\b/i,
+  csg: /\bcsg|casing/i, bopd: /\bbopd\b|\d ?bo\b/i, gas: /\bgas rate|f\.?m\.? gas|formation gas|total gas/i, wh: /\bwhf?p\b/i, sam: /\bsam\b/i, rt: /\br\.? ?t\b|run ?time/i, pf: /\bp\.? ?f\b|fillage/i, lab: /(?:^|[^e\s]|[^b\s]e)\s*\bconfirmed by (?:the |ag )?lab/i
+};
+function voice(older, min) {
+  const B = []; for (const r of older) if (r.X && (sysKey(r.E) === 'MIN') === min) { const b = splitRemarks(r.X).body; if (b) B.push(b); if (B.length === 3) break; }
+  const says = k => B.length ? B.filter(b => SAYS[k].test(b)).length / B.length : 0;
+  return { B, says, usual: k => says(k) >= .5 };
+}
+/* تست مستمر على Min. Sep: نفس جملة امبارح بأرقام النهارده. بس لو كل رقم فيها معروف ومفيهاش حدث */
+const EVENT = /\bafter|\bthen\b|increas|decreas|\bdrop|divert|start|fluctuat|ceased|\b\d ?(?:st|nd|rd|th)\b|\bfrom\b|\bF\/|trial|found|ended|compar|stop|optimi|kick/i;
+function refill(b, c, pend) {
+  b = b.replace(/^[●\s]*remarks\s*:?\s*-*\s*/i, '').replace(/^●\s*/, '').replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\bcont[`'’.]*\s+/i, 'Cont. ').replace(/\bshowed an? avg/i, 'showed avg').trim();
+  if (!b || EVENT.test(b)) return '';
+  const unit = /mobile/i.test(b) ? 'mobile' : /fixed/i.test(b) ? 'fixed' : ''; if (unit && sigmaKind(c.Y) !== unit) return '';
+  const got = {}, put = (k, re) => { b = b.replace(re, (m, a, n, z) => { const v = { I: c.I, J: c.J, L: c.L, O: c.O, P: c.P, N: c.N, ship: c.ship }[k]; if (!isNum(v)) { got.bad = 1; return m; } got[k] = 1; return `${a}{${k}}${typeof z === 'string' ? z : ''}`; }); };
+  b = b.replace(/\s*\(\s*(?:will?\b|after conf|conf)[^()]*\)/gi, '');
+  put('ship', /(production line[\s=:+/-]*)(\d*\.?\d+)/i); put('L', /(total gas(?: rate)?(?: of)?[\s=:+/-]*)(\d*\.?\d+)( ?)/i); put('P', /(formation gas(?: rate)?(?: of)?[\s=:+/-]*)(\d*\.?\d+)/i); put('P', /()(\d*\.?\d+)(?= ?MMSCFD formation gas)/i);
+  put('O', /(\b(?:i\.? ?g\.?|g\.? ?i\.?)[\s=:]*)(\d*\.?\d+)/i); put('I', /(liquid rate(?: with)?(?: an)?(?: avg\.?)?(?: of)?[\s=:+/-]*)(\d+(?:\.\d+)?)/i); put('J', /(w\.? ?c\.?(?: of)?[\s=:]*)(\d+(?:\.\d+)?)( ?%)/i); put('J', /()(\d+(?:\.\d+)?)( ?% ?w\.? ?c)/i); put('N', /(\bdsp[\s=:]*)(\d+)/i);
+  if (got.bad || !got.I || /\d/.test(b)) return '';
+  const v = { I: c.I, J: `${c.J}`, L: r3(c.L), O: igText(c.O), P: r3(c.P), N: c.N, ship: c.ship };
+  b = b.replace(/(\{J\} ?%(?: ?w\.? ?c\.?)?)/i, `$1${pend}`).replace(/\{(\w+)\}/g, (m, k) => v[k]).replace(/\}/g, '').replace(/ (?=[,.])/g, '').replace(/(\d)(?=MMSCF|BFPD)/g, '$1 ');
+  return b.replace(/[\s.,]*$/, '') + '.';
+}
+const sigmaKind = u => /fixed/i.test(u || '') ? 'fixed' : /sigma-?\s?11|mobile/i.test(u || '') ? 'mobile' : '';
+
+const igText = v => Math.abs(v - r1(v)) <= .0051 ? r1(v) : r3(v);          // متوسط 1.002 بيتكتب 1، و1.358 زي ما هو
 const kppm = v => { const k = v / 1000; return k >= 10 ? Math.round(k) : r1(k); };
 const isSigma = u => /sigma/i.test(String(u || ''));
 /* مسار السائل والغاز في تستات الـ Min. Sep. */
 const pathOf = (row, unit) => sysKey(row.E) !== 'MIN' ? '' : isNum(row.ship) || isSigma(unit) ? 'ship' : 'flare';
-function commentText({ type, row, chem, lab, unit, sam, tank }) {
-  const L = [], path = pathOf(row, unit);
+function commentText({ type, row, chem, lab, unit, sam, tank, older, many }) {
+  const L = [], path = pathOf(row, unit), min = !!path, C = []; for (const r of older || []) if (r.W && (sysKey(r.E) === 'MIN') === min) { C.push(String(r.W)); if (C.length === 3) break; }
+  const usual = re => many || !C.length || C.filter(w => re.test(w)).length / C.length >= .5;
   if (path) L.push(path === 'ship' ? '(Min. press., Liq. T/ tank & gas partially T/ prod.)' : '(Min. press., Liq. T/ tank & gas T/ flare)');
-  const lead = type === 'G.L' && isNum(row.O) ? `On IG = ${igText(row.O)} MMSCFD, ` : type === 'ESP' && row.M ? `On ${row.M} HZ, ` : '';
+  else {                                                       // السايل والغاز رايحين فين: من كومنت امبارح لو التست مستمر على نفس الضغط
+    const q = (older || [])[0], on = q && q.W && sysKey(q.E) === sysKey(row.E) && (Date.parse(row.A || row.d) - Date.parse(q.d)) / 864e5 <= 2;
+    const way = on && String(q.W).split('\n').map(x => x.trim()).find(x => /liq/i.test(x) && /\bgas\b/i.test(x) && /tank|flare|\bPL\b|prod/i.test(x) && !/\d|after|test|SIGMA/i.test(x)); if (way) L.push(tidy(way.replace(/\s+/g, ' ')));
+  }
+  const lead = type === 'G.L' && isNum(row.O) && usual(/\bI\.? ?G\b|\bG\.? ?I\b/i) ? `On IG = ${igText(row.O)} MMSCFD, ` : type === 'ESP' && row.M && usual(/\bHZ\b/i) ? `On ${row.M} HZ, ` : '';
   const wc = lab.state === 'ok' ? 'BS&W F/ MTU & lab' : lab.state === 'lab' && isNum(lab.wc) ? `BS&W F/ MTU = ${row.mtu} % & F/ lab = ${lab.wc} %` : 'BS&W F/ MTU & will be confirmed by lab';
   L.push(lead + wc); const c = [];
   if (isNum(chem.h2s)) c.push(`H2S= ${chem.h2s} PPM`); if (isNum(chem.co2)) c.push(`CO2= ${chem.co2} %`); if (isNum(chem.mf)) c.push(`M.F= ${chem.mf}${tank ? ' (Tank)' : ''}`);
@@ -474,17 +510,15 @@ function tidy(x) {
   return x.replace(/\b([a-z]{4,}) \1\b/g, '$1').replace(/^plan\b/gm, 'Plan').replace(/^(Plan(?: to)?) follow(?:ed)?[ -]+-?up\b/gim, '$1 follow up').replace(/^Plan (follow up)/gm, 'Plan to $1').replace(/^Plan following up/gm, 'Plan to follow up').replace(/^(Plan[^\n]*?)\s+([.,])/gm, '$1$2').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n');
 }
 
-/* الحدود دي محسوبة من تستات من مارس لديسمبر 2026: امتى المهندسين كتبوا normal وامتى slight */
-const NORMAL_BF = 7, NORMAL_PC = 2.5;
+/* normal = 7 BFPD أو أقل، أو 2% أو أقل (القاعدة المتفق عليها). والـ slight من التستات القديمة: لحد 15 BFPD ولحد 10% */
+const NORMAL_BF = 7, NORMAL_PC = 2;
 const isNormal = (d, p) => Math.abs(d) <= NORMAL_BF || Math.abs(d) <= Math.abs(p) * NORMAL_PC / 100;
-const isSlight = (d, p) => { const a = Math.abs(d), pc = p ? a / Math.abs(p) * 100 : 100; return (a <= 12 && pc < 25) || (a <= 35 && pc < 6); };
+const isSlight = (d, p) => Math.abs(d) <= 15 && Math.abs(d) <= Math.abs(p) / 10;
 const PLAN = { ESP: 'Plan to follow up well parameters and test same later.', 'G.L': 'Plan to follow up gas lift parameters till test same later.', SRP: 'Plan to follow up SRP parameters till test same later on.', 'G.W': 'Plan to follow up the well till test same later.', 'N.F': 'Plan to follow up well parameters till test same later.' };
-const ampRange = v => (String(v === null || v === undefined ? '' : v).match(/\d+(\.\d+)?/g) || []).map(Number);
-/* PIP increased F/ 409 psi T/ 420 psi · الفرق الصغير مش بيتكتب */
-function change(name, a, b, tol, unit) {
-  if (!isNum(a) || !isNum(b) || Math.abs(b - a) <= tol) return '';
-  return `${name} ${b > a ? 'increased' : 'decreased'} F/ ${a}${unit} T/ ${b}${unit}`;
-}
+/* الفرق اللي بيتكتب حتى لو البير مش متعود عليه: من التستات القديمة، الحد اللي بعده أغلبهم بيكتبوه */
+const TELL = { pip: 20, amp: 3, dsp: 20, wh: 60, gas: 3 };
+const numbers = v => (String(v === null || v === undefined ? '' : v).match(/\d+(\.\d+)?/g) || []).map(Number);
+const moved = (name, a, b, unit) => `${name} ${b > a ? 'increased' : 'decreased'} F/ ${a}${unit} T/ ${b}${unit}`;
 /* الـ Plan والأحداث والـ N.B من آخر تست. اللي ناقص منهم يتجاب من اللي قبله */
 function carried(last, older) {
   const P = splitRemarks(last && last.head && last.head.X);
@@ -496,60 +530,85 @@ function carried(last, older) {
   if (!P.nb) for (const r of older) if (r.X) { const q = splitRemarks(r.X); if (q.nb) { P.nb = q.nb; break; } }
   P.plan = tidy(P.plan); P.nb = tidy(P.nb); return P;
 }
-function remarksText({ type, chron, finalRow, last, lab, sam, older, unit }) {
-  const c = chron[0], p = last && last.row, P = carried(last, older || []), min = sysKey(c.E) === 'MIN';
-  const labNote = lab.state === 'mtu' ? ' (will be confirmed by lab)' : ' (confirmed by lab)', ig = igText;
-  let on = type === 'ESP' && c.M ? ` on Freq ${c.M} HZ` : type === 'G.L' && isNum(c.O) ? ` on IG = ${ig(c.O)} MMSCFD` : '';
-  if (type === 'ESP' && p && isNum(p.M) && p.M > 0 && isNum(c.M) && Math.abs(p.M - c.M) >= .5) on = ` after ${c.M > p.M ? 'increasing' : 'decreasing'} Freq F/ ${p.M} T/ ${c.M} HZ`;
-  const path = pathOf(c, unit), way = path === 'ship' ? ` (Liquid to tank & gas partially to PL${isSigma(unit) ? ' using SIGMA compressor' : ''})` : path ? ' (Liquid to tank & gas to flare)' : '';
-  let s = min ? `Cont. testing the well on Min. Sep. pressure${way}${on}` : `Tested the well${on}`;
-  const wcNow = isNum(c.J) ? c.J : null, gasWell = type === 'G.W' || type === 'N.F';
-  if (c.I === 0) {
-    s += ', showed no liquid return' + (isNum(c.L) && c.L > 0 ? ` with gas rate ${c.L} MMSCFD` : '') + '.';
-  } else if (min) {
-    s += `, showed avg liquid rate +/- ${c.I} BFPD` + (wcNow !== null ? ` with avg WC ${wcNow} %${labNote}` : '') + (isNum(c.L) ? `, and avg total gas rate ${c.L} MMSCFD` : '') + (isNum(c.ship) ? ` while Gas to production line +/- ${c.ship} MMSCFD` : '') + '.';
-  } else if (!p || !isNum(p.I)) {
-    s += `, showed avg liquid rate ${c.I} BFPD` + (wcNow !== null ? ` with ${wcNow}% WC${labNote}` : '') + (gasWell && isNum(c.L) ? `, and formation gas ${c.L} MMSCFD` : '') + '.';
+/* src: كل قراية جت من الشيت ده ولا من تست قديم. القديم ما بيتقالش عليه إنه نتيجة التست */
+function remarksText({ type, chron, finalRow, last, lab, sam, older, src }) {
+  older = older || []; src = src || {};
+  chron = chron.map(r => ({ ...r, I: r0(r.I) })); const fin = finalRow.seg;
+  const c = chron[0], p = last && last.row, P = carried(last, older), min = sysKey(c.E) === 'MIN', S = voice(older, min), now = k => src[k] !== 'last';
+  const pend = lab.state === 'mtu' ? ' (will be confirmed by lab)' : lab.state === 'lab' || S.usual('lab') ? ' (confirmed by lab)' : '';
+  const wc = isNum(c.J) ? c.J : null, wp = p && isNum(p.J) ? r1(p.J) : null, wcMoved = wc !== null && wp !== null && Math.abs(wc - wp) >= 1;
+  const gap = older.length ? (Date.parse(c.A || c.d) - Date.parse(older[0].d)) / 864e5 : 0; let s = '';
+  if (min) {
+    const kind = sigmaKind(c.Y), gone = older.length && sysKey(older[0].E) === 'MIN' && gap <= 2;
+    const flare = gone && !isNum(c.ship) && S.B.length && /liq\w* to tank ?(?:&|and|,) ?gas to flare/i.test(S.B[0]) ? ' (liquid to tank & gas to flare)' : '';
+    s = chron.length === 1 && gone && S.B.length ? refill(S.B[0], c, pend) : '';
+    if (!s) s = `${gone ? 'Cont. testing' : 'Tested'} the well` + (kind && isNum(c.ship) ? ` thru SIGMA ${kind} ZFU to min. press. (Liquid to tank & gas partially to PL using SIGMA compressor)` : /flare/i.test(c.E) ? ' to flare' : ` on Min. Sep. pressure${flare}`) + (type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '')
+      + (!isNum(c.I) ? ', showed' : c.I === 0 ? ', showed no liquid return' : `, showed avg liquid rate +/- ${c.I} BFPD` + (wc !== null ? ` with avg W.C ${wc} %${pend}` : '')) + (isNum(c.L) && c.L > 0 ? ` and avg total gas rate ${c.L} MMSCFD` : '') + (isNum(c.ship) && c.ship > 0 ? ` while Gas to production line +/- ${c.ship} MMSCFD` : '') + '.';
   } else {
-    const d = Math.round(c.I - p.I), normal = isNormal(d, p.I), wh = [];
-    /* تست normal: المهندسين بيكتبوه قصير، ويذكروا التغيير الكبير بس */
-    const big = (a, b) => normal ? b : a;
-    s += normal ? ', showed normal test' + (gasWell ? ` with avg ${c.I} BFPD` : '') : `, showed ${isSlight(d, p.I) ? 'slight ' : ''}${d > 0 ? 'increase' : 'drop'} in liquid rate by +/- ${Math.abs(d)} BFPD with avg ${c.I} BFPD`;
-    const wp = isNum(p.J) ? r1(p.J) : null, wcMoved = isNum(wcNow) && wp !== null && Math.abs(wcNow - wp) >= big(1, 3);
-    if (wcMoved) wh.push(`WC ${wcNow > wp ? 'increased' : 'decreased'} F/ ${wp}% T/ ${wcNow}%${labNote}`);
-    else if (!normal && isNum(wcNow)) s += (wp !== null ? ` at the same WC ${wcNow}%` : ` with ${wcNow}% WC`) + (lab.state === 'mtu' || wp === null ? labNote : '');
-    if (type === 'ESP') {
-      wh.push(change('PIP', isNum(p.T) ? Math.round(p.T) : null, c.T, big(10, 30), ' psi'));
-      const a = ampRange(c.N), b = ampRange(p.N); if (a.length && b.length) { if (Math.abs(mean(a) - mean(b)) > big(1, Math.max(3, mean(b) * .1))) wh.push(`motor current ${mean(a) > mean(b) ? 'increased' : 'decreased'} F/ ${p.N} T/ ${c.N} A`); }
-    } else if (type === 'G.L') wh.push(change('DSP', isNum(p.N) ? Math.round(p.N) : null, c.N, big(15, 30), ' psi'));
-    else if (type === 'SRP') { if (isNum(sam.sam) && !normal) wh.push(`SAM reading ${sam.sam} BFPD${isNum(sam.rt) ? ` @ R.T ${sam.rt} %` : ''}`); }
-    if (gasWell) {
-      const g = change('formation gas', isNum(p.L) ? r3(p.L) : null, c.L, .03 * (p.L || 1), ' MMSCFD'); if (g) wh.push(g); else if (isNum(c.L)) s += `, and formation gas ${c.L} MMSCFD`;
-      if (isNum(p.G) && isNum(c.G) && Math.abs(c.G - p.G) > 50) { const k = Math.round(c.G - p.G); wh.push(`WHFP ${k > 0 ? 'increased' : 'decreased'} F/ ${Math.round(p.G)} psi T/ ${Math.round(c.G)} psi (${k > 0 ? '+' : '-'} ${Math.abs(k)} psi)`); }
+    /* البداية: التردد أو الـ IG */
+    const hz = type === 'ESP' && isNum(c.M) && c.M > 0, was = p && isNum(p.M) && p.M > 0 ? p.M : null;
+    if (hz && was && Math.abs(was - c.M) >= .5 && typeKey(p.D) === 'ESP') s = `Tested the well 1st test after ${c.M > was ? 'increasing' : 'decreasing'} Freq F/ ${was} HZ T/ ${c.M} HZ`;
+    else if (hz) s = 'Tested the well' + (S.B.length > 1 && !S.says('hz') ? '' : ` on Freq ${c.M} HZ${S.B.slice(0, 2).some(b => /switch ?board/i.test(b)) ? ' "Switch board"' : ''}`);
+    else s = 'Tested the well' + (type === 'G.L' && isNum(c.O) ? ` on IG = ${igText(c.O)} MMSCFD` : '');
+    /* الـ rate مش ثابت جوه التست نفسه: الفرق بين أقل وأعلى قراية نص المتوسط أو أكتر */
+    const swing = isNum(c.lo) && isNum(c.hi) && c.I > 0 && c.hi - c.lo >= Math.max(30, c.I / 2) ? ` (fluctuated between ${c.lo} and ${c.hi} BFPD)` : '';
+    const wh = [], add = x => x && wh.push(x), lastN = v => { const n = numbers(v); return n.length ? n[n.length - 1] : null; };
+    if (!p || !isNum(p.I) || p.I === 0 || !isNum(c.I)) {
+      s += !isNum(c.I) ? '' : c.I === 0 ? ', showed no liquid return' : `, showed avg liquid rate ${c.I} BFPD${swing}` + (wc !== null ? ` with WC ${wc} %${pend}` : '');
+      if (type === 'ESP' && isNum(c.T)) add(`PIP ${c.T} psi`); if (type === 'G.L' && isNum(c.N)) add(`DSP ${c.N} psi`); if ((type === 'G.W' || type === 'N.F') && c.L > 0) add(`avg gas rate ${c.L} MMSCFD`);
+      s += (wh.length ? (isNum(c.I) ? ' while ' : ', showed ') + wh.join(' and ') : '') + (p && p.I === 0 && c.I > 0 ? `, last test dated ${longDate(p.d)} showed no flow.` : '.');
+    } else {
+      const d = Math.round(c.I) - Math.round(p.I), normal = isNormal(d, p.I), tell = (k, by) => !normal && S.usual(k) || by > TELL[k];
+      const up = S.B.map(b => /(improve?ment|increase|gain) in (?:avg )?(?:liquid|rate)/i.exec(b)).filter(Boolean)[0], word = d > 0 ? !up ? 'increase' : /^imp/i.test(up[1]) ? 'improvement' : up[1].toLowerCase() : 'drop';
+      if (c.I === 0) s += ', showed no liquid return';
+      else if (normal) { const b = S.B.find(x => /\bnormal\b/i.test(x)); s += ', showed normal test' + ((b ? SAYS.avg.test(b) : S.usual('avg')) || swing ? ` with avg ${c.I} BFPD${swing}` : ''); }
+      else s += `, showed ${isSlight(d, p.I) ? 'slight ' : ''}${word} in liquid rate by +/- ${Math.abs(d)} BFPD with avg ${c.I} BFPD${swing}`;
+      if (c.I > 0 && wcMoved && (!normal || Math.abs(wc - wp) >= 2)) add(moved('WC', wp, wc, '%') + pend);
+      else if (c.I > 0 && wc !== null && !normal && (S.usual('wc') || lab.state === 'lab')) s += ` and ${wc}% WC${pend}`;
+      /* الغاز في آبار الغاز والـ N.F، والـ formation gas في الجاز ليفت */
+      if ((type === 'G.W' || type === 'N.F') && isNum(c.L) && isNum(p.L) && p.L > 0) { const g = Math.abs(c.L - p.L) / p.L * 100; if (g > TELL.gas) add(moved('gas rate', r3(p.L), c.L, ' MMSCFD')); else if (!normal || S.usual('gas')) add(`almost the same gas rate ${c.L} MMSCFD`); }
+      if (type === 'G.L' && !normal && S.usual('gas') && isNum(c.P)) add(isNum(p.P) && Math.abs(c.P - p.P) > .1 ? moved('formation gas', r3(p.P), r3(c.P), ' MMSCFD') : `formation gas ${r3(c.P)} MMSCFD`);
+      if (type === 'ESP') {
+        const t = numbers(c.T), a = lastN(p.T), b = lastN(c.T);
+        if (t.length > 1 && Math.abs(t[0] - b) > 5) { if (tell('pip', 0)) add(`PIP fluctuated F/ ${t[0]} psi T/ ${b} psi`); }
+        else if (b !== null && a !== null && Math.round(a) !== b && tell('pip', Math.abs(a - b) - (normal ? 25 : 0))) add(Math.abs(a - b) > 5 ? moved('PIP', Math.round(a), b, ' psi') : `PIP ${b} psi`);
+        else if (b !== null && !normal && S.usual('pip')) add(`PIP ${b} psi`);
+        const m = numbers(c.N), q = numbers(p.N);
+        if (now('N') && m.length && q.length) {
+          const by = Math.abs(mean(m) - mean(q)), wide = m.length > 1 && m[0] !== m[m.length - 1];
+          if (!normal && by > TELL.amp) add(`motor current ${mean(m) > mean(q) ? 'increased' : 'decreased'} F/ ${p.N} A T/ ${c.N} A`);
+          else if (!normal && S.usual('amp')) add(wide ? `motor current fluctuated F/ ${m[0]} A T/ ${m[m.length - 1]} A` : by <= .5 ? 'at the same running AMP' : `running AMP ${c.N} A`);
+        }
+      }
+      if (type === 'G.L' && isNum(c.N)) { const a = isNum(p.N) ? Math.round(p.N) : null, by = a === null ? 0 : Math.abs(a - c.N); if (tell('dsp', by - (normal ? 5 : 0))) add(by > 5 ? moved('DSP', a, c.N, ' psi') : `DSP ${c.N} psi`); }
+      if (type !== 'G.L' && isNum(c.G) && isNum(p.G) && c.G > 0 && (Math.abs(c.G - p.G) > TELL.wh || !normal && S.usual('wh') && Math.abs(c.G - p.G) > 10)) add(moved('WHP', Math.round(p.G), c.G, ' psi'));
+      if (type === 'ESP' && !normal && S.usual('csg') && c.V && src.V !== 'last') { const a = numbers(p.V)[0], b = numbers(c.V)[0], side = /prod/i.test(c.V) ? ' (open to prod.)' : /flare/i.test(c.V) ? ' (open to flare)' : ''; if (isNum(a) && isNum(b) && Math.abs(a - b) > 5) add(moved('CSGP', a, b, ' psi') + side); else if (side) add(`CSG side${side.replace(/[()]/g, '')}`); }
+      if (type === 'SRP' && (!normal || S.usual('sam'))) { const x = []; if (isNum(sam.sam) && now('sam')) x.push(`SAM reading ${sam.sam} BFPD`); if (isNum(sam.rt) && now('rt') && (!S.B.length || S.says('rt'))) x.push(`R.T = ${sam.rt} %`); if (isNum(sam.pf) && now('pf') && (!S.B.length || S.says('pf'))) x.push(`P.F = ${sam.pf} %`); if (x.length) add(x.join(', ')); }
+      if (wh.length) s += ', while ' + (wh.length > 1 ? wh.slice(0, -1).join(', ') + ' and ' + wh[wh.length - 1] : wh[0]);
+      if (!normal && S.says('bopd') > .6 && isNum(c.K) && isNum(p.K)) { const o = Math.round(c.K) - Math.round(p.K); if (Math.abs(o) >= 1) s += ` (leading to ${o > 0 ? 'gain' : 'drop'} +/- ${Math.abs(o)} BOPD)`; }
+      s += `, compared to last test dated ${longDate(p.d)}.`;
     }
-    const y = wh.filter(Boolean); if (y.length) s += ', while ' + (y.length > 1 ? y.slice(0, -1).join(', ') + ' and ' + y[y.length - 1] : y[0]);
-    s += `${normal && !y.length && !gasWell ? '' : ','} compared to last test dated ${longDate(p.d)}.`;
   }
+  /* أكتر من IG، أو أكتر من تردد، في نفس التست: كل خطوة بالفرق عن اللي قبلها */
+  const lift = type === 'G.L', at = r => lift ? r.O : r.M, say = v => lift ? `IG to ${igText(v)} MMSCFD` : `Freq to ${v} HZ`;
   chron.slice(1).forEach((r, i) => {
-    const q = chron[i]; if (!isNum(r.O) || !isNum(q.O)) return; const d = Math.round(r.I - q.I), up = r.O > q.O;
-    s += ` After that ${up ? 'increased' : 'decreased'} IG to ${ig(r.O)} MMSCFD, showed ` + (Math.abs(d) <= NORMAL_BF ? `almost the same liquid rate ${r.I} BFPD` : `${d > 0 ? 'increase' : 'drop'} in avg liquid rate F/ ${q.I} BFPD T/ ${r.I} BFPD`) + (isNum(r.N) && isNum(q.N) && Math.abs(r.N - q.N) > 5 ? ` and DSP ${r.N > q.N ? 'increased' : 'decreased'} F/ ${q.N} psi T/ ${r.N} psi` : '') + '.';
+    const q = chron[i]; if (!isNum(at(r)) || !isNum(at(q)) || !isNum(r.I)) return; const d = r.I - q.I, by = Math.abs(d), P1 = lift ? q.N : q.T, P2 = lift ? r.N : r.T;
+    s += (Math.abs(at(r) - at(q)) < .03 ? ` Then on the same ${lift ? 'IG' : 'Freq'}, showed ` : ` After that ${at(r) > at(q) ? 'increased' : 'decreased'} ${say(at(r))}, showed `) + (r.I === 0 ? 'no liquid return' : by <= NORMAL_BF ? `almost the same liquid rate with avg ${r.I} BFPD` : `${d > 0 ? 'improvement' : 'drop'} in liquid rate by +/- ${by} BFPD with avg ${r.I} BFPD`)
+      + (isNum(r.J) && isNum(q.J) && Math.abs(r.J - q.J) >= 1 && r.I > 0 ? ` and WC ${r.J}%` : '') + (isNum(P2) && isNum(P1) && Math.abs(P2 - P1) > 5 ? ` while ${lift ? 'DSP' : 'PIP'} ${P2 > P1 ? 'increased' : 'decreased'} to ${P2} psi` : '') + '.';
   });
-  if (chron.length > 1 && isNum(finalRow.O)) s += finalRow === chron[chron.length - 1] ? ` So kept the well on IG ${ig(finalRow.O)} MMSCFD.` : ` So returned IG to ${ig(finalRow.O)} MMSCFD.`;
-  /* كل هرتز بعد الأول: زي ما بيتكتب في Well Test */
-  if (type === 'ESP' && chron.length > 1) {
-    chron.slice(1).forEach((r, i) => {
-      const q = chron[i], d = Math.round(r.I - q.I), wc = isNum(r.J) ? isNum(q.J) && Math.abs(r.J - q.J) < 1 ? ' with the same WC' : ` with ${r.J}% WC` : '', pip = change('PIP', q.T, r.T, 10, ' psi');
-      s += ` ${isNum(r.M) && isNum(q.M) ? (r.M > q.M ? 'Increased' : 'Decreased') + ` Freq T/ ${r.M} HZ` : `On Freq ${r.M} HZ`}, showed ` + (r.I === 0 ? 'no liquid return' : isNormal(d, q.I) ? `almost the same liquid rate with avg ${r.I} BFPD${wc}` : `${d > 0 ? 'increase' : 'drop'} in liquid rate by +/- ${Math.abs(d)} BFPD with avg ${r.I} BFPD${wc}`) + (pip ? `, while ${pip}` : '') + '.';
-    });
-    if (finalRow !== chron[chron.length - 1]) s += ` So returned Freq to ${finalRow.M} HZ.`;
+  if (lift && chron.length > 1 && isNum(finalRow.O) && new Set(chron.map(r => igText(r.O))).size > 1) s += fin === chron[chron.length - 1].seg ? ` So kept the well on IG ${igText(finalRow.O)} MMSCFD.` : ` So returned IG to ${igText(finalRow.O)} MMSCFD.`;
+  if (!lift && chron.length > 1 && fin !== chron[chron.length - 1].seg) s += ` So returned Freq to ${finalRow.M} HZ.`;
+  /* "Plan to Cont. testing" بتاعة Min. Sep ملهاش معنى بعد ما البير رجع للإنتاج، والعكس. الأحداث اللي تحتها بتفضل */
+  const ON = /\bcont\w*\.? (?:test|unload|lift)|\bdivert/i, zfu = min && sigmaKind(c.Y) && isNum(c.ship), line = P.plan.split('\n')[0]; let base = PLAN[type] || PLAN['N.F'];
+  if (min) base = 'Plan to Cont. testing the well on Min. Sep. pressure.';
+  if (/^plan/i.test(line) && (zfu ? !ON.test(line) : !min && ON.test(line) && gap > 2)) {
+    if (!zfu) for (const r of older) if (r.X) { const q = splitRemarks(r.X).plan.split('\n')[0]; if (/^plan/i.test(q) && !ON.test(q)) { base = q; break; } }
+    P.plan = [base, ...P.plan.split('\n').slice(1)].join('\n');
   }
-  const base = min ? 'Plan to Cont. testing the well on Min. Sep. pressure.' : PLAN[type] || PLAN['N.F'];
-  /* آخر تست كان Min. Sep. والبير رجع إنتاج (أو العكس): سطر الـ Plan القديم مبقاش ينفع، والأحداث اللي تحته بتفضل */
-  { const [h, ...ev] = P.plan.split('\n'), was = /min\.? ?sep/i.test(h); if (/^plan/i.test(h) && (was && !min || min && !was && /test same later|test the well later/i.test(h))) P.plan = [base, ...ev].join('\n'); }
   const plan = !P.plan ? base : /^plan/i.test(P.plan) ? P.plan : base + '\n' + P.plan;
   return { text: `● Remarks:- ${s}\n${plan}${P.nb ? '\n' + P.nb : ''}`, plan, nb: P.nb };
 }
 /* نص الميل: من غير الـ N.B */
-const api = { read, average, build, matchWell, pickWell, wellName, nameKey: s => tokens(s).join(' '), lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
+const api = { read, average, build, commentText, remarksText, matchWell, pickWell, wellName, nameKey: s => tokens(s).join(' '), lastTest, splitRemarks, readComment, latinDigits, dateIn, addDays, longDate, isNum, UNITS, typeKey, sysKey, wcRound };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);
