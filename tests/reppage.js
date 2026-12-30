@@ -37,7 +37,7 @@ window.ReportPage = X => {
       /* نفس الأرقام في التستات المحفوظة، وفي التستات القديمة */
       const names = new Map(); for (const w of known()) { const n = R.nameIn(P.book, w.name); if (n.ok && !names.has(n.name)) names.set(n.name, w.name); } const rows = new Map(); let failed = false;
       for (const s of sure) {
-        const name = names.get(s.well) || s.well, now = changed(s) ? labOf(s).wc : s.wc, t = [...S.tests.values()].find(t => t.date === D && t.well === name && (all.filter(q => q.well === s.well).length < 2 || true)); if (!isNum(now)) continue;
+        const name = names.get(s.well) || s.well, now = changed(s) ? labOf(s).wc : s.wc, t = [...S.tests.values()].find(t => t.date === D && t.well === name); if (!isNum(now)) continue;
         if (t) { if (s.i) continue; const l = t.edit.lab || { state: 'ok' }, want = changed(s) ? { state: 'lab', wc: now } : { state: l.state === 'lab' ? 'lab' : 'ok', ...(l.state === 'lab' ? { wc: l.wc } : {}) }; if (JSON.stringify(l) !== JSON.stringify(want)) { t.edit.lab = want; try { await rebuild(t); save(t); } catch (e) { failed = true; } } }
         else if (s.wait || changed(s)) { if (!rows.has(name)) rows.set(name, []); rows.get(name).push({ was: s.wc, wc: now }); }
       }
@@ -114,7 +114,7 @@ window.ReportPage = X => {
   }
   const cnt = n => n === 0 ? 'من غير تستات' : n === 1 ? 'وفيه تست واحد' : n === 2 ? 'وفيه تستين' : `وفيه ${n} ${n < 11 ? 'تستات' : 'تست'}`;
   function leftBox() {
-    const L = P.left, b = ltr, all = [...L.l, ['أرقام الإنتاج والحقن فوق: دوس ', b('Import Prod. Data'), ' في شيت SUMMARY على كمبيوتر الشركة'], ...(L.roll ? ['شيت AG Oil Wells Reading لسه بقراءات امبارح، لأنه بييجي من سيرفر الشركة'] : []), ['الأقسام دي لسه بكلام امبارح: ', b(L.secs.join(', '))]];
+    const L = P.left, b = ltr, all = [...L.l, ['أرقام الإنتاج والحقن فوق: دوس ', b('Import Prod. Data'), ' في شيت SUMMARY على كمبيوتر الشركة'], ...(L.roll ? ['شيت AG Oil Wells Reading: الساعات اتحدثت، والقراءات لسه بتاعة امبارح لأنها بتيجي من سيرفر الشركة'] : []), ['الأقسام دي لسه بكلام امبارح: ', b(L.secs.join(', '))]];
     return h('section', { class: 'sec done', id: 'r-left' }, h('h2', {}, `تقرير ${day(L.day)} نزل ${cnt(L.n)}`), h('p', { class: 'hint' }, 'لسه عليك في الإكسل:'), h('ul', {}, all.map(x => h('li', {}, x))),
       h('p', { class: 'note' }, 'ماتدوسش ', b('Initiate'), ' ولا ', b('Get Test Data'), ' في الملف ده. الأول هيزود يوم، والتاني هيرجّع الـ Remarks القديمة. و', b('Update Test'), ' مش محتاجه، جداول الآبار اتحدثت'));
   }

@@ -318,11 +318,11 @@ function downList(B, hud) {
 }
 /* down: [{ well, h: ساعات الوقوف, cause: كلمة الأفوسيت, why: السبب في SUMMARY, k }]. اللي مش في القايمة شغال 24 ساعة */
 function hours(B, down, left) {
-  const S = B.S[SUM], G = B.S[GLS], find = w => down.find(d => same(d.well, w)), op = [], hit = new Set(), tab = new Map();
+  const S = B.S[SUM], find = w => down.find(d => same(d.well, w)), op = [], hit = new Set(), tab = new Map();
   for (const n of [OIL, GAS]) { const s = B.S[n]; if (!s) continue; for (const r of s.rows.keys()) { const a = s.get(r, 1), w = s.get(r, 23); if (r < 3 || typeof a !== 'string' || /^\s*total/i.test(a) || !isNum(w) || s.formula(r, 23)) continue;
     const d = find(a), h = d ? 24 - d.h : 24, bopd = s.get(r, 11), yd = s.get(r, 28); s.set(r, 23, h); tab.set(E.nameKey(a), { h, d, bopd: isNum(bopd) ? bopd : 0, gas: n === GAS, type: E.typeKey(s.get(r, 4)) });
     if (d) hit.add(d); if (d && d.h > 0 && d.k !== 'turn' && d.k !== 'keep' && !(d.h === 24 && yd === 0)) op.push({ ...d, name: a.trim(), bo: isNum(bopd) ? Math.round(bopd * d.h / 24) : 0 }); } }
-  if (G) for (const r of G.rows.keys()) {                             // آبار الغاز في الشيت ده بتتكتب بس لو شغالة بالدور
+  for (const G of [B.S[GLS], B.S[RD]]) if (G) for (const r of G.rows.keys()) {                             // آبار الغاز في الشيت ده بتتكتب بس لو شغالة بالدور
     const a = G.get(r, 1), t = typeof a === 'string' && tab.get(E.nameKey(a)); if (r < 2 || !t || !isNum(G.get(r, 4)) || t.gas && !(t.d && t.d.k === 'turn')) continue; const c = String(G.get(r, 3) || '').trim();
     if (G.get(r, 4) !== t.h) G.set(r, 4, t.h); G.set(r, 5, t.d && t.d.k !== 'turn' && t.h > 0 ? t.bopd * t.d.h / 24 : 0); if (!(t.d && t.d.h === 24 && t.d.was === 24 && t.d.k !== 'turn')) G.set(r, 6, t.d && t.d.cause ? t.d.cause : null);
     if (t.h === 0 && !/^SI$/i.test(c)) G.set(r, 3, 'SI'); else if (t.h > 0 && /^SI$/i.test(c)) G.set(r, 3, t.type === 'G.L' ? 'G/L' : t.type === 'ESP' || t.type === 'SRP' ? t.type : 'NF');
