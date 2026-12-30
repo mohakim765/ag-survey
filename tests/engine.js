@@ -196,12 +196,32 @@ function average(t, seg) {
     const a = rows.map(r => r.v[k]).filter(isNum); if (a.length) out[k] = mean(a);
   }
   const text = rows.map(r => r.v.whp).filter(v => typeof v === 'string' && /\d\s*[-–/]\s*\d/.test(v)); if (out.whp === undefined && text.length) out.whpText = text[text.length - 1].trim();
-  const amps = []; for (const r of rows) if (r.v.amp !== undefined) for (const m of String(r.v.amp).match(/\d+(\.\d+)?/g) || []) amps.push(+m);
-  if (amps.length) out.amp = [Math.min(...amps), Math.max(...amps)];
   const pi = rows.map(r => r.v.pi).filter(v => isNum(v) && v > 0); if (pi.length) out.pip = pi[pi.length - 1];
   if (out.liq === undefined && isNum(out.oil)) out.liq = isNum(out.bsw) && out.bsw < 100 ? out.oil / (1 - out.bsw / 100) : out.oil;
   out.t0 = rows.length ? rows[0].t : null;
   return out;
+}
+
+/* قرايات الهرتز والأمبير المختلفة في الشيت، بترتيب الوقت. آخر واحدة هي اللي بتتاخد لحد ما المهندس يختار غيرها */
+function runs(t) {
+  const pair = v => { const n = (latinDigits(v === undefined || v === null ? '' : v).match(/\d+(?:\.\d+)?/g) || []).map(Number); return n.length ? n[0] === n[n.length - 1] ? String(n[0]) : `${n[0]}-${n[n.length - 1]}` : null; };
+  const use = t.readings.filter(r => !r.skip), N = t.notes, hzs = N.hzNote || [], ams = N.ampNote || []; let list = [];
+  const colH = use.some(r => isNum(r.v.hz) && r.v.hz > 0), colA = use.some(r => pair(r.v.amp) && pair(r.v.amp) !== '0');
+  if (colH || colA) {
+    let hz = colH ? null : hzs[hzs.length - 1], amp = colA ? null : pair(ams[ams.length - 1]);
+    for (const r of use) {
+      const h = isNum(r.v.hz) && r.v.hz > 0, a = pair(r.v.amp); if (!h && !(a && a !== '0')) continue;
+      if (h) hz = r.v.hz; if (a && a !== '0') amp = a; list.push({ t: r.t, hz: r1(hz), amp });
+    }
+    if (colH) list = list.filter(q => isNum(q.hz)); if (colA) list = list.filter(q => q.amp);
+  } else for (let i = 0; i < Math.max(hzs.length, ams.length); i++) list.push({ hz: hzs.length ? r1(hzs[Math.min(i, hzs.length - 1)]) : null, amp: ams.length ? pair(ams[Math.min(i, ams.length - 1)]) : null });
+  const seen = new Set(), out = [];
+  for (const q of list.reverse()) { q.key = `${isNum(q.hz) ? q.hz : ''}|${q.amp || ''}`; if (q.key !== '|' && !seen.has(q.key)) { seen.add(q.key); out.unshift(q); } }
+  if (new Set(out.map(q => q.amp)).size > 1) {                    // المدى من أول التست لآخره
+    const n = out.flatMap(q => (q.amp || '').split('-')).filter(Boolean).map(Number), amp = `${Math.min(...n)}-${Math.max(...n)}`, end = out[out.length - 1];
+    if (!out.some(q => q.amp === amp)) out.unshift({ key: 'all', hz: end.hz, amp });
+  }
+  return out;                                                       // الأخيرة = آخر قراية
 }
 
 /* ---------- well names ---------- */
@@ -291,9 +311,10 @@ function casing(txt) {
 /* ctx: {well, rows (صفوف البير، الأحدث الأول), unit, set:{field:value}, lab:{state:'mtu'|'ok'|'lab', wc}, final} */
 function build(t, ctx) {
   const date = ctx.date || (t.start ? addDays(t.start, 1) : null), all = ctx.rows || [], prev0 = all.find(r => r.d < date) || null;
-  const src = {}, notes = [], N = t.notes, lastN = k => N[k] && N[k].length ? N[k][N[k].length - 1] : null;
-  const type = ctx.type || (prev0 ? typeKey(prev0.D) : t.map.ig ? 'G.L' : '');
-  const status = ctx.type || (prev0 ? String(prev0.D).replace(/\s*\n.*$/s, '').trim() : type), system = ctx.system || (prev0 ? prev0.E : '');
+  let run = null; const src = {}, notes = [], N = t.notes, lastN = k => N[k] && N[k].length ? N[k][N[k].length - 1] : null;
+  const was = prev0 ? typeKey(prev0.D) : '', pump = !['ESP', 'SRP', 'G.L'].includes(was) && t.readings.some(r => !r.skip && isNum(r.v.hz) && r.v.hz > 0) ? 'ESP' : '';      // فيه هرتز في الشيت، وآخر تست كان Lifting مثلًا
+  const type = ctx.type || pump || (prev0 ? typeKey(prev0.D) : t.map.ig ? 'G.L' : '');
+  const status = ctx.type || pump || (prev0 ? String(prev0.D).replace(/\s*\n.*$/s, '').trim() : type), system = ctx.system || (prev0 ? prev0.E : '');
   const segs = t.segs.map(g => ({ g, a: average(t, g.i) })).filter(x => x.a.n && !(ctx.off || []).includes(x.g.i));
   const old = {}; for (const r of all) if (r.d < date && r.W) { const c = readComment(r.W); for (const k in c) if (old[k] === undefined || old[k] === null) old[k] = c[k]; if (r === all.filter(q => q.d < date && q.W)[5]) break; }
   const unit = ctx.unit || unitOf(t, prev0);
@@ -324,9 +345,9 @@ function build(t, ctx) {
     } else {
       R.L = r3(isNum(gas) ? gas : 0); R.P = R.L;
       if (type === 'ESP') {
-        const hz = isNum(a.hz) ? a.hz : lastN('hzNote'); R.M = isNum(hz) ? r1(hz) : prev0 ? prev0.M : null; src.M = isNum(hz) ? 'sheet' : 'last';
-        const am = a.amp ? (a.amp[0] === a.amp[1] ? String(a.amp[0]) : a.amp.join('-')) : lastN('ampNote'); R.N = am || (prev0 ? prev0.N : null); src.N = am ? 'sheet' : 'last';
-        const own = (ctx.set || {})[g.i] || {}, none = [src.M === 'last' && !('M' in own) && 'الهرتز', src.N === 'last' && !('N' in own) && 'الأمبير'].filter(Boolean); if (none.length) { notes.push(`مش لاقي ${none.join(' ولا ')} في الشيت. المكتوب من آخر تست، راجعه`); }
+        const list = runs(t), pick = list.find(q => q.key === ctx.run) || list[list.length - 1] || {}, hz = pick.hz, am = pick.amp;
+        R.M = isNum(hz) ? hz : prev0 ? prev0.M : null; src.M = isNum(hz) ? 'sheet' : 'last'; R.N = am || (prev0 ? prev0.N : null); src.N = am ? 'sheet' : 'last';
+        const own = (ctx.set || {})[g.i] || {}, none = [src.M === 'last' && !('M' in own) && 'الهرتز', src.N === 'last' && !('N' in own) && 'الأمبير'].filter(Boolean); run = { list, key: pick.key, asked: list.length > 1 && !list.some(q => q.key === ctx.run) && !('N' in own) }; if (none.length) { notes.push(`مش لاقي ${none.join(' ولا ')} في الشيت. المكتوب من آخر تست، راجعه`); }
         R.T = isNum(a.pip) ? r0(a.pip) : 'N/A';
       }
       if (type === 'SRP') { R.M = prev0 ? prev0.M : null; src.M = 'last'; const sp = lastN('ps'); R.N = isNum(sp) ? sp : prev0 ? prev0.N : null; src.N = isNum(sp) ? 'sheet' : 'last'; }
@@ -353,7 +374,7 @@ function build(t, ctx) {
   ordered[0].W = comment; for (const r of ordered.slice(1)) r.W = `On IG = ${igText(r.O)} MMSCFD`;
   const rem = remarksText({ type, chron, finalRow: ordered[0], last, lab, sam, older: all.filter(r => r.d < date) });
   ordered.forEach((r, i) => { r.X = i ? '' : (ctx.remarks !== undefined ? ctx.remarks : rem.text); });
-  return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, logged: all.filter(r => r.d === date) };
+  return { rows: ordered, date, type, system, sam, autoComment: commentText({ type, row: ordered[0], chem, lab, unit, sam, tank: old.tank && chem.mf === 1 }), autoRemarks: rem.text, last, notes: [...t.warn, ...notes], src, chem, unit, lab, finalSeg, run, logged: all.filter(r => r.d === date) };
 }
 
 const igText = v => v >= 1 ? Math.round(v * 100) / 100 : v;
