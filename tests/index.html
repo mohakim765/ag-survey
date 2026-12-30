@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self' https://jllvudrozpkbsqmjjffv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#102f33">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تستات">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>تستات الهندسية</title>
+<link rel="stylesheet" href="app.css?v=4bffc087">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <button class="back" id="back" hidden aria-label="رجوع للتستات">→</button>
+  <div class="tt"><h1 id="title">تستات الهندسية</h1><p class="sub" id="sub">أبو الغراديق</p></div>
+  <span class="saved" id="saved" role="status" aria-live="polite"></span>
+</div></header>
+<form class="wrap login" id="login" hidden novalidate>
+  <div class="sec">
+    <h2>ادخل بحساب هدهد</h2>
+    <p class="hint">نفس اسم المستخدم والباسورد. البرنامج للمهندسين بس.</p>
+    <p class="note" id="lerr" role="alert" hidden></p>
+    <label for="lu">اسم المستخدم أو رقم الموبايل</label>
+    <input id="lu" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username">
+    <label for="lp">الباسورد</label>
+    <input id="lp" type="password" dir="ltr" inputmode="numeric" maxlength="4" autocomplete="current-password">
+    <button class="btn pen" id="lok">دخول</button>
+  </div>
+</form>
+<main class="wrap" id="home" hidden>
+  <section class="drop" id="drop">
+    <h2>ارفع شيت التست</h2>
+    <p>إكسل من PICO أو المنصوري أو تنمية أو سيجما، شيت واحد أو أكتر</p>
+    <label class="btn pen" for="file">اختار الشيت</label>
+    <input type="file" id="file" multiple accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <p class="wait" id="wait" hidden></p>
+  </section>
+  <section id="list" aria-live="polite"><p class="mute" id="loading">بيفتح التستات المحفوظة…</p></section>
+  <section id="test" hidden></section>
+  <p class="mute user" id="user" hidden><span id="uname"></span> <button class="lnk" id="exit">خروج</button></p>
+</main>
+<dialog id="dlg"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="engine.js?v=4bffc087"></script>
+<script src="net.js?v=4bffc087"></script>
+<script src="app.js?v=4bffc087"></script>
+</body>
+</html>
